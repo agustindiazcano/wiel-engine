@@ -330,6 +330,13 @@ impl World {
             );
         }
 
+        // ------------------------------------------------------------------
+        // 6. Points of interest: farmhouse ruins, watchtower, burned truck,
+        //    fuel depot and barbed-wire lines (all reuse existing meshes => 0 new draw calls
+        //    beyond instancing; colliders are folded into the same static CSR grid).
+        // ------------------------------------------------------------------
+        add_earth_landmarks(&mut props, &mut rng);
+
         Self::finalize(props, arena_half_size, MapId::EarthOutpost, [1.0, 1.0, 1.0, 1.0])
     }
 
@@ -601,7 +608,7 @@ impl World {
 
         for prop in &self.props {
             // The dropship is drawn by the landing cinematic (it may still be airborne).
-            if prop.mesh == MeshId::Dropship {
+            if prop.mesh == MeshId::Dropship || prop.transform.scale == Vec3::ZERO {
                 continue;
             }
             renderer.submit(prop.mesh, prop.instance, prop.center, prop.radius);
@@ -674,4 +681,141 @@ fn push_prop(
         collider,
         blocks_bullets,
     });
+}
+
+/// Purely visual static prop with an arbitrary rotation (no collider, never blocks bullets).
+fn push_visual(props: &mut Vec<StaticProp>, mesh: MeshId, pos: Vec3, rotation: Quat, scale: Vec3, color: [f32; 4]) {
+    let model = glam::Mat4::from_scale_rotation_translation(scale, rotation, pos);
+    props.push(StaticProp {
+        mesh,
+        transform: Transform {
+            position: pos,
+            rotation,
+            scale,
+        },
+        color,
+        instance: InstanceRaw {
+            model: model.to_cols_array_2d(),
+            color,
+        },
+        center: pos,
+        radius: scale.max_element() * 0.9 + 0.3,
+        collider: None,
+        blocks_bullets: false,
+    });
+}
+
+fn add_earth_landmarks(props: &mut Vec<StaticProp>, rng: &mut StdRng) {
+    let tau = std::f32::consts::TAU;
+
+    // Farmhouse ruins: 4 walls with a doorway gap and a collapsed roof slab, between supply caches.
+    for (k, angle) in [0.42 + 0.5 / 12.0 * tau, 0.42 + 4.5 / 12.0 * tau, 0.42 + 8.5 / 12.0 * tau]
+        .into_iter()
+        .enumerate()
+    {
+        let c = Vec2::new(angle.cos(), angle.sin()) * 36.0;
+        let yaw = angle + std::f32::consts::FRAC_PI_2;
+        let fwd = Vec2::new(yaw.sin(), yaw.cos());
+        let right = Vec2::new(fwd.y, -fwd.x);
+        let grey = rng.gen_range(0.92..1.08);
+        let col = [grey, grey * 0.97, grey * 0.93, 1.0];
+        let walls = [
+            (fwd * 3.2, yaw, 1.0),
+            (-fwd * 3.2 + right * 1.4, yaw, 0.6), // doorway gap on the side facing the arena
+            (right * 3.2, yaw + std::f32::consts::FRAC_PI_2, 1.0),
+            (-right * 3.2, yaw + std::f32::consts::FRAC_PI_2, if k == 1 { 0.55 } else { 1.0 }),
+        ];
+        for (off, wyaw, sx) in walls {
+            push_prop(props, MeshId::RuinWall, c + off, wyaw, Vec3::new(1.6 * sx, 1.15, 1.0), col, Some(Vec3::new(6.4 * sx, 2.76, 0.72)), true);
+        }
+        // Collapsed roof slab leaning into the interior + rubble
+        let base = terrain_height(c.x, c.y);
+        push_visual(
+            props,
+            MeshId::Box,
+            Vec3::new(c.x, base + 1.2, c.y),
+            Quat::from_rotation_y(yaw) * Quat::from_rotation_z(0.38),
+            Vec3::new(5.6, 0.18, 4.2),
+            [0.42, 0.30, 0.24, 1.0],
+        );
+        for _ in 0..4 {
+            let off = Vec2::new(rng.gen_range(-2.2..2.2), rng.gen_range(-2.2..2.2));
+            let p = c + off;
+            let s = rng.gen_range(0.3..0.6);
+            push_visual(
+                props,
+                MeshId::Box,
+                Vec3::new(p.x, terrain_height(p.x, p.y) + s * 0.4, p.y),
+                Quat::from_euler(glam::EulerRot::YXZ, rng.gen_range(0.0..tau), rng.gen_range(-0.4..0.4), rng.gen_range(-0.4..0.4)),
+                Vec3::splat(s),
+                [0.62, 0.60, 0.56, 1.0],
+            );
+        }
+    }
+
+    // Wooden watchtower overlooking the outpost
+    let tower = Vec2::new(-15.0, 13.0);
+    let tb = terrain_height(tower.x, tower.y);
+    let wood = [0.40, 0.28, 0.18, 1.0];
+    for (dx, dz) in [(-1.1_f32, -1.1_f32), (1.1, -1.1), (-1.1, 1.1), (1.1, 1.1)] {
+        let p = tower + Vec2::new(dx, dz);
+        push_prop(props, MeshId::Cylinder, p, 0.0, Vec3::new(0.22, 5.0, 0.22), wood, Some(Vec3::new(0.25, 5.0, 0.25)), false);
+    }
+    push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 4.6, tower.y), Quat::IDENTITY, Vec3::new(3.0, 0.2, 3.0), wood);
+    for (dx, dz, sx, sz) in [(0.0_f32, 1.45_f32, 3.0_f32, 0.1_f32), (0.0, -1.45, 3.0, 0.1), (1.45, 0.0, 0.1, 3.0), (-1.45, 0.0, 0.1, 3.0)] {
+        push_visual(props, MeshId::Box, Vec3::new(tower.x + dx, tb + 5.15, tower.y + dz), Quat::IDENTITY, Vec3::new(sx, 0.9, sz), wood);
+    }
+    push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 6.9, tower.y), Quat::from_rotation_y(0.785), Vec3::new(3.0, 0.15, 3.0), [0.30, 0.22, 0.15, 1.0]);
+    // Ladder
+    for k in 0..9 {
+        push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 0.4 + k as f32 * 0.5, tower.y + 1.6), Quat::IDENTITY, Vec3::new(0.7, 0.06, 0.06), wood);
+    }
+
+    // Burned-out truck on the main road
+    let truck = Vec2::new(14.0, -21.0);
+    let tyaw = 0.35_f32;
+    let trot = Quat::from_rotation_y(tyaw);
+    let tby = terrain_height(truck.x, truck.y);
+    let tp = |l: Vec3| Vec3::new(truck.x, tby, truck.y) + trot * l;
+    let burnt = [0.16, 0.14, 0.13, 1.0];
+    let rust = [0.36, 0.20, 0.12, 1.0];
+    push_prop(props, MeshId::Box, truck, tyaw, Vec3::new(2.3, 0.5, 6.0), burnt, Some(Vec3::new(2.3, 2.8, 6.0)), true);
+    push_visual(props, MeshId::Box, tp(Vec3::new(0.0, 1.55, 2.0)), trot, Vec3::new(2.2, 1.5, 1.8), rust); // cab
+    push_visual(props, MeshId::Box, tp(Vec3::new(0.0, 1.35, -1.0)), trot * Quat::from_rotation_x(0.05), Vec3::new(2.3, 1.1, 3.8), burnt); // cargo bed
+    for (wx, wz) in [(-1.15_f32, 2.0_f32), (1.15, 2.0), (-1.15, -1.8), (1.15, -1.8)] {
+        push_visual(props, MeshId::Box, tp(Vec3::new(wx, 0.45, wz)), trot, Vec3::new(0.35, 0.9, 0.9), [0.08, 0.08, 0.08, 1.0]);
+    }
+
+    // Fuel depot: barrel cluster + jerry cans behind sandbags
+    let depot = Vec2::new(-31.0, -9.0);
+    for i in 0..9 {
+        let off = Vec2::new((i % 3) as f32 * 0.8 - 0.8, (i / 3) as f32 * 0.8 - 0.8);
+        let col = if i % 4 == 0 { [0.55, 0.15, 0.10, 1.0] } else { [0.22, 0.30, 0.18, 1.0] };
+        push_prop(props, MeshId::Cylinder, depot + off, 0.0, Vec3::new(0.66, 1.0, 0.66), col, Some(Vec3::new(0.66, 1.0, 0.66)), true);
+    }
+    for (off, y) in [(Vec2::new(0.0, 2.3), 0.0_f32), (Vec2::new(2.3, 0.0), 1.57)] {
+        push_prop(props, MeshId::Sandbag, depot + off, y, Vec3::ONE, [1.0, 0.97, 0.92, 1.0], Some(Vec3::new(2.3, 1.0, 0.82)), false);
+    }
+
+    // Barbed-wire fence lines (posts + strands) funnelling the northern approaches
+    let steel = [0.30, 0.30, 0.31, 1.0];
+    for (start, end) in [(Vec2::new(-10.0, 30.0), Vec2::new(6.0, 33.0)), (Vec2::new(30.0, 6.0), Vec2::new(33.0, -8.0))] {
+        let d = end - start;
+        let len = d.length();
+        let dir = d / len;
+        let fyaw = dir.x.atan2(dir.y);
+        let posts = (len / 2.5) as i32;
+        for k in 0..=posts {
+            let p = start + dir * (k as f32 * len / posts as f32);
+            let py = terrain_height(p.x, p.y);
+            push_visual(props, MeshId::Box, Vec3::new(p.x, py + 0.6, p.y), Quat::from_rotation_y(fyaw), Vec3::new(0.08, 1.2, 0.08), [0.36, 0.26, 0.16, 1.0]);
+        }
+        let mid = start + d * 0.5;
+        let my = terrain_height(mid.x, mid.y);
+        for h in [0.35_f32, 0.75, 1.1] {
+            push_visual(props, MeshId::Box, Vec3::new(mid.x, my + h, mid.y), Quat::from_rotation_y(fyaw), Vec3::new(0.02, 0.02, len), steel);
+        }
+        // Invisible (zero-scale) collider: fence blocks movement but not bullets
+        push_prop(props, MeshId::Box, mid, fyaw, Vec3::ZERO, steel, Some(Vec3::new(0.3, 1.2, len)), false);
+    }
 }
