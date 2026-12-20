@@ -5,6 +5,7 @@ use rand::{Rng, SeedableRng};
 use crate::engine::math::{Aabb, Transform};
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
+use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MeshId};
 
 #[derive(Clone, Debug)]
@@ -12,6 +13,7 @@ pub struct StaticProp {
     pub mesh: MeshId,
     pub transform: Transform,
     pub color: [f32; 4],
+    pub instance: InstanceRaw,
     pub center: Vec3,
     pub radius: f32,
     pub collider: Option<Aabb>,
@@ -21,6 +23,7 @@ pub struct StaticProp {
 pub struct World {
     pub props: Vec<StaticProp>,
     pub arena_half_size: f32,
+    collider_grid: SpatialGrid,
 }
 
 impl World {
@@ -313,21 +316,36 @@ impl World {
             );
         }
 
+        // Index all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
+        let mut collider_grid = SpatialGrid::new(2.0);
+        for (idx, prop) in props.iter().enumerate() {
+            if let Some(aabb) = &prop.collider {
+                collider_grid.insert_aabb(
+                    idx,
+                    Vec2::new(aabb.min.x, aabb.min.z),
+                    Vec2::new(aabb.max.x, aabb.max.z),
+                );
+            }
+        }
+        collider_grid.finalize();
+
         Self {
             props,
             arena_half_size,
+            collider_grid,
         }
     }
 
-    /// Resolves a horizontal circle against arena boundaries and all static prop colliders.
+    /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.
     pub fn resolve_circle(&self, mut pos: Vec2, radius: f32) -> Vec2 {
         // Two relaxation passes keep corner sliding silky smooth.
         for _ in 0..2 {
-            for prop in &self.props {
-                if let Some(aabb) = &prop.collider {
+            let cur = pos;
+            self.collider_grid.for_each_in_radius(cur, radius, |idx| {
+                if let Some(aabb) = &self.props[idx].collider {
                     pos = aabb.resolve_circle_xz(pos, radius);
                 }
-            }
+            });
         }
 
         let limit = self.arena_half_size - radius;
@@ -336,29 +354,30 @@ impl World {
         pos
     }
 
-    /// 2D XZ slab raycast against tall bullet-blocking obstacles.
+    /// 2D XZ slab raycast against tall bullet-blocking obstacles along the segment grid cells.
     /// Returns the closest hit parameter `t` in `0.0..=1.0`.
     pub fn raycast_obstacles(&self, a: Vec2, b: Vec2) -> Option<f32> {
         let mut closest_t: Option<f32> = None;
 
-        for prop in &self.props {
+        self.collider_grid.for_each_in_aabb(a, b, |idx| {
+            let prop = &self.props[idx];
             if !prop.blocks_bullets {
-                continue;
+                return;
             }
             let Some(aabb) = &prop.collider else {
-                continue;
+                return;
             };
             if let Some(t) = aabb.intersect_segment_xz(a, b) {
                 if closest_t.map_or(true, |best| t < best) {
                     closest_t = Some(t);
                 }
             }
-        }
+        });
 
         closest_t
     }
 
-    /// Submits terrain and all frustum-culled props to the instanced renderer.
+    /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed matrices.
     pub fn render(&self, renderer: &mut Renderer) {
         let identity = InstanceRaw {
             model: glam::Mat4::IDENTITY.to_cols_array_2d(),
@@ -367,20 +386,7 @@ impl World {
         renderer.submit_uncullable(MeshId::Terrain, identity);
 
         for prop in &self.props {
-            let model = glam::Mat4::from_scale_rotation_translation(
-                prop.transform.scale,
-                prop.transform.rotation,
-                prop.transform.position,
-            );
-            renderer.submit(
-                prop.mesh,
-                InstanceRaw {
-                    model: model.to_cols_array_2d(),
-                    color: prop.color,
-                },
-                prop.center,
-                prop.radius,
-            );
+            renderer.submit(prop.mesh, prop.instance, prop.center, prop.radius);
         }
     }
 }
@@ -407,6 +413,11 @@ fn push_prop(
         position: pos,
         rotation,
         scale,
+    };
+    let model = glam::Mat4::from_scale_rotation_translation(scale, rotation, pos);
+    let instance = InstanceRaw {
+        model: model.to_cols_array_2d(),
+        color,
     };
 
     let (center, radius, collider) = match mesh {
@@ -439,6 +450,7 @@ fn push_prop(
         mesh,
         transform,
         color,
+        instance,
         center,
         radius,
         collider,
