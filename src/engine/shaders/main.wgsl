@@ -1,10 +1,14 @@
 struct SceneUniform {
     view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    sun_dir: vec4<f32>,   // xyz = normalized direction TO sun, w = ambient strength
-    sun_color: vec4<f32>, // rgb = sun color, w = fog start
-    fog_color: vec4<f32>, // rgb = fog color, w = fog end
+    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
+    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
+    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
+    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
+    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
+    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day
+    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
+    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
 };
 
 @group(0) @binding(0)
@@ -101,6 +105,36 @@ fn sample_shadow_pcf(light_pos: vec4<f32>, n_dot_l: f32) -> f32 {
     return sum / 9.0;
 }
 
+fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var extra = vec3<f32>(0.0);
+
+    // Lightweight tactical flashlight cone
+    if (scene.flash_dir.w > 0.01) {
+        let to_frag = world_pos - scene.flash_pos.xyz;
+        let d = length(to_frag);
+        let dir = to_frag / max(d, 1e-4);
+        let cos_theta = dot(dir, normalize(scene.flash_dir.xyz));
+        let cone = smoothstep(0.75, 0.94, cos_theta);
+        let range_fade = clamp(1.0 - d / 28.0, 0.0, 1.0);
+        let atten = (range_fade * range_fade) / (1.0 + 0.045 * d + 0.010 * d * d);
+        let ndotl = clamp((dot(n, -dir) + 0.22) / 1.22, 0.0, 1.0);
+        extra = extra + vec3<f32>(1.45, 1.36, 1.15) * (scene.flash_dir.w * cone * atten * ndotl);
+    }
+
+    // Warm muzzle flash point light
+    if (scene.flash_pos.w > 0.01) {
+        let to_frag = world_pos - scene.flash_pos.xyz;
+        let d = length(to_frag);
+        let dir = to_frag / max(d, 1e-4);
+        let range_fade = clamp(1.0 - d / 14.0, 0.0, 1.0);
+        let atten = (range_fade * range_fade) / (1.0 + 0.16 * d + 0.08 * d * d);
+        let ndotl = clamp((dot(n, -dir) + 0.15) / 1.15, 0.0, 1.0);
+        extra = extra + vec3<f32>(2.35, 1.42, 0.55) * (scene.flash_pos.w * atten * ndotl);
+    }
+
+    return extra;
+}
+
 fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {
     let a = 2.51;
     let b = 0.03;
@@ -139,27 +173,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let base_color = in.vert_color * in.inst_color.rgb;
 
-    // Warm directional sun
+    // Directional sun / moon
     let direct = scene.sun_color.rgb * n_dot_l * shadow;
 
     // Subtle crisp specular glint on edges/metal/helmets
     let h = normalize(l + v);
     let spec = pow(max(dot(n, h), 0.0), 24.0) * 0.10 * n_dot_l * shadow;
 
-    // Cool sky / warm mud hemisphere ambient
+    // Time-of-day sky / ground hemisphere ambient
     let hemi_t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    let mud_ground = vec3<f32>(0.24, 0.19, 0.13);
-    let cool_sky = vec3<f32>(0.48, 0.58, 0.72);
-    let ambient_strength = max(scene.sun_dir.w, 0.05);
-    let ambient = mix(mud_ground, cool_sky, hemi_t) * ambient_strength;
+    let ambient_strength = max(scene.sun_dir.w, 0.04);
+    let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, hemi_t) * ambient_strength;
+
+    // Dynamic tactical flashlight & muzzle flash
+    let dyn_light = eval_tactical_lights(in.world_pos, n);
 
     // Subtle rim light for strong tactical figure-ground separation
     let n_dot_v = max(dot(n, v), 0.0);
     let rim = pow(1.0 - n_dot_v, 3.0) * (0.35 + 0.65 * n_dot_l);
-    let rim_color = mix(cool_sky, scene.sun_color.rgb, 0.45);
+    let rim_color = mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45);
     let rim_light = rim_color * rim * 0.22;
 
-    var lit = base_color * (ambient + direct) + rim_light * (0.35 + base_color) + scene.sun_color.rgb * spec;
+    var lit = base_color * (ambient + direct + dyn_light)
+        + rim_light * (0.35 + base_color)
+        + scene.sun_color.rgb * spec;
 
     // Atmospheric distance fog
     lit = mix(lit, scene.fog_color.rgb, fog_t);
