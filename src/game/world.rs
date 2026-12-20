@@ -440,7 +440,7 @@ impl World {
                 p,
                 yaw,
                 Vec3::new(sx, sy, 1.0),
-                [0.30, 0.38, 0.40, 1.0],
+                [0.46, 0.56, 0.58, 1.0],
                 Some(Vec3::new(4.0 * sx, 2.4 * sy, 0.72)),
                 true,
             );
@@ -515,7 +515,7 @@ impl World {
             );
         }
 
-        Self::finalize(props, arena_half_size, MapId::AlienHive, [0.50, 0.40, 0.50, 1.0])
+        Self::finalize(props, arena_half_size, MapId::AlienHive, [1.0, 1.0, 1.0, 1.0])
     }
 
     /// Indexes all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
@@ -593,7 +593,11 @@ impl World {
             model: glam::Mat4::IDENTITY.to_cols_array_2d(),
             color: self.terrain_tint,
         };
-        renderer.submit_uncullable(MeshId::Terrain, identity);
+        let terrain = match self.map_id {
+            MapId::EarthOutpost => MeshId::Terrain,
+            MapId::AlienHive => MeshId::TerrainAlien,
+        };
+        renderer.submit_uncullable(terrain, identity);
 
         for prop in &self.props {
             // The dropship is drawn by the landing cinematic (it may still be airborne).

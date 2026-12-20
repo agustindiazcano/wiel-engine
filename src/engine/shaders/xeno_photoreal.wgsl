@@ -13,6 +13,7 @@ struct SceneUniform {
 
 @group(0) @binding(0)
 var<uniform> scene: SceneUniform;
+const MAT_ORGANIC_LAYER: i32 = 0;
 @group(0) @binding(1)
 var shadow_map: texture_depth_2d;
 @group(0) @binding(2)
@@ -309,6 +310,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dp2 = dpdy(in.world_pos);
     let duv1 = dpdx(chitin_uv);
     let duv2 = dpdy(chitin_uv);
+    let tex_lod = clamp(log2(max(max(length(duv1), length(duv2)) * 256.0, 1e-4)), 0.0, 8.0);
 
     let dp2perp = cross(dp2, geo_n);
     let dp1perp = cross(geo_n, dp1);
@@ -320,8 +322,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t_vec = t_raw * invmax;
     let b_vec = b_raw * invmax;
 
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, chitin_uv, MAT_CLOTH_LAYER, 0.0);
-    let nh = textureSampleLevel(mat_normal_height, mat_sampler, chitin_uv, MAT_CLOTH_LAYER, 0.0);
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, chitin_uv, MAT_ORGANIC_LAYER, tex_lod);
+    let nh = textureSampleLevel(mat_normal_height, mat_sampler, chitin_uv, MAT_ORGANIC_LAYER, tex_lod);
 
     // Subtle organic chitin micro-relief (smoother than fabric for wet dome reflections)
     let nx = (nh.r * 2.0 - 1.0) * 0.42;
@@ -351,7 +353,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let albedo_mod = mix(vec3<f32>(0.90), ar.rgb * 1.9, 0.45);
     let raw_albedo = clamp(in.vert_color * in.inst_color.rgb * albedo_mod, vec3<f32>(0.0), vec3<f32>(1.2));
     let flash_color = vec3<f32>(0.35, 2.2, 0.25);
-    let albedo = mix(raw_albedo, vec3<f32>(0.25, 0.95, 0.20), hit_flash * 0.65);
+    let albedo = mix(raw_albedo, vec3<f32>(0.25, 0.95, 0.20), hit_flash * 0.30);
 
     // Glossy wet-chitin PBR response: low roughness ~0.22 & elevated dielectric F0
     let roughness = clamp(0.16 + ar.a * 0.14, 0.14, 0.34);
@@ -409,7 +411,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let rim = pow(1.0 - n_dot_v, 2.6) * (0.45 + 0.55 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     let rim_tint = mix(scene.sky_color.rgb, vec3<f32>(0.42, 0.62, 0.72), 0.58);
     color = color + rim_tint * (rim * 0.16)
-        + flash_color * (hit_flash * 1.45);
+        + flash_color * (hit_flash * 0.35);
 
     let sun_dot = max(dot(-v, l), 0.0);
     let sun_glare = pow(sun_dot, 8.0) * 0.32 * scene.sun_color.rgb;

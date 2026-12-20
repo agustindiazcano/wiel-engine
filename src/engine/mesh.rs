@@ -1,7 +1,7 @@
 use glam::{Quat, Vec3};
 
 use crate::engine::types::{
-    MeshData, MeshId, Vertex, MAT_CLOTH, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
+    MeshData, MeshId, Vertex, MAT_CLOTH, MAT_PLAIN, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
 };
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
@@ -430,9 +430,9 @@ pub fn build_all_meshes() -> Vec<MeshData> {
     let meshes = vec![
         tag_material(build_terrain(), MAT_TERRAIN),       // 0
         tag_material(build_box(), MAT_STONE),             // 1
-        tag_material(build_cylinder(), MAT_STONE),        // 2
+        tag_material(build_cylinder(), MAT_PLAIN),        // 2 painted metal barrels
         tag_material(build_tree(), MAT_WOOD),             // 3
-        tag_material(build_sandbag(), MAT_STONE),         // 4
+        tag_material(build_sandbag(), MAT_CLOTH),         // 4 burlap
         tag_material(build_crate(), MAT_WOOD),            // 5
         tag_material(build_ruin_wall(), MAT_STONE),       // 6
         tag_material(build_humanoid_body(), MAT_CLOTH),   // 7
@@ -442,28 +442,49 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_tracer(), MAT_CLOTH),          // 11
         tag_material(build_particle(), MAT_STONE),        // 12
         tag_material(build_zombie_unified(), MAT_CLOTH),  // 13
-        tag_material(build_dropship(), MAT_STONE),        // 14
-        tag_material(build_hive_spire(), MAT_STONE),      // 15
-        tag_material(build_alien_egg(), MAT_CLOTH),       // 16
+        tag_material(build_dropship(), MAT_PLAIN),        // 14 painted hull
+        tag_material(build_hive_spire(), MAT_TERRAIN),    // 15 organic resin
+        tag_material(build_alien_egg(), MAT_TERRAIN),     // 16 leathery organic
         tag_material(build_xenomorph_unified(), MAT_CLOTH), // 17
+        tag_material(build_terrain_alien(), MAT_TERRAIN), // 18
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes
 }
 
 /// 0: 140m x 140m subdivided tactical battlefield terrain (80x80 quads).
+/// Ground palette: (base, dry, path, mud, berm) in linear RGB.
+type TerrainPalette = [[f32; 3]; 5];
+
 fn build_terrain() -> MeshData {
+    build_terrain_palette([
+        srgb(0.32, 0.36, 0.21),
+        srgb(0.42, 0.40, 0.24),
+        srgb(0.41, 0.34, 0.23),
+        srgb(0.26, 0.22, 0.16),
+        srgb(0.25, 0.30, 0.17),
+    ])
+}
+
+/// 18: LV-426 ground - wet volcanic basalt, ash drifts and teal resin seepage.
+fn build_terrain_alien() -> MeshData {
+    build_terrain_palette([
+        srgb(0.25, 0.28, 0.30),
+        srgb(0.36, 0.36, 0.36),
+        srgb(0.30, 0.29, 0.27),
+        srgb(0.12, 0.16, 0.17),
+        srgb(0.20, 0.30, 0.30),
+    ])
+}
+
+fn build_terrain_palette(palette: TerrainPalette) -> MeshData {
     let grid = 80usize;
     let size = 140.0_f32;
     let half = size * 0.5;
     let step = size / grid as f32;
     let eps = 0.6_f32;
 
-    let grass_olive = srgb(0.32, 0.36, 0.21);
-    let grass_dry = srgb(0.42, 0.40, 0.24);
-    let dirt_path = srgb(0.41, 0.34, 0.23);
-    let mud_dark = srgb(0.26, 0.22, 0.16);
-    let moss_berm = srgb(0.25, 0.30, 0.17);
+    let [grass_olive, grass_dry, dirt_path, mud_dark, moss_berm] = palette;
 
     let mut vertices = Vec::with_capacity((grid + 1) * (grid + 1));
     let mut indices = Vec::with_capacity(grid * grid * 6);

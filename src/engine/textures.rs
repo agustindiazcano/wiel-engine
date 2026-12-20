@@ -2,6 +2,8 @@ use crate::engine::types::{MAT_CLOTH, MAT_STONE, MAT_TERRAIN, MAT_WOOD};
 
 const TEX_SIZE: usize = 256;
 const LAYER_COUNT: usize = 4;
+/// Full mip chain 256 -> 1 (9 levels). Without mips, minified samples alias into moire/noise.
+const MIP_LEVELS: u32 = 9;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 ///
@@ -109,7 +111,7 @@ impl ProceduralTextures {
         let albedo_rough_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("procedural_albedo_roughness_array"),
             size: extent,
-            mip_level_count: 1,
+            mip_level_count: MIP_LEVELS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -120,7 +122,7 @@ impl ProceduralTextures {
         let normal_height_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("procedural_normal_height_array"),
             size: extent,
-            mip_level_count: 1,
+            mip_level_count: MIP_LEVELS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -128,24 +130,8 @@ impl ProceduralTextures {
             view_formats: &[],
         });
 
-        let layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some((TEX_SIZE * 4) as u32), // 1024, aligned to 256
-            rows_per_image: Some(TEX_SIZE as u32),
-        };
-
-        queue.write_texture(
-            albedo_rough_tex.as_image_copy(),
-            &albedo_rough_data,
-            layout,
-            extent,
-        );
-        queue.write_texture(
-            normal_height_tex.as_image_copy(),
-            &normal_height_data,
-            layout,
-            extent,
-        );
+        upload_with_mips(queue, &albedo_rough_tex, albedo_rough_data);
+        upload_with_mips(queue, &normal_height_tex, normal_height_data);
 
         let view_desc = wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -482,5 +468,55 @@ fn build_cloth(height: &mut [f32], ar: &mut [[f32; 4]]) {
             height[idx] = h;
             ar[idx] = [r, g, b, rough];
         }
+    }
+}
+
+/// Uploads level 0 and a CPU box-filtered mip chain for every array layer (startup only).
+fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, level0: Vec<u8>) {
+    let mut size = TEX_SIZE;
+    let mut data = level0;
+    for mip in 0..MIP_LEVELS {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: mip,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some((size * 4) as u32),
+                rows_per_image: Some(size as u32),
+            },
+            wgpu::Extent3d {
+                width: size as u32,
+                height: size as u32,
+                depth_or_array_layers: LAYER_COUNT as u32,
+            },
+        );
+        if size == 1 {
+            break;
+        }
+        let half = size / 2;
+        let mut next = vec![0u8; half * half * 4 * LAYER_COUNT];
+        for layer in 0..LAYER_COUNT {
+            let src = &data[layer * size * size * 4..(layer + 1) * size * size * 4];
+            let dst = &mut next[layer * half * half * 4..(layer + 1) * half * half * 4];
+            for y in 0..half {
+                for x in 0..half {
+                    for c in 0..4 {
+                        let at = |xx: usize, yy: usize| src[(yy * size + xx) * 4 + c] as u32;
+                        let sum = at(2 * x, 2 * y)
+                            + at(2 * x + 1, 2 * y)
+                            + at(2 * x, 2 * y + 1)
+                            + at(2 * x + 1, 2 * y + 1);
+                        dst[(y * half + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+            }
+        }
+        data = next;
+        size = half;
     }
 }

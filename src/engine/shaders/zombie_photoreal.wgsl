@@ -270,6 +270,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dp2 = dpdy(in.world_pos);
     let duv1 = dpdx(cloth_uv);
     let duv2 = dpdy(cloth_uv);
+    let tex_lod = clamp(log2(max(max(length(duv1), length(duv2)) * 256.0, 1e-4)), 0.0, 8.0);
 
     let dp2perp = cross(dp2, geo_n);
     let dp1perp = cross(geo_n, dp1);
@@ -281,8 +282,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t_vec = t_raw * invmax;
     let b_vec = b_raw * invmax;
 
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, 0.0);
-    let nh = textureSampleLevel(mat_normal_height, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, 0.0);
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, tex_lod);
+    let nh = textureSampleLevel(mat_normal_height, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, tex_lod);
 
     let nx = (nh.r * 2.0 - 1.0) * 0.85;
     let ny = (nh.g * 2.0 - 1.0) * 0.85;

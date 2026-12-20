@@ -77,7 +77,13 @@ struct VertexOutput {
     @location(3) inst_color: vec4<f32>,
     @location(4) light_pos: vec4<f32>,
     @location(5) @interpolate(flat) mat_id: u32,
+    // Object-space (scale-aware) position + normal for texture mapping: textures stick to
+    // moving props/soldiers instead of swimming through world space.
+    @location(6) uv_pos: vec3<f32>,
+    @location(7) uv_n: vec3<f32>,
 };
+
+const MAT_PLAIN: u32 = 4u; // untextured painted metal / plastic
 
 fn normal_matrix_3x3(m: mat4x4<f32>) -> mat3x3<f32> {
     let c0 = m[0].xyz;
@@ -112,7 +118,10 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.vert_color = vert.color.rgb;
     out.inst_color = inst.inst_color;
     out.light_pos = scene.light_view_proj * world_pos4;
-    out.mat_id = u32(clamp(round(vert.color.a * 255.0), 0.0, 3.0));
+    out.mat_id = u32(clamp(round(vert.color.a * 255.0), 0.0, 4.0));
+    let obj_scale = vec3<f32>(length(inst.model_0.xyz), length(inst.model_1.xyz), length(inst.model_2.xyz));
+    out.uv_pos = vert.pos * obj_scale;
+    out.uv_n = vert.normal.xyz;
     return out;
 }
 
@@ -157,6 +166,7 @@ fn parallax_occlusion_uv(
     view_ts: vec3<f32>,
     layer: i32,
     height_scale: f32,
+    lod: f32,
 ) -> vec2<f32> {
     let num_layers = 8.0;
     let layer_depth = 1.0 / num_layers;
@@ -165,21 +175,21 @@ fn parallax_occlusion_uv(
 
     var cur_uv = base_uv;
     var cur_depth = 0.0;
-    var cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, 0.0).a;
+    var cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, lod).a;
 
     for (var i = 0; i < 8; i = i + 1) {
         if (cur_depth >= cur_height_depth) {
             break;
         }
         cur_uv = cur_uv - delta_uv;
-        cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, 0.0).a;
+        cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, lod).a;
         cur_depth = cur_depth + layer_depth;
     }
 
     // Linear refinement between last two depth layers.
     let prev_uv = cur_uv + delta_uv;
     let after_depth = cur_height_depth - cur_depth;
-    let before_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, prev_uv, layer, 0.0).a;
+    let before_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, prev_uv, layer, lod).a;
     let before_depth = before_height_depth - (cur_depth - layer_depth);
     let denom = after_depth - before_depth;
     let weight = select(0.0, clamp(after_depth / denom, 0.0, 1.0), abs(denom) > 1e-5);
@@ -242,22 +252,34 @@ fn eval_ggx_light(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let geo_n = normalize(in.world_normal);
 
-    // Compute world-space seamless UVs & screen-space derivatives in UNIFORM control flow.
-    let abs_n = abs(geo_n);
-    let uv_scale = select(0.65, 0.38, in.mat_id == 0u);
+    // Object-space box-projected UVs & screen-space derivatives in UNIFORM control flow.
+    // Per-material texel density: terrain 2.6 m/tile, stone 1.5 m, wood 1.2 m, cloth 0.55 m.
+    let abs_n = abs(in.uv_n);
+    var uv_scale = 0.65;
+    if (in.mat_id == 0u) {
+        uv_scale = 0.38;
+    } else if (in.mat_id == 2u) {
+        uv_scale = 0.85;
+    } else if (in.mat_id == 3u) {
+        uv_scale = 1.8;
+    }
     var base_uv: vec2<f32>;
     if (abs_n.y >= abs_n.x && abs_n.y >= abs_n.z) {
-        base_uv = in.world_pos.xz * uv_scale;
+        base_uv = in.uv_pos.xz * uv_scale;
     } else if (abs_n.x >= abs_n.z) {
-        base_uv = in.world_pos.zy * uv_scale;
+        base_uv = in.uv_pos.zy * uv_scale;
     } else {
-        base_uv = in.world_pos.xy * uv_scale;
+        base_uv = in.uv_pos.xy * uv_scale;
     }
 
     let dp1 = dpdx(in.world_pos);
     let dp2 = dpdy(in.world_pos);
     let duv1 = dpdx(base_uv);
     let duv2 = dpdy(base_uv);
+    // Manual LOD from UV footprint (256 texel tiles, 9 mips) - sampled with textureSampleLevel so
+    // it stays valid inside the non-uniform POM loop.
+    let footprint = max(length(duv1), length(duv2)) * 256.0;
+    let lod = clamp(log2(max(footprint, 1e-4)), 0.0, 8.0);
 
     let to_cam = scene.camera_pos.xyz - in.world_pos;
     let dist = length(to_cam);
@@ -290,7 +312,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t_vec = t_raw * invmax;
     let b_vec = b_raw * invmax;
 
-    let layer = i32(in.mat_id);
+    let layer = i32(min(in.mat_id, 3u));
     var mat_depth = 0.045;
     if (in.mat_id == 1u) {
         mat_depth = 0.065;
@@ -300,22 +322,27 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         mat_depth = 0.018;
     }
 
-    // Attenuate POM smoothly with distance so far surfaces never shimmer.
-    let pom_fade = 1.0 - smoothstep(14.0, 42.0, dist);
+    // Attenuate POM smoothly with distance / minification so far surfaces never shimmer.
+    let pom_fade = (1.0 - smoothstep(14.0, 42.0, dist)) * (1.0 - smoothstep(1.0, 2.5, lod));
+    let is_plain = in.mat_id == MAT_PLAIN;
     var uv = base_uv;
-    if (has_tbn && pom_fade > 0.01) {
+    if (has_tbn && pom_fade > 0.01 && !is_plain) {
         let view_ts = vec3<f32>(dot(v, t_vec), dot(v, b_vec), max(dot(v, geo_n), 0.15));
-        uv = parallax_occlusion_uv(base_uv, view_ts, layer, mat_depth * pom_fade);
+        uv = parallax_occlusion_uv(base_uv, view_ts, layer, mat_depth * pom_fade, lod);
     }
 
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, 0.0);
-    let nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, 0.0);
+    var ar = vec4<f32>(0.5, 0.5, 0.5, 0.5);
+    var nh = vec4<f32>(0.5, 0.5, 1.0, 0.5);
+    if (!is_plain) {
+        ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, lod);
+        nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, lod);
+    }
 
     let normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
     let nx = (nh.r * 2.0 - 1.0) * normal_strength;
     let ny = (nh.g * 2.0 - 1.0) * normal_strength;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
-    let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
+    let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn && !is_plain);
 
     let ao = nh.b;
     let roughness = clamp(ar.a, 0.08, 0.98);

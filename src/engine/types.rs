@@ -93,6 +93,8 @@ pub const MAT_TERRAIN: u8 = 0;
 pub const MAT_STONE: u8 = 1;
 pub const MAT_WOOD: u8 = 2;
 pub const MAT_CLOTH: u8 = 3;
+/// Untextured painted metal / plastic (photoreal shader skips texture fetches).
+pub const MAT_PLAIN: u8 = 4;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -274,7 +276,8 @@ pub enum MeshId {
     AlienHiveSpire = 15,
     AlienEgg = 16,
     XenomorphUnified = 17,
-    COUNT = 18,
+    TerrainAlien = 18,
+    COUNT = 19,
 }
 
 impl MeshId {
