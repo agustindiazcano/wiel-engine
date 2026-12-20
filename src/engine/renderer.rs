@@ -1579,22 +1579,6 @@ impl Renderer {
                 main_pass.set_bind_group(0, scene_bg, &[]);
             }
 
-            if !self.draw_batches.is_empty() {
-                main_pass.set_pipeline(scene_pipe);
-                main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-
-                for batch in &self.draw_batches {
-                    let mesh = &self.meshes[batch.mesh_idx];
-                    main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                    main_pass.set_index_buffer(
-                        mesh.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint16,
-                    );
-                    main_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
-                    draw_calls += 1;
-                }
-            }
-
             if zombie_main_count > 0 {
                 let mesh = &self.meshes[zombie_mesh_idx];
                 main_pass.set_pipeline(scene_zombie_pipe);
@@ -1619,6 +1603,31 @@ impl Renderer {
                 );
                 main_pass.draw_indexed(0..mesh.index_count, 0, 0..xeno_main_count);
                 draw_calls += 1;
+            }
+            // Front-to-back friendly order: animated creatures, then props, terrain LAST.
+            // The terrain covers most of the screen; drawing it after everything else lets
+            // early-Z reject every ground pixel hidden under props/creatures (no double shading).
+            if !self.draw_batches.is_empty() {
+                main_pass.set_pipeline(scene_pipe);
+                main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+
+                for terrain_pass in [false, true] {
+                    for batch in &self.draw_batches {
+                        let is_terrain = batch.mesh_idx == MeshId::Terrain as usize
+                            || batch.mesh_idx == MeshId::TerrainAlien as usize;
+                        if is_terrain != terrain_pass {
+                            continue;
+                        }
+                        let mesh = &self.meshes[batch.mesh_idx];
+                        main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        main_pass.set_index_buffer(
+                            mesh.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint16,
+                        );
+                        main_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
+                        draw_calls += 1;
+                    }
+                }
             }
         }
 

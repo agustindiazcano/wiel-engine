@@ -56,6 +56,13 @@ var<private> POISSON_25: array<vec2<f32>, 25> = array<vec2<f32>, 25>(
     vec2<f32>( 0.9483,  0.1726),
 );
 
+// 8 outer taps of POISSON_25 (r ~0.94..0.99, spread over all directions), sampled first for early-out.
+var<private> POISSON_OUTER: array<i32, 8> = array<i32, 8>(0, 1, 4, 5, 10, 15, 21, 24);
+
+fn is_outer_tap(i: i32) -> bool {
+    return i == 0 || i == 1 || i == 4 || i == 5 || i == 10 || i == 15 || i == 21 || i == 24;
+}
+
 struct VertexInput {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec4<f32>, // xyz = normal, w = part_id / 127.0
@@ -226,8 +233,21 @@ fn sample_shadow_poisson_pcf(light_pos: vec4<f32>, n_dot_l: f32, frag_xy: vec2<f
     let sn = sin(angle);
     let rot = mat2x2<f32>(cs, sn, -sn, cs);
 
-    var sum = 0.0;
+    // Early-out: 8 outermost Poisson taps first (POISSON_OUTER). If all agree the pixel is
+    // fully lit / fully shadowed and the 25-tap mean equals them; penumbra pixels take all 25.
+    var outer = 0.0;
+    for (var k = 0; k < 8; k = k + 1) {
+        let off = (rot * POISSON_25[POISSON_OUTER[k]]) * spread;
+        outer = outer + textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), proj.z - bias);
+    }
+    if (outer <= 0.0 || outer >= 8.0) {
+        return outer * 0.125;
+    }
+    var sum = outer;
     for (var i = 0; i < 25; i = i + 1) {
+        if (is_outer_tap(i)) {
+            continue;
+        }
         let off = (rot * POISSON_25[i]) * spread;
         sum = sum + textureSampleCompareLevel(
             shadow_map,

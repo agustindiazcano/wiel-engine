@@ -177,15 +177,29 @@ fn sample_shadow_pcf(light_pos: vec4<f32>, n_dot_l: f32) -> f32 {
     let bias = max(0.0028 * (1.0 - max(n_dot_l, 0.0)), 0.0008);
     let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
 
-    var sum = 0.0;
+    let depth_ref = proj.z - bias;
+    // Early-out: the 4 corner taps first. If they agree (fully lit / fully shadowed, i.e. most
+    // pixels) the 3x3 average equals them; only penumbra pixels pay for the remaining 5 taps.
+    var corners = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        let o = vec2<f32>(f32((i & 1) * 2 - 1), f32((i >> 1u) * 2 - 1)) * texel;
+        corners = corners + textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + o, vec2<f32>(0.0), vec2<f32>(1.0)), depth_ref);
+    }
+    if (corners <= 0.0 || corners >= 4.0) {
+        return corners * 0.25;
+    }
+    var sum = corners;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
+            if (x != 0 && y != 0) {
+                continue; // corners already sampled
+            }
             let offset = vec2<f32>(f32(x), f32(y)) * texel;
             sum = sum + textureSampleCompareLevel(
                 shadow_map,
                 shadow_sampler,
                 clamp(uv + offset, vec2<f32>(0.0), vec2<f32>(1.0)),
-                proj.z - bias,
+                depth_ref,
             );
         }
     }
