@@ -8,48 +8,11 @@ use crate::engine::types::{InstanceRaw, MeshId};
 use crate::game::world::World;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum ZombieKind {
     Shambler,
     Runner,
     Brute,
-}
-
-#[derive(Clone, Debug)]
-pub struct Zombie {
-    pub pos: Vec2,
-    pub vel: Vec2,
-    pub yaw: f32,
-    pub kind: ZombieKind,
-    pub hp: f32,
-    pub max_hp: f32,
-    pub speed: f32,
-    pub radius: f32,
-    pub damage: f32,
-    pub walk_phase: f32,
-    pub hit_flash: f32,
-    pub attack_cooldown: f32,
-    pub death_timer: Option<f32>,
-    pub scale: f32,
-    pub tint_var: f32,
-}
-
-impl Zombie {
-    pub fn is_alive(&self) -> bool {
-        self.death_timer.is_none()
-    }
-
-    pub fn head_world_pos(&self) -> Vec3 {
-        let h = match self.kind {
-            ZombieKind::Brute => 2.45,
-            ZombieKind::Runner => 1.72,
-            ZombieKind::Shambler => 1.88,
-        };
-        Vec3::new(
-            self.pos.x,
-            terrain_height(self.pos.x, self.pos.y) + h,
-            self.pos.y,
-        )
-    }
 }
 
 pub struct BulletHit {
@@ -58,8 +21,34 @@ pub struct BulletHit {
     pub kind: ZombieKind,
 }
 
+/// Structure-of-Arrays (SoA) zombie storage for L1/L2 cache locality and SIMD auto-vectorization.
+/// Hot physics/steering fields are kept in tightly packed parallel arrays separate from warm
+/// gameplay/render attributes. Alive zombies have `death_timer[i] < 0.0` (typically `-1.0`);
+/// collapsing corpses have `death_timer[i] >= 0.0` (avoids `Option<f32>` 8-byte padding).
 pub struct ZombieManager {
-    pub zombies: Vec<Zombie>,
+    // Hot physics/steering arrays
+    pos_x: Vec<f32>,
+    pos_z: Vec<f32>,
+    vel_x: Vec<f32>,
+    vel_z: Vec<f32>,
+    radius: Vec<f32>,
+    speed: Vec<f32>,
+    yaw: Vec<f32>,
+    hp: Vec<f32>,
+    max_hp: Vec<f32>,
+    death_timer: Vec<f32>,
+
+    // Warm gameplay/render arrays
+    kind: Vec<ZombieKind>,
+    damage: Vec<f32>,
+    scale: Vec<f32>,
+    tint_var: Vec<f32>,
+    walk_phase: Vec<f32>,
+    hit_flash: Vec<f32>,
+    attack_cooldown: Vec<f32>,
+
+    alive_cached: u32,
+
     pub grid: SpatialGrid,
     pub wave: u32,
     pub kills: u32,
@@ -78,10 +67,32 @@ impl Default for ZombieManager {
 
 impl ZombieManager {
     const CORPSE_LIFETIME: f32 = 2.6;
+    const INITIAL_CAPACITY: usize = 256;
 
     pub fn new() -> Self {
+        let cap = Self::INITIAL_CAPACITY;
         let mut mgr = Self {
-            zombies: Vec::with_capacity(256),
+            pos_x: Vec::with_capacity(cap),
+            pos_z: Vec::with_capacity(cap),
+            vel_x: Vec::with_capacity(cap),
+            vel_z: Vec::with_capacity(cap),
+            radius: Vec::with_capacity(cap),
+            speed: Vec::with_capacity(cap),
+            yaw: Vec::with_capacity(cap),
+            hp: Vec::with_capacity(cap),
+            max_hp: Vec::with_capacity(cap),
+            death_timer: Vec::with_capacity(cap),
+
+            kind: Vec::with_capacity(cap),
+            damage: Vec::with_capacity(cap),
+            scale: Vec::with_capacity(cap),
+            tint_var: Vec::with_capacity(cap),
+            walk_phase: Vec::with_capacity(cap),
+            hit_flash: Vec::with_capacity(cap),
+            attack_cooldown: Vec::with_capacity(cap),
+
+            alive_cached: 0,
+
             grid: SpatialGrid::new(2.5),
             wave: 0,
             kills: 0,
@@ -96,7 +107,27 @@ impl ZombieManager {
     }
 
     pub fn reset(&mut self) {
-        self.zombies.clear();
+        self.pos_x.clear();
+        self.pos_z.clear();
+        self.vel_x.clear();
+        self.vel_z.clear();
+        self.radius.clear();
+        self.speed.clear();
+        self.yaw.clear();
+        self.hp.clear();
+        self.max_hp.clear();
+        self.death_timer.clear();
+
+        self.kind.clear();
+        self.damage.clear();
+        self.scale.clear();
+        self.tint_var.clear();
+        self.walk_phase.clear();
+        self.hit_flash.clear();
+        self.attack_cooldown.clear();
+
+        self.alive_cached = 0;
+
         self.grid.clear();
         self.wave = 0;
         self.kills = 0;
@@ -107,12 +138,66 @@ impl ZombieManager {
         self.start_next_wave();
     }
 
-    pub fn alive_count(&self) -> u32 {
-        self.zombies.iter().filter(|z| z.is_alive()).count() as u32
+    #[inline]
+    fn swap_remove_zombie(&mut self, idx: usize) {
+        if self.death_timer[idx] < 0.0 {
+            self.alive_cached = self.alive_cached.saturating_sub(1);
+        }
+        self.pos_x.swap_remove(idx);
+        self.pos_z.swap_remove(idx);
+        self.vel_x.swap_remove(idx);
+        self.vel_z.swap_remove(idx);
+        self.radius.swap_remove(idx);
+        self.speed.swap_remove(idx);
+        self.yaw.swap_remove(idx);
+        self.hp.swap_remove(idx);
+        self.max_hp.swap_remove(idx);
+        self.death_timer.swap_remove(idx);
+
+        self.kind.swap_remove(idx);
+        self.damage.swap_remove(idx);
+        self.scale.swap_remove(idx);
+        self.tint_var.swap_remove(idx);
+        self.walk_phase.swap_remove(idx);
+        self.hit_flash.swap_remove(idx);
+        self.attack_cooldown.swap_remove(idx);
     }
 
+    #[inline]
+    pub fn alive_count(&self) -> u32 {
+        self.alive_cached
+    }
+
+    #[inline]
     pub fn remaining_in_wave(&self) -> u32 {
         self.alive_count() + self.to_spawn
+    }
+
+    /// Zero-allocation iterator helper invoking `f(head_world_pos, hp_ratio)` for every
+    /// alive zombie that has taken damage.
+    #[inline]
+    pub fn for_each_damaged(&self, mut f: impl FnMut(Vec3, f32)) {
+        let len = self.death_timer.len();
+        for i in 0..len {
+            if self.death_timer[i] >= 0.0 {
+                continue;
+            }
+            let max_hp = self.max_hp[i];
+            let hp = self.hp[i];
+            if hp >= max_hp - 0.1 {
+                continue;
+            }
+            let x = self.pos_x[i];
+            let z = self.pos_z[i];
+            let h = match self.kind[i] {
+                ZombieKind::Brute => 2.45,
+                ZombieKind::Runner => 1.72,
+                ZombieKind::Shambler => 1.88,
+            };
+            let head_pos = Vec3::new(x, terrain_height(x, z) + h, z);
+            let hp_ratio = (hp / max_hp.max(0.001)).clamp(0.0, 1.0);
+            f(head_pos, hp_ratio);
+        }
     }
 
     fn wave_size(wave: u32) -> u32 {
@@ -209,23 +294,26 @@ impl ZombieManager {
         };
 
         let to_player = (player_pos - pos).normalize_or(Vec2::Y);
-        self.zombies.push(Zombie {
-            pos,
-            vel: Vec2::ZERO,
-            yaw: to_player.x.atan2(to_player.y),
-            kind,
-            hp,
-            max_hp: hp,
-            speed,
-            radius,
-            damage,
-            walk_phase: rng.gen_range(0.0..std::f32::consts::TAU),
-            hit_flash: 0.0,
-            attack_cooldown: rng.gen_range(0.0..0.3),
-            death_timer: None,
-            scale,
-            tint_var: rng.gen_range(0.86..1.14),
-        });
+        self.pos_x.push(pos.x);
+        self.pos_z.push(pos.y);
+        self.vel_x.push(0.0);
+        self.vel_z.push(0.0);
+        self.radius.push(radius);
+        self.speed.push(speed);
+        self.yaw.push(to_player.x.atan2(to_player.y));
+        self.hp.push(hp);
+        self.max_hp.push(hp);
+        self.death_timer.push(-1.0);
+
+        self.kind.push(kind);
+        self.damage.push(damage);
+        self.scale.push(scale);
+        self.tint_var.push(rng.gen_range(0.86..1.14));
+        self.walk_phase.push(rng.gen_range(0.0..std::f32::consts::TAU));
+        self.hit_flash.push(0.0);
+        self.attack_cooldown.push(rng.gen_range(0.0..0.3));
+
+        self.alive_cached += 1;
     }
 
     /// Updates spawning, SpatialGrid rebuild, steering + separation, collision resolution,
@@ -263,54 +351,64 @@ impl ZombieManager {
 
         // Rebuild spatial grid with alive zombies for O(1) separation & bullet checks.
         self.grid.clear();
-        for (i, z) in self.zombies.iter().enumerate() {
-            if z.is_alive() {
-                self.grid.insert(i, z.pos);
+        let len = self.death_timer.len();
+        for i in 0..len {
+            if self.death_timer[i] < 0.0 {
+                self.grid.insert(i, Vec2::new(self.pos_x[i], self.pos_z[i]));
             }
         }
+        self.grid.finalize();
 
-        // Compute steering & separation forces without aliasing borrows.
+        // Compute steering & separation forces over tightly packed SoA slices.
         let mut total_player_damage = 0.0;
-        let len = self.zombies.len();
+        let blend = 1.0 - (-8.0 * dt).exp();
+        let yaw_blend = (10.0 * dt).min(1.0);
         for i in 0..len {
-            if let Some(t) = self.zombies[i].death_timer.as_mut() {
-                *t += dt;
-                self.zombies[i].hit_flash = (self.zombies[i].hit_flash - dt * 5.0).max(0.0);
+            let death_t = self.death_timer[i];
+            if death_t >= 0.0 {
+                self.death_timer[i] = death_t + dt;
+                self.hit_flash[i] = (self.hit_flash[i] - dt * 5.0).max(0.0);
                 continue;
             }
 
-            let pos = self.zombies[i].pos;
-            let radius = self.zombies[i].radius;
-            let speed = self.zombies[i].speed;
-            let kind = self.zombies[i].kind;
-            let damage = self.zombies[i].damage;
+            let px = self.pos_x[i];
+            let pz = self.pos_z[i];
+            let pos = Vec2::new(px, pz);
+            let radius = self.radius[i];
+            let speed = self.speed[i];
+            let kind = self.kind[i];
+            let damage = self.damage[i];
 
-            self.zombies[i].hit_flash = (self.zombies[i].hit_flash - dt * 5.5).max(0.0);
-            self.zombies[i].attack_cooldown = (self.zombies[i].attack_cooldown - dt).max(0.0);
+            self.hit_flash[i] = (self.hit_flash[i] - dt * 5.5).max(0.0);
+            self.attack_cooldown[i] = (self.attack_cooldown[i] - dt).max(0.0);
 
             // O(1) spatial grid neighbor query for crowd separation
             let sep_radius = radius * 2.35;
             self.query_buf.clear();
             self.grid.query_radius(pos, sep_radius, &mut self.query_buf);
 
-            let mut sep = Vec2::ZERO;
+            let mut sep_x = 0.0_f32;
+            let mut sep_z = 0.0_f32;
             for &j in &self.query_buf {
                 if j == i || j >= len {
                     continue;
                 }
-                let other = &self.zombies[j];
-                if !other.is_alive() {
+                if self.death_timer[j] >= 0.0 {
                     continue;
                 }
-                let diff = pos - other.pos;
-                let min_dist = radius + other.radius;
-                let dist_sq = diff.length_squared();
+                let dx = px - self.pos_x[j];
+                let dz = pz - self.pos_z[j];
+                let min_dist = radius + self.radius[j];
+                let dist_sq = dx * dx + dz * dz;
                 if dist_sq > 1e-6 && dist_sq < min_dist * min_dist {
                     let dist = dist_sq.sqrt();
-                    let strength = (min_dist - dist) / min_dist;
-                    sep += (diff / dist) * (strength * 4.5);
+                    let factor = ((min_dist - dist) / min_dist) * (4.5 / dist);
+                    sep_x += dx * factor;
+                    sep_z += dz * factor;
                 } else if dist_sq <= 1e-6 {
-                    sep += Vec2::new((i as f32).cos(), (i as f32).sin()) * 0.5;
+                    let angle = i as f32;
+                    sep_x += angle.cos() * 0.5;
+                    sep_z += angle.sin() * 0.5;
                 }
             }
 
@@ -326,22 +424,26 @@ impl ZombieManager {
                 dir_to_player * speed
             } else {
                 // Slow dramatic milling when player is dead
-                let wander = (self.zombies[i].walk_phase * 0.25).sin();
+                let wander = (self.walk_phase[i] * 0.25).sin();
                 Vec2::new(wander.cos(), wander.sin()) * (speed * 0.28)
             };
 
-            let desired_vel = seek_vel + sep * speed * 0.55;
-            let blend = 1.0 - (-8.0 * dt).exp();
-            let vel = self.zombies[i].vel.lerp(desired_vel, blend);
-            let clamped_vel = if vel.length() > speed * 1.3 {
-                vel.normalize() * (speed * 1.3)
+            let desired_vel = seek_vel + Vec2::new(sep_x, sep_z) * (speed * 0.55);
+            let cur_vel = Vec2::new(self.vel_x[i], self.vel_z[i]);
+            let vel = cur_vel.lerp(desired_vel, blend);
+            let max_speed = speed * 1.3;
+            let vel_len_sq = vel.length_squared();
+            let clamped_vel = if vel_len_sq > max_speed * max_speed {
+                vel * (max_speed / vel_len_sq.sqrt())
             } else {
                 vel
             };
 
             let new_pos = world.resolve_circle(pos + clamped_vel * dt, radius);
-            self.zombies[i].vel = clamped_vel;
-            self.zombies[i].pos = new_pos;
+            self.vel_x[i] = clamped_vel.x;
+            self.vel_z[i] = clamped_vel.y;
+            self.pos_x[i] = new_pos.x;
+            self.pos_z[i] = new_pos.y;
 
             let move_speed = clamped_vel.length();
             let anim_rate = match kind {
@@ -349,7 +451,7 @@ impl ZombieManager {
                 ZombieKind::Brute => 1.55,
                 ZombieKind::Shambler => 2.15,
             };
-            self.zombies[i].walk_phase += dt * move_speed.max(0.5) * anim_rate;
+            self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
             let face_dir = if player_alive && dist_to_player < 5.0 {
                 dir_to_player
@@ -359,15 +461,15 @@ impl ZombieManager {
                 dir_to_player
             };
             let target_yaw = face_dir.x.atan2(face_dir.y);
-            self.zombies[i].yaw = lerp_angle(self.zombies[i].yaw, target_yaw, (10.0 * dt).min(1.0));
+            self.yaw[i] = lerp_angle(self.yaw[i], target_yaw, yaw_blend);
 
             // Melee attack check
             if player_alive
                 && dist_to_player <= radius + player_radius + 0.42
-                && self.zombies[i].attack_cooldown <= 0.0
+                && self.attack_cooldown[i] <= 0.0
             {
                 total_player_damage += damage;
-                self.zombies[i].attack_cooldown = match kind {
+                self.attack_cooldown[i] = match kind {
                     ZombieKind::Runner => 0.65,
                     ZombieKind::Brute => 1.15,
                     ZombieKind::Shambler => 0.90,
@@ -375,19 +477,24 @@ impl ZombieManager {
             }
         }
 
-        // Despawn fully decayed corpses
-        self.zombies.retain(|z| {
-            z.death_timer
-                .map_or(true, |t| t < Self::CORPSE_LIFETIME)
-        });
-
-        // Re-sync grid after removals so bullet raycasts right after update stay exact.
-        self.grid.clear();
-        for (i, z) in self.zombies.iter().enumerate() {
-            if z.is_alive() {
-                self.grid.insert(i, z.pos);
+        // Despawn fully decayed corpses in O(1) each via swap_remove
+        let mut i = 0;
+        while i < self.death_timer.len() {
+            if self.death_timer[i] >= Self::CORPSE_LIFETIME {
+                self.swap_remove_zombie(i);
+            } else {
+                i += 1;
             }
         }
+
+        // Re-sync grid after movement & removals so bullet raycasts right after update stay exact.
+        self.grid.clear();
+        for i in 0..self.death_timer.len() {
+            if self.death_timer[i] < 0.0 {
+                self.grid.insert(i, Vec2::new(self.pos_x[i], self.pos_z[i]));
+            }
+        }
+        self.grid.finalize();
 
         total_player_damage
     }
@@ -413,6 +520,7 @@ impl ZombieManager {
 
         let mut best_idx: Option<usize> = None;
         let mut best_t = max_t;
+        let len = self.death_timer.len();
 
         for s in 0..=steps {
             let frac = (s as f32 / steps as f32) * max_t;
@@ -421,21 +529,18 @@ impl ZombieManager {
             self.grid.query_radius(sample, 2.35, &mut self.query_buf);
 
             for &idx in &self.query_buf {
-                if idx >= self.zombies.len() {
-                    continue;
-                }
-                let z = &self.zombies[idx];
-                if !z.is_alive() {
+                if idx >= len || self.death_timer[idx] >= 0.0 {
                     continue;
                 }
 
-                let t = ((z.pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
+                let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
+                let t = ((z_pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
                 if t >= best_t {
                     continue;
                 }
                 let closest = a + seg * t;
-                let hit_radius = z.radius + 0.16;
-                if (z.pos - closest).length_squared() <= hit_radius * hit_radius {
+                let hit_radius = self.radius[idx] + 0.16;
+                if (z_pos - closest).length_squared() <= hit_radius * hit_radius {
                     best_t = t;
                     best_idx = Some(idx);
                 }
@@ -447,91 +552,102 @@ impl ZombieManager {
         }
 
         let idx = best_idx?;
-        let z = &mut self.zombies[idx];
-        z.hp -= damage;
-        z.hit_flash = 1.0;
+        let kind = self.kind[idx];
+        self.hp[idx] -= damage;
+        self.hit_flash[idx] = 1.0;
 
-        let kb = match z.kind {
+        let kb = match kind {
             ZombieKind::Brute => 1.8,
             ZombieKind::Runner => 5.2,
             ZombieKind::Shambler => 3.8,
         };
-        z.vel += knockback_dir * kb;
+        self.vel_x[idx] += knockback_dir.x * kb;
+        self.vel_z[idx] += knockback_dir.y * kb;
 
-        let killed = z.hp <= 0.0;
+        let killed = self.hp[idx] <= 0.0;
         if killed {
-            z.hp = 0.0;
-            z.death_timer = Some(0.0);
+            self.hp[idx] = 0.0;
+            self.death_timer[idx] = 0.0;
+            self.alive_cached = self.alive_cached.saturating_sub(1);
             self.kills += 1;
         }
 
         Some(BulletHit {
             pos_xz: a + seg * best_t,
             killed,
-            kind: z.kind,
+            kind,
         })
     }
 
     pub fn render(&self, renderer: &mut Renderer) {
-        for z in &self.zombies {
-            let base_y = terrain_height(z.pos.x, z.pos.y);
-            let root_pos = Vec3::new(z.pos.x, base_y, z.pos.y);
-            let yaw_rot = Quat::from_rotation_y(z.yaw);
+        let len = self.death_timer.len();
+        for i in 0..len {
+            let px = self.pos_x[i];
+            let pz = self.pos_z[i];
+            let base_y = terrain_height(px, pz);
+            let root_pos = Vec3::new(px, base_y, pz);
+            let yaw_rot = Quat::from_rotation_y(self.yaw[i]);
+            let death_t = self.death_timer[i];
+            let is_alive = death_t < 0.0;
+            let kind = self.kind[i];
+            let tint = self.tint_var[i];
+            let scale = self.scale[i];
+            let walk_phase = self.walk_phase[i];
+            let hit_flash = self.hit_flash[i];
 
-            let (collapse, sink) = match z.death_timer {
-                Some(t) => {
-                    let c = (t / 0.34).min(1.0);
-                    let ease = 1.0 - (1.0 - c) * (1.0 - c);
-                    let late_sink = ((t - 1.6) / 1.0).clamp(0.0, 1.0) * 0.45;
-                    (ease, late_sink)
-                }
-                None => (0.0, 0.0),
+            let (collapse, sink) = if !is_alive {
+                let c = (death_t / 0.34).min(1.0);
+                let ease = 1.0 - (1.0 - c) * (1.0 - c);
+                let late_sink = ((death_t - 1.6) / 1.0).clamp(0.0, 1.0) * 0.45;
+                (ease, late_sink)
+            } else {
+                (0.0, 0.0)
             };
 
-            let (base_body, base_head, base_limb, forward_lean) = match z.kind {
+            let (base_body, base_head, base_limb, forward_lean) = match kind {
                 ZombieKind::Shambler => (
-                    [0.35 * z.tint_var, 0.46 * z.tint_var, 0.27 * z.tint_var, 1.0],
-                    [0.42 * z.tint_var, 0.54 * z.tint_var, 0.33 * z.tint_var, 1.0],
-                    [0.24 * z.tint_var, 0.29 * z.tint_var, 0.20 * z.tint_var, 1.0],
+                    [0.35 * tint, 0.46 * tint, 0.27 * tint, 1.0],
+                    [0.42 * tint, 0.54 * tint, 0.33 * tint, 1.0],
+                    [0.24 * tint, 0.29 * tint, 0.20 * tint, 1.0],
                     0.22,
                 ),
                 ZombieKind::Runner => (
-                    [0.54 * z.tint_var, 0.28 * z.tint_var, 0.24 * z.tint_var, 1.0],
-                    [0.62 * z.tint_var, 0.35 * z.tint_var, 0.30 * z.tint_var, 1.0],
-                    [0.32 * z.tint_var, 0.20 * z.tint_var, 0.19 * z.tint_var, 1.0],
+                    [0.54 * tint, 0.28 * tint, 0.24 * tint, 1.0],
+                    [0.62 * tint, 0.35 * tint, 0.30 * tint, 1.0],
+                    [0.32 * tint, 0.20 * tint, 0.19 * tint, 1.0],
                     0.42,
                 ),
                 ZombieKind::Brute => (
-                    [0.29 * z.tint_var, 0.21 * z.tint_var, 0.34 * z.tint_var, 1.0],
-                    [0.36 * z.tint_var, 0.28 * z.tint_var, 0.40 * z.tint_var, 1.0],
-                    [0.21 * z.tint_var, 0.17 * z.tint_var, 0.25 * z.tint_var, 1.0],
+                    [0.29 * tint, 0.21 * tint, 0.34 * tint, 1.0],
+                    [0.36 * tint, 0.28 * tint, 0.40 * tint, 1.0],
+                    [0.21 * tint, 0.17 * tint, 0.25 * tint, 1.0],
                     0.16,
                 ),
             };
 
             let flash_col = [1.8, 1.5, 1.2, 1.0];
             let fade = if collapse > 0.0 { 0.62 } else { 1.0 };
-            let body_col = lerp_col(scale_rgb(base_body, fade), flash_col, z.hit_flash);
-            let head_col = lerp_col(scale_rgb(base_head, fade), flash_col, z.hit_flash);
-            let limb_col = lerp_col(scale_rgb(base_limb, fade), flash_col, z.hit_flash);
+            let body_col = lerp_col(scale_rgb(base_body, fade), flash_col, hit_flash);
+            let head_col = lerp_col(scale_rgb(base_head, fade), flash_col, hit_flash);
+            let limb_col = lerp_col(scale_rgb(base_limb, fade), flash_col, hit_flash);
 
-            let alive_mult = if z.is_alive() { 1.0 } else { 0.0 };
-            let swing = z.walk_phase.sin() * 0.68 * alive_mult;
-            let bob = (z.walk_phase * 2.0).abs().sin() * 0.055 * alive_mult;
-            let sway = (z.walk_phase * 0.7).sin() * 0.12 * alive_mult;
+            let alive_mult = if is_alive { 1.0 } else { 0.0 };
+            let swing = walk_phase.sin() * 0.68 * alive_mult;
+            let bob = (walk_phase * 2.0).abs().sin() * 0.055 * alive_mult;
+            let sway = (walk_phase * 0.7).sin() * 0.12 * alive_mult;
 
             let death_rot = Quat::from_rotation_x(-collapse * std::f32::consts::FRAC_PI_2);
             let root = Mat4::from_scale_rotation_translation(
-                Vec3::splat(z.scale),
+                Vec3::splat(scale),
                 yaw_rot * death_rot * Quat::from_rotation_z(sway),
                 root_pos + Vec3::new(0.0, bob - sink, 0.0),
             );
 
-            let cull_center = root_pos + Vec3::new(0.0, 0.9 * z.scale, 0.0);
-            let cull_radius = 1.45 * z.scale;
+            let cull_center = root_pos + Vec3::new(0.0, 0.9 * scale, 0.0);
+            let cull_radius = 1.45 * scale;
 
             // Torso hunched forward
-            let torso_w = if z.kind == ZombieKind::Brute { 1.28 } else { 0.96 };
+            let torso_w = if kind == ZombieKind::Brute { 1.28 } else { 0.96 };
             let torso = root
                 * Mat4::from_translation(Vec3::new(0.0, 0.95, 0.0))
                 * Mat4::from_rotation_x(forward_lean)
@@ -558,12 +674,12 @@ impl ZombieManager {
             // Outstretched reaching arms
             let reach_l = -std::f32::consts::FRAC_PI_2 + 0.25 + swing * 0.24;
             let reach_r = -std::f32::consts::FRAC_PI_2 + 0.18 - swing * 0.24;
-            let arm_scale = if z.kind == ZombieKind::Brute {
+            let arm_scale = if kind == ZombieKind::Brute {
                 Vec3::new(1.15, 1.12, 1.15)
             } else {
                 Vec3::new(0.76, 0.96, 0.76)
             };
-            let arm_offset_x = if z.kind == ZombieKind::Brute { 0.38 } else { 0.29 };
+            let arm_offset_x = if kind == ZombieKind::Brute { 0.38 } else { 0.29 };
 
             let left_arm = root
                 * Mat4::from_translation(Vec3::new(-arm_offset_x, 1.24, forward_lean * 0.25))

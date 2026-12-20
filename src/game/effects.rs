@@ -308,26 +308,30 @@ impl Effects {
         let aspect = (screen_w / screen_h.max(1.0)).max(0.5);
 
         // 1. World-space mini health bars above damaged alive zombies
-        for z in &zombies.zombies {
-            if !z.is_alive() || z.hp >= z.max_hp - 0.1 {
-                continue;
-            }
-            let Some(uv) = camera.world_to_screen01(z.head_world_pos()) else {
-                continue;
+        zombies.for_each_damaged(|head_pos, ratio| {
+            let Some(uv) = camera.world_to_screen01(head_pos) else {
+                return;
             };
             if !(0.0..=1.0).contains(&uv.x) || !(0.0..=1.0).contains(&uv.y) {
-                continue;
+                return;
             }
-            let w = if z.kind == crate::game::zombie::ZombieKind::Brute {
-                0.042
-            } else {
-                0.028
-            };
+            let w = 0.028;
             let h = 0.0055;
-            let ratio = (z.hp / z.max_hp).clamp(0.0, 1.0);
-            renderer.submit_hud_rect(uv.x - w * 0.5 - 0.001, uv.y - h * 0.5 - 0.001, w + 0.002, h + 0.002, [0.05, 0.05, 0.05, 0.78]);
-            renderer.submit_hud_rect(uv.x - w * 0.5, uv.y - h * 0.5, w * ratio, h, [0.92, 0.20, 0.16, 0.92]);
-        }
+            renderer.submit_hud_rect(
+                uv.x - w * 0.5 - 0.001,
+                uv.y - h * 0.5 - 0.001,
+                w + 0.002,
+                h + 0.002,
+                [0.05, 0.05, 0.05, 0.78],
+            );
+            renderer.submit_hud_rect(
+                uv.x - w * 0.5,
+                uv.y - h * 0.5,
+                w * ratio,
+                h,
+                [0.92, 0.20, 0.16, 0.92],
+            );
+        });
 
         // 2. Top-left tactical player status bars (HP, Stamina, Ammo pips + Reload bar)
         let panel_x = 0.020;
