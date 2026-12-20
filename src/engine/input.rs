@@ -8,6 +8,7 @@ use winit::keyboard::KeyCode;
 pub struct InputState {
     pub mouse_pos: Vec2,
     pub mouse_delta: Vec2,
+    pub raw_mouse_delta: Vec2,
     pub scroll_delta: f32,
     pub left_down: bool,
     pub right_down: bool,
@@ -29,6 +30,7 @@ impl InputState {
         Self {
             mouse_pos: Vec2::ZERO,
             mouse_delta: Vec2::ZERO,
+            raw_mouse_delta: Vec2::ZERO,
             scroll_delta: 0.0,
             left_down: false,
             right_down: false,
@@ -43,6 +45,7 @@ impl InputState {
     /// Clears transient per-frame deltas and edge-triggered press flags.
     pub fn end_frame(&mut self) {
         self.mouse_delta = Vec2::ZERO;
+        self.raw_mouse_delta = Vec2::ZERO;
         self.scroll_delta = 0.0;
         self.left_just_pressed = false;
         self.keys_just_pressed.clear();
@@ -84,6 +87,11 @@ impl InputState {
             self.has_mouse_pos = true;
         }
         self.mouse_pos = new_pos;
+    }
+
+    pub fn handle_raw_mouse_motion(&mut self, dx: f32, dy: f32) {
+        self.raw_mouse_delta.x += dx;
+        self.raw_mouse_delta.y += dy;
     }
 
     pub fn handle_scroll(&mut self, delta: f32) {

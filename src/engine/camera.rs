@@ -5,8 +5,21 @@ const MIN_PITCH: f32 = 0.45;
 const MAX_PITCH: f32 = 1.35;
 const MIN_DISTANCE: f32 = 10.0;
 const MAX_DISTANCE: f32 = 42.0;
+const FPS_FOV_DEG: f32 = 70.0;
+const FPS_NEAR: f32 = 0.08;
+const FPS_MAX_PITCH: f32 = 1.15;
+const FPS_DEFAULT_PITCH: f32 = -0.04;
+const FPS_SENS_YAW: f32 = 0.0024;
+const FPS_SENS_PITCH: f32 = 0.0022;
 
-/// Men of War style angled tactical third-person/isometric camera.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum CameraMode {
+    #[default]
+    Tactical3rd,
+    FirstPerson,
+}
+
+/// Men of War style angled tactical third-person/isometric camera with optional first-person mode.
 #[derive(Copy, Clone, Debug)]
 pub struct TacticalCamera {
     pub target: Vec3,
@@ -19,6 +32,10 @@ pub struct TacticalCamera {
     pub far: f32,
     pub shake_time: f32,
     pub shake_intensity: f32,
+    pub mode: CameraMode,
+    pub fps_eye: Vec3,
+    pub fps_yaw: f32,
+    pub fps_pitch: f32,
 }
 
 impl TacticalCamera {
@@ -34,7 +51,54 @@ impl TacticalCamera {
             far: 220.0,
             shake_time: 0.0,
             shake_intensity: 0.0,
+            mode: CameraMode::Tactical3rd,
+            fps_eye: Vec3::new(0.0, 1.52, 0.0),
+            fps_yaw: 0.0,
+            fps_pitch: 0.0,
         }
+    }
+
+    pub fn is_fps(&self) -> bool {
+        self.mode == CameraMode::FirstPerson
+    }
+
+    pub fn toggle_mode(&mut self, player_eye: Vec3, player_yaw: f32) {
+        match self.mode {
+            CameraMode::Tactical3rd => {
+                self.mode = CameraMode::FirstPerson;
+                self.fps_eye = player_eye;
+                self.fps_yaw = player_yaw;
+                self.fps_pitch = FPS_DEFAULT_PITCH;
+            }
+            CameraMode::FirstPerson => {
+                self.mode = CameraMode::Tactical3rd;
+            }
+        }
+    }
+
+    pub fn set_fps_eye(&mut self, eye: Vec3) {
+        self.fps_eye = eye;
+    }
+
+    pub fn fps_look(&mut self, dx: f32, dy: f32) {
+        // Right-handed Y-up: yaw=0 faces +Z, right = forward x Y = (-cos(yaw), 0, sin(yaw)).
+        // Turning right (dx > 0) decreases yaw; moving mouse up (dy < 0) increases pitch.
+        self.fps_yaw -= dx * FPS_SENS_YAW;
+        self.fps_pitch = (self.fps_pitch - dy * FPS_SENS_PITCH).clamp(-FPS_MAX_PITCH, FPS_MAX_PITCH);
+    }
+
+    pub fn fps_forward(&self) -> Vec3 {
+        let cp = self.fps_pitch.cos();
+        Vec3::new(
+            self.fps_yaw.sin() * cp,
+            self.fps_pitch.sin(),
+            self.fps_yaw.cos() * cp,
+        )
+        .normalize()
+    }
+
+    pub fn fps_right(&self) -> Vec3 {
+        self.fps_forward().cross(Vec3::Y).normalize_or(Vec3::NEG_X)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -52,15 +116,8 @@ impl TacticalCamera {
         }
     }
 
-    pub fn eye_position(&self) -> Vec3 {
-        let cos_p = self.pitch.cos();
-        let offset = Vec3::new(
-            cos_p * self.yaw.sin(),
-            self.pitch.sin(),
-            cos_p * self.yaw.cos(),
-        ) * self.distance;
-
-        let shake = if self.shake_time > 0.0 {
+    fn shake_offset(&self) -> Vec3 {
+        if self.shake_time > 0.0 {
             let t = self.shake_time;
             let amp = self.shake_intensity * (t * 4.0).clamp(0.0, 1.0);
             Vec3::new(
@@ -70,27 +127,67 @@ impl TacticalCamera {
             )
         } else {
             Vec3::ZERO
-        };
+        }
+    }
 
-        self.target + offset + shake
+    pub fn eye_position(&self) -> Vec3 {
+        let shake = self.shake_offset();
+        match self.mode {
+            CameraMode::FirstPerson => self.fps_eye + shake,
+            CameraMode::Tactical3rd => {
+                let cos_p = self.pitch.cos();
+                let offset = Vec3::new(
+                    cos_p * self.yaw.sin(),
+                    self.pitch.sin(),
+                    cos_p * self.yaw.cos(),
+                ) * self.distance;
+                self.target + offset + shake
+            }
+        }
     }
 
     /// Forward ground-plane movement vector (XZ mapped to Vec2 x, y).
     pub fn forward_xz(&self) -> Vec2 {
-        Vec2::new(-self.yaw.sin(), -self.yaw.cos())
+        match self.mode {
+            CameraMode::FirstPerson => {
+                let f = self.fps_forward();
+                Vec2::new(f.x, f.z).normalize_or(Vec2::Y)
+            }
+            CameraMode::Tactical3rd => Vec2::new(-self.yaw.sin(), -self.yaw.cos()),
+        }
     }
 
     /// Rightward ground-plane movement vector (XZ mapped to Vec2 x, y).
     pub fn right_xz(&self) -> Vec2 {
-        Vec2::new(self.yaw.cos(), -self.yaw.sin())
+        match self.mode {
+            CameraMode::FirstPerson => {
+                let r = self.fps_right();
+                Vec2::new(r.x, r.z).normalize_or(Vec2::NEG_X)
+            }
+            CameraMode::Tactical3rd => Vec2::new(self.yaw.cos(), -self.yaw.sin()),
+        }
     }
 
     pub fn view_matrix(&self) -> Mat4 {
-        Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y)
+        let eye = self.eye_position();
+        match self.mode {
+            CameraMode::FirstPerson => Mat4::look_at_rh(eye, eye + self.fps_forward(), Vec3::Y),
+            CameraMode::Tactical3rd => Mat4::look_at_rh(eye, self.target, Vec3::Y),
+        }
     }
 
     pub fn proj_matrix(&self) -> Mat4 {
-        Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far)
+        match self.mode {
+            CameraMode::FirstPerson => Mat4::perspective_rh(
+                FPS_FOV_DEG.to_radians(),
+                self.aspect.max(0.01),
+                FPS_NEAR,
+                self.far,
+            ),
+            CameraMode::Tactical3rd => {
+                Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far)
+            }
+        }
     }
 
     pub fn view_proj(&self) -> Mat4 {
