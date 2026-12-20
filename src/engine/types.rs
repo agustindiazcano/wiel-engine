@@ -63,6 +63,31 @@ impl TimeOfDay {
     }
 }
 
+/// Selectable battlefield maps switchable from the Escape menu.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum MapId {
+    #[default]
+    EarthOutpost = 0,
+    AlienHive = 1,
+}
+
+impl MapId {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::EarthOutpost => Self::AlienHive,
+            Self::AlienHive => Self::EarthOutpost,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::EarthOutpost => "EARTH OUTPOST",
+            Self::AlienHive => "LV-426 ALIEN HIVE",
+        }
+    }
+}
+
 /// Procedural PBR material layer index encoded in `Vertex.color[3]`.
 pub const MAT_TERRAIN: u8 = 0;
 pub const MAT_STONE: u8 = 1;
@@ -245,7 +270,11 @@ pub enum MeshId {
     Tracer = 11,
     Particle = 12,
     ZombieUnified = 13,
-    COUNT = 14,
+    Dropship = 14,
+    AlienHiveSpire = 15,
+    AlienEgg = 16,
+    XenomorphUnified = 17,
+    COUNT = 18,
 }
 
 impl MeshId {

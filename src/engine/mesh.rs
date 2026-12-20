@@ -418,7 +418,7 @@ impl MeshBuilder {
     }
 }
 
-/// Builds all 14 built-in procedural meshes in exact `MeshId` enum order.
+/// Builds all 18 built-in procedural meshes in exact `MeshId` enum order.
 fn tag_material(mut mesh: MeshData, mat_id: u8) -> MeshData {
     for v in &mut mesh.vertices {
         v.color[3] = mat_id;
@@ -442,6 +442,10 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_tracer(), MAT_CLOTH),          // 11
         tag_material(build_particle(), MAT_STONE),        // 12
         tag_material(build_zombie_unified(), MAT_CLOTH),  // 13
+        tag_material(build_dropship(), MAT_STONE),        // 14
+        tag_material(build_hive_spire(), MAT_STONE),      // 15
+        tag_material(build_alien_egg(), MAT_CLOTH),       // 16
+        tag_material(build_xenomorph_unified(), MAT_CLOTH), // 17
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes
@@ -1021,6 +1025,353 @@ fn build_zombie_unified() -> MeshData {
         // Flat grounded boot/foot resting at y=0.0
         b.add_tapered_box((sx, 0.03), 0.0, 0.11, 0.14, 0.22, 0.125, 0.14, boot_col, cloth_dark);
     }
+
+    b.finish()
+}
+
+/// 14: Armored VTOL dropship (~15m long, nose toward +Z, landing gear resting at y=0).
+/// Rear loading ramp opens at -Z. Neutral grey palette so instance tint drives the livery.
+fn build_dropship() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let hull = [0.62, 0.64, 0.60];
+    let hull_dark = [0.40, 0.42, 0.40];
+    let hull_hi = [0.78, 0.80, 0.76];
+    let glass = [0.10, 0.16, 0.20];
+    let engine = [0.30, 0.31, 0.32];
+    let glow = [1.0, 0.62, 0.25];
+    let stripe = [0.82, 0.62, 0.18];
+
+    // Main fuselage (cargo bay) y: 1.4..4.0
+    b.add_box(Vec3::new(0.0, 2.7, -0.5), Vec3::new(4.0, 2.6, 9.0), hull);
+    // Armored roof spine
+    b.add_tapered_box((0.0, -0.5), 4.0, 4.6, 3.4, 8.4, 1.6, 7.2, hull_hi, hull);
+    // Lower belly keel
+    b.add_tapered_box((0.0, -0.3), 1.05, 1.45, 2.6, 7.6, 3.8, 8.6, hull_dark, hull_dark);
+    // Hazard stripes along flanks
+    for sx in [-2.02_f32, 2.02] {
+        b.add_box(Vec3::new(sx, 3.35, -0.5), Vec3::new(0.06, 0.22, 8.4), stripe);
+    }
+
+    // Wedge nose + cockpit (+Z)
+    let n0 = 4.0;
+    let n1 = 7.6;
+    b.quad_flat(
+        Vec3::new(-2.0, 4.0, n0),
+        Vec3::new(2.0, 4.0, n0),
+        Vec3::new(0.7, 2.9, n1),
+        Vec3::new(-0.7, 2.9, n1),
+        glass,
+        Vec3::new(0.0, 0.8, 0.6),
+    );
+    b.quad_flat(
+        Vec3::new(-2.0, 1.4, n0),
+        Vec3::new(2.0, 1.4, n0),
+        Vec3::new(0.7, 2.1, n1),
+        Vec3::new(-0.7, 2.1, n1),
+        hull_dark,
+        Vec3::new(0.0, -0.8, 0.6),
+    );
+    for sx in [-1.0_f32, 1.0] {
+        b.quad_flat(
+            Vec3::new(2.0 * sx, 1.4, n0),
+            Vec3::new(2.0 * sx, 4.0, n0),
+            Vec3::new(0.7 * sx, 2.9, n1),
+            Vec3::new(0.7 * sx, 2.1, n1),
+            hull,
+            Vec3::new(sx, 0.0, 0.5),
+        );
+    }
+    b.quad_flat(
+        Vec3::new(-0.7, 2.1, n1),
+        Vec3::new(0.7, 2.1, n1),
+        Vec3::new(0.7, 2.9, n1),
+        Vec3::new(-0.7, 2.9, n1),
+        hull_hi,
+        Vec3::Z,
+    );
+    // Chin gun turret
+    b.add_box(Vec3::new(0.0, 1.35, 6.3), Vec3::new(0.7, 0.5, 0.7), hull_dark);
+    b.add_tapered_segment(
+        Vec3::new(0.0, 1.3, 6.5),
+        Vec3::new(0.0, 1.25, 8.4),
+        0.09,
+        0.07,
+        6,
+        hull_dark,
+        hull_dark,
+        false,
+        true,
+    );
+
+    // Stub wings + twin VTOL engine nacelles
+    for sx in [-1.0_f32, 1.0] {
+        b.add_tapered_box((sx * 3.3, -0.6), 3.0, 3.35, 2.6, 2.8, 2.6, 2.2, hull_dark, hull);
+        let c = Vec3::new(sx * 5.1, 3.0, -0.6);
+        b.add_tapered_segment(
+            c + Vec3::new(0.0, 0.0, 2.6),
+            c + Vec3::new(0.0, 0.0, -2.8),
+            0.95,
+            0.80,
+            10,
+            engine,
+            hull_dark,
+            true,
+            false,
+        );
+        // Exhaust ring (bright vertex color; HDR glow comes from emissive particles)
+        b.add_tapered_segment(
+            c + Vec3::new(0.0, 0.0, -2.8),
+            c + Vec3::new(0.0, 0.0, -3.0),
+            0.66,
+            0.55,
+            10,
+            glow,
+            glow,
+            false,
+            true,
+        );
+        // Downward VTOL thrust ports
+        b.add_frustum((c.x, c.z + 0.6), 1.85, 2.15, 0.55, 0.7, 8, 0.0, glow, engine, true, false);
+        // Weapon pod under each wing
+        b.add_box(c + Vec3::new(0.0, -1.15, 1.2), Vec3::new(0.45, 0.45, 2.0), hull_dark);
+    }
+
+    // Tail fins
+    for sx in [-1.0_f32, 1.0] {
+        b.add_box_transformed(
+            Vec3::new(sx * 1.4, 4.9, -4.3),
+            Vec3::new(0.18, 1.6, 1.8),
+            Quat::from_rotation_z(-sx * 0.35),
+            hull,
+            1.05,
+            0.85,
+        );
+    }
+
+    // Lowered rear ramp sloping to the ground (-Z)
+    b.quad_flat(
+        Vec3::new(-1.7, 1.42, -5.0),
+        Vec3::new(1.7, 1.42, -5.0),
+        Vec3::new(1.7, 0.02, -7.6),
+        Vec3::new(-1.7, 0.02, -7.6),
+        hull_dark,
+        Vec3::new(0.0, 0.88, -0.47),
+    );
+    b.add_box(Vec3::new(0.0, 0.7, -6.3), Vec3::new(3.4, 0.1, 0.1), stripe);
+    // Interior bay lighting visible through the open ramp
+    b.add_box(Vec3::new(0.0, 3.6, -4.9), Vec3::new(2.6, 0.12, 0.2), [1.0, 0.95, 0.80]);
+
+    // Landing gear struts + pads
+    for (gx, gz) in [(-1.6_f32, 3.0_f32), (1.6, 3.0), (-1.7, -3.6), (1.7, -3.6)] {
+        b.add_box(Vec3::new(gx, 0.75, gz), Vec3::new(0.22, 1.4, 0.22), hull_dark);
+        b.add_box(Vec3::new(gx, 0.06, gz), Vec3::new(0.7, 0.12, 0.9), hull_dark);
+    }
+
+    b.finish()
+}
+
+/// 15: Organic resin hive spire (~7m tall) with ribbed vertebral ridges.
+fn build_hive_spire() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let base = [0.30, 0.34, 0.33];
+    let mid = [0.42, 0.47, 0.45];
+    let tip = [0.55, 0.60, 0.56];
+    let rib = [0.62, 0.66, 0.60];
+
+    // Twisting stack of tapered segments
+    let mut prev = Vec3::new(0.0, 0.0, 0.0);
+    let mut r_prev = 1.25_f32;
+    let steps = 6;
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let lean = Vec3::new((t * 2.6).sin() * 0.55 * t, 0.0, (t * 1.9).cos() * 0.35 * t - 0.35 * t);
+        let p = Vec3::new(0.0, t * 7.0, 0.0) + lean;
+        let r = 1.25 * (1.0 - t).powf(0.8) + 0.04;
+        let c0 = lerp_rgb(base, mid, t - 1.0 / steps as f32);
+        let c1 = lerp_rgb(mid, tip, t);
+        b.add_tapered_segment(prev, p, r_prev, r, 7, c0, c1, i == 1, false);
+        // Vertebral rib collar
+        if i < steps {
+            b.add_tapered_segment(
+                p - Vec3::Y * 0.12,
+                p + Vec3::Y * 0.12,
+                r * 1.22,
+                r * 1.15,
+                7,
+                rib,
+                rib,
+                true,
+                true,
+            );
+        }
+        prev = p;
+        r_prev = r;
+    }
+
+    // Buttress roots flaring into the ground
+    for k in 0..5 {
+        let a = k as f32 / 5.0 * std::f32::consts::TAU + 0.3;
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        b.add_tapered_segment(
+            d * 0.6 + Vec3::Y * 1.4,
+            d * 2.3 + Vec3::Y * 0.02,
+            0.38,
+            0.12,
+            5,
+            mid,
+            base,
+            false,
+            true,
+        );
+    }
+
+    b.finish()
+}
+
+/// 16: Leathery alien egg (~1m tall) with a four-petal crown.
+fn build_alien_egg() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let shell = [0.62, 0.56, 0.42];
+    let shell_dark = [0.40, 0.34, 0.26];
+    let vein = [0.30, 0.40, 0.22];
+    let inner = [0.55, 0.85, 0.30];
+
+    // Ovoid body via stacked frustums
+    let profile = [
+        (0.00_f32, 0.18_f32),
+        (0.15, 0.34),
+        (0.40, 0.42),
+        (0.68, 0.38),
+        (0.88, 0.27),
+        (0.98, 0.20),
+    ];
+    for w in profile.windows(2) {
+        let (y0, r0) = w[0];
+        let (y1, r1) = w[1];
+        b.add_frustum((0.0, 0.0), y0, y1, r0, r1, 8, 0.0, lerp_rgb(shell_dark, shell, y0), lerp_rgb(shell_dark, shell, y1), y0 == 0.0, false);
+    }
+    // Faintly glowing membrane in the crown
+    b.add_frustum((0.0, 0.0), 0.94, 0.97, 0.19, 0.0, 8, 0.0, inner, inner, false, false);
+    // Four crown petals (closed cross)
+    for k in 0..4 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        b.add_tapered_segment(d * 0.16 + Vec3::Y * 0.94, d * 0.05 + Vec3::Y * 1.07, 0.09, 0.02, 4, shell, shell, false, false);
+    }
+    // Surface veins
+    for k in 0..3 {
+        let a = k as f32 / 3.0 * std::f32::consts::TAU;
+        let d = Vec3::new(a.cos(), 0.0, a.sin());
+        b.add_tapered_segment(d * 0.40 + Vec3::Y * 0.30, d * 0.36 + Vec3::Y * 0.78, 0.035, 0.03, 4, vein, vein, false, false);
+    }
+    b.finish()
+}
+
+/// 17: Unified biomechanical xenomorph facing +Z with feet at y=0.0.
+/// Anatomical `part_id` (normal.w) drives `xeno*.wgsl` GPU skinning:
+///   0 = Torso, 1 = Head, 2/3 = L/R Arm, 4/5 = L/R Leg, 6 = Tail root, 7 = Tail tip.
+/// Pivots must match the shaders: hip (0,0.76,0), neck (0,1.44,0.02), shoulders (+-0.30,1.32,0.04),
+/// hips (+-0.16,0.76,-0.02), tail root (0,0.78,-0.18), tail mid (0,0.86,-1.15).
+/// Near-white palette: the instance tint (pitch black) and wet-chitin specular do the look.
+fn build_xenomorph_unified() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let chitin = [0.95, 0.95, 0.95];
+    let chitin_mid = [0.78, 0.78, 0.80];
+    let chitin_dark = [0.55, 0.55, 0.58];
+    let rib = [1.0, 1.0, 1.0];
+    let teeth = [1.0, 1.0, 0.96];
+
+    // Part 0: Torso (pelvis -> ribcage), slim and ribbed
+    b.set_part(0);
+    b.add_tapered_segment(Vec3::new(0.0, 0.70, -0.04), Vec3::new(0.0, 1.00, 0.0), 0.13, 0.11, 6, chitin_dark, chitin_mid, true, false);
+    b.add_tapered_segment(Vec3::new(0.0, 0.98, 0.0), Vec3::new(0.0, 1.40, 0.04), 0.15, 0.22, 7, chitin_mid, chitin, false, true);
+    for (k, ry) in [1.06_f32, 1.16, 1.26].iter().enumerate() {
+        let w = 0.17 + k as f32 * 0.025;
+        b.add_beveled_bag(Vec3::new(0.0, *ry, 0.05), Vec3::new(w * 2.0, 0.05, 0.22), Quat::IDENTITY, rib);
+    }
+    // Shoulder yoke
+    b.add_beveled_bag(Vec3::new(0.0, 1.36, 0.03), Vec3::new(0.62, 0.10, 0.24), Quat::IDENTITY, chitin);
+    // Iconic dorsal tubes sweeping up and back from the shoulder blades
+    for (sx, tilt) in [(-0.13_f32, -0.12_f32), (0.13, 0.12), (-0.07, -0.05), (0.07, 0.05)] {
+        let root = Vec3::new(sx, 1.30, -0.12);
+        let tip = root + Vec3::new(tilt * 2.0, 0.34, -0.36);
+        b.add_tapered_segment(root, tip, 0.045, 0.028, 5, chitin_mid, chitin, false, true);
+    }
+    // Spine ridge
+    for ry in [0.86_f32, 0.98, 1.10, 1.22] {
+        b.add_box(Vec3::new(0.0, ry, -0.13), Vec3::new(0.05, 0.06, 0.07), chitin_dark);
+    }
+
+    // Part 1: Head - elongated banana dome sweeping backwards
+    b.set_part(1);
+    b.add_tapered_segment(Vec3::new(0.0, 1.36, 0.02), Vec3::new(0.0, 1.52, 0.10), 0.075, 0.07, 6, chitin_dark, chitin_mid, false, false);
+    // Snout / jaw (forward)
+    b.add_tapered_segment(Vec3::new(0.0, 1.55, 0.06), Vec3::new(0.0, 1.52, 0.42), 0.12, 0.065, 7, chitin_mid, chitin, true, true);
+    // Long smooth cranial dome (backward & up)
+    b.add_tapered_segment(Vec3::new(0.0, 1.57, 0.10), Vec3::new(0.0, 1.70, -0.18), 0.13, 0.12, 7, chitin, chitin, false, false);
+    b.add_tapered_segment(Vec3::new(0.0, 1.70, -0.18), Vec3::new(0.0, 1.80, -0.58), 0.12, 0.03, 7, chitin, chitin_mid, false, false);
+    // Lower jaw
+    b.add_tapered_segment(Vec3::new(0.0, 1.47, 0.08), Vec3::new(0.0, 1.45, 0.36), 0.06, 0.04, 5, chitin_dark, chitin_mid, false, true);
+    // Teeth
+    b.add_box(Vec3::new(0.0, 1.495, 0.38), Vec3::new(0.10, 0.035, 0.05), teeth);
+
+    // Parts 2/3: Arms - long skeletal limbs with three-finger claws
+    for (part_id, sx) in [(2_i8, -0.30_f32), (3_i8, 0.30_f32)] {
+        b.set_part(part_id);
+        let sgn = sx.signum();
+        let shoulder = Vec3::new(sx, 1.32, 0.04);
+        let elbow = Vec3::new(sx + sgn * 0.06, 1.00, -0.02);
+        let wrist = Vec3::new(sx + sgn * 0.04, 0.70, 0.04);
+        b.add_tapered_segment(shoulder + Vec3::Y * 0.05, elbow, 0.065, 0.045, 5, chitin, chitin_mid, true, false);
+        b.add_tapered_segment(elbow, wrist, 0.045, 0.035, 5, chitin_mid, chitin_dark, false, false);
+        for (fx, fz) in [(-0.035_f32, 0.03_f32), (0.0, 0.05), (0.035, 0.03)] {
+            let base = wrist + Vec3::new(fx, 0.0, 0.0);
+            b.add_tapered_segment(base, base + Vec3::new(fx * 0.8, -0.18, fz + 0.05), 0.018, 0.004, 4, chitin_mid, rib, false, false);
+        }
+    }
+
+    // Parts 4/5: Legs - digitigrade (thigh forward, shin back, long foot)
+    for (part_id, sx) in [(4_i8, -0.16_f32), (5_i8, 0.16_f32)] {
+        b.set_part(part_id);
+        let sgn = sx.signum();
+        let hip = Vec3::new(sx, 0.76, -0.02);
+        let knee = Vec3::new(sx + sgn * 0.04, 0.46, 0.16);
+        let ankle = Vec3::new(sx + sgn * 0.04, 0.16, -0.12);
+        let toe = Vec3::new(sx + sgn * 0.03, 0.0, 0.14);
+        b.add_tapered_segment(hip + Vec3::Y * 0.04, knee, 0.085, 0.055, 6, chitin_mid, chitin, true, false);
+        b.add_tapered_segment(knee, ankle, 0.055, 0.04, 5, chitin, chitin_mid, true, false);
+        b.add_tapered_segment(ankle, toe, 0.045, 0.02, 5, chitin_mid, chitin_dark, true, false);
+        // Heel spur
+        b.add_tapered_segment(ankle, ankle + Vec3::new(0.0, 0.05, -0.12), 0.03, 0.005, 4, chitin_dark, chitin_dark, false, false);
+    }
+
+    // Part 6: Tail root segment (vertebral, tapering)
+    b.set_part(6);
+    let tail_pts = [
+        (Vec3::new(0.0, 0.78, -0.18), 0.085_f32),
+        (Vec3::new(0.0, 0.80, -0.50), 0.072),
+        (Vec3::new(0.0, 0.83, -0.83), 0.062),
+        (Vec3::new(0.0, 0.86, -1.15), 0.052),
+    ];
+    for w in tail_pts.windows(2) {
+        b.add_tapered_segment(w[0].0, w[1].0, w[0].1, w[1].1, 6, chitin_mid, chitin, false, false);
+        b.add_box(w[0].0 + Vec3::new(0.0, w[0].1 * 0.9, 0.0), Vec3::new(0.03, 0.05, 0.08), chitin_dark);
+    }
+
+    // Part 7: Tail tip segment + blade spike
+    b.set_part(7);
+    let tip_pts = [
+        (Vec3::new(0.0, 0.86, -1.15), 0.052_f32),
+        (Vec3::new(0.0, 0.92, -1.50), 0.040),
+        (Vec3::new(0.0, 1.00, -1.85), 0.028),
+        (Vec3::new(0.0, 1.08, -2.10), 0.020),
+    ];
+    for w in tip_pts.windows(2) {
+        b.add_tapered_segment(w[0].0, w[1].0, w[0].1, w[1].1, 5, chitin, chitin_mid, false, false);
+    }
+    // Flat blade
+    let blade_root = Vec3::new(0.0, 1.08, -2.10);
+    b.add_tapered_segment(blade_root, blade_root + Vec3::new(0.0, 0.10, -0.32), 0.06, 0.0, 4, rib, rib, true, false);
 
     b.finish()
 }
