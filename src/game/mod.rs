@@ -1,4 +1,5 @@
 pub mod effects;
+pub mod menu;
 pub mod player;
 pub mod world;
 pub mod zombie;
@@ -11,8 +12,9 @@ use crate::engine::camera::TacticalCamera;
 use crate::engine::input::InputState;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::RenderStats;
+use crate::engine::types::{GraphicsMode, RenderStats, TimeOfDay};
 use crate::game::effects::Effects;
+use crate::game::menu::{MenuAction, PauseMenu};
 use crate::game::player::Player;
 use crate::game::world::World;
 use crate::game::zombie::{ZombieKind, ZombieManager};
@@ -24,7 +26,10 @@ pub struct Game {
     pub effects: Effects,
     pub camera: TacticalCamera,
     pub input: InputState,
+    pub menu: PauseMenu,
+    pub should_exit: bool,
     pub elapsed: f32,
+    muzzle_light_timer: f32,
     screen_w: f32,
     screen_h: f32,
 }
@@ -39,7 +44,10 @@ impl Game {
             effects: Effects::new(),
             camera: TacticalCamera::new(aspect),
             input: InputState::new(),
+            menu: PauseMenu::new(),
+            should_exit: false,
             elapsed: 0.0,
+            muzzle_light_timer: 0.0,
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
         }
@@ -60,9 +68,37 @@ impl Game {
 
     pub fn update(&mut self, raw_dt: f32, screen_w: f32, screen_h: f32) {
         let dt = raw_dt.clamp(0.0, 0.05);
-        self.elapsed += dt;
         self.screen_w = screen_w.max(1.0);
         self.screen_h = screen_h.max(1.0);
+
+        // Toggle Escape Pause Menu
+        if self.input.is_key_just_pressed(KeyCode::Escape) {
+            self.menu.toggle();
+            self.input.end_frame();
+            return;
+        }
+
+        // When Pause Menu is open, pause gameplay simulation and handle menu input
+        if self.menu.open {
+            match self.menu.update(&self.input, self.screen_w, self.screen_h) {
+                MenuAction::Resume => {
+                    self.menu.open = false;
+                }
+                MenuAction::Restart => {
+                    self.restart();
+                    self.menu.open = false;
+                }
+                MenuAction::Exit => {
+                    self.should_exit = true;
+                }
+                MenuAction::None => {}
+            }
+            self.input.end_frame();
+            return;
+        }
+
+        self.elapsed += dt;
+        self.muzzle_light_timer = (self.muzzle_light_timer - dt).max(0.0);
 
         // Camera orbit via Q/E keys
         let mut dyaw = 0.0_f32;
@@ -117,6 +153,7 @@ impl Game {
 
         // Resolve gunshot raycast against obstacles & zombies (closest wins)
         if let Some(shot) = shot {
+            self.muzzle_light_timer = 0.085;
             self.effects.spawn_muzzle_flash(shot.muzzle_world, shot.dir_xz);
             self.camera.add_shake(0.11, 0.07);
 
@@ -193,7 +230,24 @@ impl Game {
         let vp = self.camera.view_proj();
         let frustum = self.camera.frustum();
 
-        renderer.begin_frame(eye, target, vp, frustum);
+        let fwd = self.player.forward_xz();
+        let flash_pos = self.player.world_pos()
+            + Vec3::new(fwd.x * 0.65, 1.25, fwd.y * 0.65);
+        let flash_dir = Vec3::new(fwd.x, -0.14, fwd.y).normalize_or(Vec3::Z);
+        let muzzle_intensity = (self.muzzle_light_timer / 0.085).clamp(0.0, 1.0);
+
+        renderer.begin_frame(
+            eye,
+            target,
+            vp,
+            frustum,
+            self.menu.graphics_mode,
+            self.menu.time_of_day,
+            self.elapsed,
+            flash_pos,
+            flash_dir,
+            muzzle_intensity,
+        );
         self.world.render(renderer);
         self.zombies.render(renderer);
         self.player.render(renderer);
@@ -207,7 +261,16 @@ impl Game {
             self.screen_w,
             self.screen_h,
         );
+        self.menu.render(renderer);
         renderer.render()
+    }
+
+    pub fn graphics_mode(&self) -> GraphicsMode {
+        self.menu.graphics_mode
+    }
+
+    pub fn time_of_day(&self) -> TimeOfDay {
+        self.menu.time_of_day
     }
 
     pub fn wave(&self) -> u32 {

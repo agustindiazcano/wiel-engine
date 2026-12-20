@@ -8,7 +8,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
 use crate::engine::mesh::build_all_meshes;
@@ -88,10 +88,6 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
-                    if code == KeyCode::Escape && pressed {
-                        event_loop.exit();
-                        return;
-                    }
                     state.game.input.handle_key(code, pressed);
                 }
             }
@@ -125,6 +121,10 @@ impl ApplicationHandler for App {
 
                 let (sw, sh) = state.renderer.size();
                 state.game.update(dt, sw as f32, sh as f32);
+                if state.game.should_exit {
+                    event_loop.exit();
+                    return;
+                }
                 match state.game.render(&mut state.renderer) {
                     Ok(stats) => state.last_stats = stats,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -147,8 +147,13 @@ impl ApplicationHandler for App {
                     let fps = (1.0 / avg_dt).round() as u32;
                     let ms = avg_dt * 1000.0;
                     let s = state.last_stats;
+                    let mode_tag = match state.game.graphics_mode() {
+                        crate::engine::types::GraphicsMode::Toaster => "TOASTER",
+                        crate::engine::types::GraphicsMode::Photoreal => "PHOTOREAL",
+                    };
+                    let tod_tag = state.game.time_of_day().label();
                     let title = format!(
-                        "Toaster Engine 3D | FPS: {fps} ({ms:.1}ms) | Draw Calls: {} | Inst: {} (Culled: {}) | Wave {} | Zombies: {} | Kills: {} | HP: {} | Ammo: {}",
+                        "Toaster Engine 3D [{mode_tag} | {tod_tag}] | FPS: {fps} ({ms:.1}ms) | DC: {} | Inst: {} (Culled: {}) | Wave {} | Zombies: {} | Kills: {} | HP: {} | Ammo: {} | ESC: Menu",
                         s.draw_calls,
                         s.total_instances,
                         s.culled_instances,
