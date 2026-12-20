@@ -55,7 +55,7 @@ fn hash2(x: i32, z: i32) -> f32 {
 #[derive(Default)]
 struct MeshBuilder {
     vertices: Vec<Vertex>,
-    indices: Vec<u32>,
+    indices: Vec<u16>,
 }
 
 impl MeshBuilder {
@@ -64,24 +64,31 @@ impl MeshBuilder {
     }
 
     fn finish(self) -> MeshData {
+        assert!(
+            self.vertices.len() <= u16::MAX as usize,
+            "Mesh vertex count {} exceeds u16::MAX",
+            self.vertices.len()
+        );
         MeshData {
             vertices: self.vertices,
             indices: self.indices,
         }
     }
 
-    fn push_vertex(&mut self, pos: Vec3, normal: Vec3, color: [f32; 3]) -> u32 {
-        let idx = self.vertices.len() as u32;
+    fn push_vertex(&mut self, pos: Vec3, normal: Vec3, color: [f32; 3]) -> u16 {
+        let len = self.vertices.len();
+        assert!(
+            len <= u16::MAX as usize,
+            "Mesh vertex count {} exceeds u16::MAX",
+            len
+        );
+        let idx = len as u16;
         let n = if normal.length_squared() > 1e-8 {
             normal.normalize()
         } else {
             Vec3::Y
         };
-        self.vertices.push(Vertex {
-            position: pos.to_array(),
-            normal: n.to_array(),
-            color,
-        });
+        self.vertices.push(Vertex::pack(pos.to_array(), n.to_array(), color));
         idx
     }
 
@@ -480,17 +487,18 @@ fn build_terrain() -> MeshData {
             // Subtle tile micro variation
             col = mul_rgb(col, (1.0 + micro * 0.9).clamp(0.88, 1.12));
 
-            vertices.push(Vertex {
-                position: [x, y, z],
-                normal: normal.to_array(),
-                color: col,
-            });
+            vertices.push(Vertex::pack([x, y, z], normal.to_array(), col));
         }
     }
 
-    let stride = (grid + 1) as u32;
-    for gz in 0..grid as u32 {
-        for gx in 0..grid as u32 {
+    assert!(
+        vertices.len() <= u16::MAX as usize,
+        "Terrain vertex count {} exceeds u16::MAX",
+        vertices.len()
+    );
+    let stride = (grid + 1) as u16;
+    for gz in 0..grid as u16 {
+        for gx in 0..grid as u16 {
             let i00 = gz * stride + gx;
             let i10 = i00 + 1;
             let i01 = i00 + stride;

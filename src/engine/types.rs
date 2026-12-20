@@ -1,21 +1,49 @@
 use bytemuck::{Pod, Zeroable};
 
 /// Vertex format for all 3D static and instanced meshes.
-/// Compact 36 bytes per vertex for cache-friendly toaster performance.
+/// Compact 20 bytes per vertex for cache-friendly toaster performance.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct Vertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 3],
+    pub position: [f32; 3], // 12 bytes -> @location(0) Float32x3
+    pub normal: [i8; 4],    // 4 bytes  -> @location(1) Snorm8x4 (xyz = normal, w = part_id)
+    pub color: [u8; 4],     // 4 bytes  -> @location(2) Unorm8x4 (rgb = linear color, a = 255)
 }
+
+const _: () = assert!(std::mem::size_of::<Vertex>() == 20);
 
 impl Vertex {
     pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
         0 => Float32x3,
-        1 => Float32x3,
-        2 => Float32x3,
+        1 => Snorm8x4,
+        2 => Unorm8x4,
     ];
+
+    #[inline]
+    pub fn pack(pos: [f32; 3], normal: [f32; 3], color: [f32; 3]) -> Self {
+        Self::pack_with_part(pos, normal, color, 0)
+    }
+
+    #[inline]
+    pub fn pack_with_part(pos: [f32; 3], normal: [f32; 3], color: [f32; 3], part_id: i8) -> Self {
+        let pack_snorm = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+        let pack_unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Self {
+            position: pos,
+            normal: [
+                pack_snorm(normal[0]),
+                pack_snorm(normal[1]),
+                pack_snorm(normal[2]),
+                part_id,
+            ],
+            color: [
+                pack_unorm(color[0]),
+                pack_unorm(color[1]),
+                pack_unorm(color[2]),
+                255,
+            ],
+        }
+    }
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
@@ -116,7 +144,7 @@ impl MeshId {
 #[derive(Clone, Debug)]
 pub struct MeshData {
     pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
+    pub indices: Vec<u16>,
 }
 
 /// Frame render statistics for HUD / window title telemetry.

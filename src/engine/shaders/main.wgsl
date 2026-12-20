@@ -16,8 +16,8 @@ var shadow_sampler: sampler_comparison;
 
 struct VertexInput {
     @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec3<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) color: vec4<f32>,
 };
 
 struct InstanceInput {
@@ -66,8 +66,8 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_pos = scene.view_proj * world_pos4;
     out.world_pos = world_pos4.xyz;
-    out.world_normal = normalize(nmat * vert.normal);
-    out.vert_color = vert.color;
+    out.world_normal = normalize(nmat * vert.normal.xyz);
+    out.vert_color = vert.color.rgb;
     out.inst_color = inst.inst_color;
     out.light_pos = scene.light_view_proj * world_pos4;
     return out;
@@ -79,6 +79,9 @@ fn sample_shadow_pcf(light_pos: vec4<f32>, n_dot_l: f32) -> f32 {
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, proj.y * -0.5 + 0.5);
 
     let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && proj.z >= 0.0 && proj.z <= 1.0;
+    if (!in_bounds) {
+        return 1.0;
+    }
 
     let bias = max(0.0028 * (1.0 - max(n_dot_l, 0.0)), 0.0008);
     let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
@@ -95,7 +98,7 @@ fn sample_shadow_pcf(light_pos: vec4<f32>, n_dot_l: f32) -> f32 {
             );
         }
     }
-    return select(1.0, sum / 9.0, in_bounds);
+    return sum / 9.0;
 }
 
 fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {
@@ -129,7 +132,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(scene.camera_pos.xyz - in.world_pos);
     let n_dot_l = max(dot(n, l), 0.0);
 
-    let shadow = sample_shadow_pcf(in.light_pos, n_dot_l);
+    var shadow = 0.0;
+    if (n_dot_l > 0.001) {
+        shadow = sample_shadow_pcf(in.light_pos, n_dot_l);
+    }
 
     let base_color = in.vert_color * in.inst_color.rgb;
 

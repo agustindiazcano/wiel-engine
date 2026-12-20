@@ -62,8 +62,10 @@ pub struct Renderer {
 
     // Dynamic instance batching
     pending_instances: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
+    shadow_pending: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
     packed_instances: Vec<InstanceRaw>,
     draw_batches: Vec<DrawBatch>,
+    shadow_batches: Vec<DrawBatch>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
 
@@ -74,6 +76,7 @@ pub struct Renderer {
 
     // Per-frame culling state
     frustum: Frustum,
+    shadow_center: Vec3,
     culled_count: u32,
 }
 
@@ -275,7 +278,7 @@ impl Renderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
+                cull_mode: Some(wgpu::Face::Front),
                 polygon_mode: wgpu::PolygonMode::Fill,
                 unclipped_depth: false,
                 conservative: false,
@@ -316,7 +319,7 @@ impl Renderer {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -424,14 +427,17 @@ impl Renderer {
             hud_pipeline,
             meshes: gpu_meshes,
             pending_instances: std::array::from_fn(|_| Vec::new()),
+            shadow_pending: std::array::from_fn(|_| Vec::new()),
             packed_instances: Vec::with_capacity(INITIAL_INSTANCE_CAPACITY),
             draw_batches: Vec::with_capacity(MeshId::ALL_COUNT),
+            shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
+            shadow_center: Vec3::ZERO,
             culled_count: 0,
         }
     }
@@ -461,9 +467,13 @@ impl Renderer {
         for bucket in &mut self.pending_instances {
             bucket.clear();
         }
+        for bucket in &mut self.shadow_pending {
+            bucket.clear();
+        }
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
+        self.shadow_center = camera_target;
 
         // Warm afternoon sun direction (normalized vector TO the sun)
         let sun_dir = Vec3::new(0.55, 0.78, 0.30).normalize();
@@ -482,15 +492,29 @@ impl Renderer {
     }
 
     pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
-        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+        let mesh_idx = mesh as usize;
+        if radius <= 0.0 || self.frustum.contains_sphere(center, radius) {
+            self.pending_instances[mesh_idx].push(instance);
+        } else {
             self.culled_count += 1;
-            return;
         }
-        self.pending_instances[mesh as usize].push(instance);
+
+        if casts_shadow(mesh_idx) {
+            let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
+            if (center.x - self.shadow_center.x).abs() <= extent
+                && (center.z - self.shadow_center.z).abs() <= extent
+            {
+                self.shadow_pending[mesh_idx].push(instance);
+            }
+        }
     }
 
     pub fn submit_uncullable(&mut self, mesh: MeshId, instance: InstanceRaw) {
-        self.pending_instances[mesh as usize].push(instance);
+        let mesh_idx = mesh as usize;
+        self.pending_instances[mesh_idx].push(instance);
+        if casts_shadow(mesh_idx) {
+            self.shadow_pending[mesh_idx].push(instance);
+        }
     }
 
     /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
@@ -515,9 +539,11 @@ impl Renderer {
             return Ok(RenderStats::default());
         }
 
-        // Pack instances by mesh into a single contiguous staging vec
+        // Pack main and shadow instances by mesh into a single contiguous staging vec
+        // so both passes share one queue.write_buffer upload per frame.
         self.packed_instances.clear();
         self.draw_batches.clear();
+        self.shadow_batches.clear();
 
         for mesh_idx in 0..MeshId::ALL_COUNT {
             let bucket = &self.pending_instances[mesh_idx];
@@ -537,9 +563,29 @@ impl Renderer {
             });
         }
 
-        let total_instances = self.packed_instances.len();
-        if total_instances > 0 {
-            self.ensure_instance_capacity(total_instances);
+        let main_instances = self.packed_instances.len();
+
+        for mesh_idx in 0..MeshId::ALL_COUNT {
+            let bucket = &self.shadow_pending[mesh_idx];
+            if bucket.is_empty() {
+                continue;
+            }
+            if mesh_idx >= self.meshes.len() || self.meshes[mesh_idx].index_count == 0 {
+                continue;
+            }
+            let start = self.packed_instances.len() as u32;
+            self.packed_instances.extend_from_slice(bucket);
+            let end = self.packed_instances.len() as u32;
+            self.shadow_batches.push(DrawBatch {
+                mesh_idx,
+                start,
+                end,
+            });
+        }
+
+        let total_packed = self.packed_instances.len();
+        if total_packed > 0 {
+            self.ensure_instance_capacity(total_packed);
             self.queue.write_buffer(
                 &self.instance_buffer,
                 0,
@@ -587,20 +633,17 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            if total_instances > 0 {
+            if !self.shadow_batches.is_empty() {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
                 shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
                 shadow_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
-                for batch in &self.draw_batches {
-                    if !casts_shadow(batch.mesh_idx) {
-                        continue;
-                    }
+                for batch in &self.shadow_batches {
                     let mesh = &self.meshes[batch.mesh_idx];
                     shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                     shadow_pass.set_index_buffer(
                         mesh.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
+                        wgpu::IndexFormat::Uint16,
                     );
                     shadow_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
                     draw_calls += 1;
@@ -637,7 +680,7 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            if total_instances > 0 {
+            if !self.draw_batches.is_empty() {
                 main_pass.set_pipeline(&self.main_pipeline);
                 main_pass.set_bind_group(0, &self.main_bind_group, &[]);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
@@ -647,7 +690,7 @@ impl Renderer {
                     main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                     main_pass.set_index_buffer(
                         mesh.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
+                        wgpu::IndexFormat::Uint16,
                     );
                     main_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
                     draw_calls += 1;
@@ -683,7 +726,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: total_instances as u32,
+            total_instances: main_instances as u32,
             culled_instances: self.culled_count,
         })
     }
