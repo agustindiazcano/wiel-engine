@@ -6,7 +6,7 @@ use crate::engine::math::{Aabb, Transform};
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
 #[derive(Clone, Debug)]
 pub struct StaticProp {
@@ -23,15 +23,29 @@ pub struct StaticProp {
 pub struct World {
     pub props: Vec<StaticProp>,
     pub arena_half_size: f32,
+    pub map_id: MapId,
+    /// Per-map terrain albedo multiplier (keeps a single shared terrain mesh / VBO).
+    pub terrain_tint: [f32; 4],
     collider_grid: SpatialGrid,
 }
+
+/// Landing pad of the dropship on LV-426 (ship nose points to -Z, ramp opens toward +Z / the hive).
+pub const DROPSHIP_PAD: Vec2 = Vec2::new(0.0, -17.0);
+pub const DROPSHIP_YAW: f32 = std::f32::consts::PI;
 
 impl World {
     /// Generates an atmospheric ~100x100m tactical battlefield with:
     /// - A central sandbag outpost with wide kiting lanes
     /// - Mid-ring ruined walls, crate clusters, and barrels
     /// - A dense perimeter low-poly forest framing the arena
-    pub fn generate() -> Self {
+    pub fn generate(map: MapId) -> Self {
+        match map {
+            MapId::EarthOutpost => Self::generate_earth(),
+            MapId::AlienHive => Self::generate_alien_hive(),
+        }
+    }
+
+    fn generate_earth() -> Self {
         let mut rng = StdRng::seed_from_u64(0x507A_B1E5_CAFE);
         let mut props = Vec::with_capacity(320);
         let arena_half_size = 52.0;
@@ -316,7 +330,201 @@ impl World {
             );
         }
 
-        // Index all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
+        Self::finalize(props, arena_half_size, MapId::EarthOutpost, [1.0, 1.0, 1.0, 1.0])
+    }
+
+    /// LV-426 alien hive: dark resin plain, twisted hive spires, egg clusters, resin walls,
+    /// and the landed dropship with a small colonial supply drop next to its ramp.
+    fn generate_alien_hive() -> Self {
+        let mut rng = StdRng::seed_from_u64(0x0426_A11E_4E57);
+        let mut props = Vec::with_capacity(320);
+        let arena_half_size = 52.0;
+        let tau = std::f32::consts::TAU;
+
+        // 1. Landed dropship: collider-only prop (rendered by the cinematic so it can fly in).
+        {
+            let base_y = terrain_height(DROPSHIP_PAD.x, DROPSHIP_PAD.y);
+            let pos = Vec3::new(DROPSHIP_PAD.x, base_y, DROPSHIP_PAD.y);
+            let rotation = Quat::from_rotation_y(DROPSHIP_YAW);
+            let model = glam::Mat4::from_rotation_translation(rotation, pos);
+            // Hull spans local z -5..7.6 (rotated by PI -> world z -24.6..-12)
+            let collider = Aabb {
+                min: Vec3::new(pos.x - 5.6, base_y, pos.z - 7.6),
+                max: Vec3::new(pos.x + 5.6, base_y + 4.6, pos.z + 4.6),
+            };
+            props.push(StaticProp {
+                mesh: MeshId::Dropship,
+                transform: Transform {
+                    position: pos,
+                    rotation,
+                    scale: Vec3::ONE,
+                },
+                color: [0.78, 0.82, 0.80, 1.0],
+                instance: InstanceRaw {
+                    model: model.to_cols_array_2d(),
+                    color: [0.78, 0.82, 0.80, 1.0],
+                },
+                center: pos + Vec3::new(0.0, 2.5, -1.3),
+                radius: 9.5,
+                collider: Some(collider),
+                blocks_bullets: true,
+            });
+        }
+
+        // 2. Colonial supply drop beside the ramp (cover for the squad).
+        for (off, yaw) in [
+            (Vec2::new(-4.6, 7.0), 0.2_f32),
+            (Vec2::new(-5.4, 5.4), -0.35),
+            (Vec2::new(4.8, 6.6), 0.5),
+        ] {
+            push_prop(
+                &mut props,
+                MeshId::Crate,
+                DROPSHIP_PAD + off,
+                yaw,
+                Vec3::ONE,
+                [0.62, 0.70, 0.66, 1.0],
+                Some(Vec3::new(1.4, 1.2, 1.4)),
+                true,
+            );
+        }
+        push_prop(
+            &mut props,
+            MeshId::Cylinder,
+            DROPSHIP_PAD + Vec2::new(5.8, 5.0),
+            0.0,
+            Vec3::new(0.68, 1.0, 0.68),
+            [0.55, 0.42, 0.14, 1.0],
+            Some(Vec3::new(0.68, 1.0, 0.68)),
+            true,
+        );
+
+        // 3. Mid-ring hive spires (tall cover / choke points). Leave the dropship lane clear.
+        let spire_count = 14;
+        for i in 0..spire_count {
+            let angle = (i as f32 / spire_count as f32) * tau + rng.gen_range(-0.12..0.12);
+            let dist = rng.gen_range(18.0..32.0);
+            let p = Vec2::new(angle.cos() * dist, angle.sin() * dist);
+            if (p - DROPSHIP_PAD).length() < 12.0 {
+                continue;
+            }
+            let s = rng.gen_range(0.75..1.25);
+            let sy = rng.gen_range(0.8..1.35);
+            let tint = rng.gen_range(0.85..1.1);
+            push_prop(
+                &mut props,
+                MeshId::AlienHiveSpire,
+                p,
+                rng.gen_range(0.0..tau),
+                Vec3::new(s, sy, s),
+                [0.48 * tint, 0.58 * tint, 0.58 * tint, 1.0],
+                Some(Vec3::new(1.9 * s, 7.0 * sy, 1.9 * s)),
+                true,
+            );
+        }
+
+        // 4. Resin walls (reuse the ruin-wall silhouette, tinted wet obsidian-teal).
+        for i in 0..9 {
+            let base_angle = (i as f32 / 9.0) * tau + 0.35;
+            let dist = rng.gen_range(22.0..34.0);
+            let p = Vec2::new(base_angle.cos() * dist, base_angle.sin() * dist);
+            if (p - DROPSHIP_PAD).length() < 12.0 {
+                continue;
+            }
+            let yaw = base_angle + rng.gen_range(-0.4..0.4);
+            let sx = rng.gen_range(1.0..1.5);
+            let sy = rng.gen_range(1.0..1.4);
+            push_prop(
+                &mut props,
+                MeshId::RuinWall,
+                p,
+                yaw,
+                Vec3::new(sx, sy, 1.0),
+                [0.30, 0.38, 0.40, 1.0],
+                Some(Vec3::new(4.0 * sx, 2.4 * sy, 0.72)),
+                true,
+            );
+        }
+
+        // 5. Egg clusters (low, walkable-around obstacles that do not stop bullets).
+        for i in 0..7 {
+            let angle = (i as f32 / 7.0) * tau + rng.gen_range(-0.2..0.2) + 0.9;
+            let dist = rng.gen_range(26.0..42.0);
+            let center = Vec2::new(angle.cos() * dist, angle.sin() * dist);
+            if (center - DROPSHIP_PAD).length() < 14.0 {
+                continue;
+            }
+            let n = rng.gen_range(4..=7);
+            for _ in 0..n {
+                let off = Vec2::new(rng.gen_range(-2.4..2.4), rng.gen_range(-2.4..2.4));
+                let s = rng.gen_range(0.85..1.15);
+                push_prop(
+                    &mut props,
+                    MeshId::AlienEgg,
+                    center + off,
+                    rng.gen_range(0.0..tau),
+                    Vec3::splat(s),
+                    [0.95, 0.92, 0.85, 1.0],
+                    Some(Vec3::new(0.8 * s, 1.0 * s, 0.8 * s)),
+                    false,
+                );
+            }
+        }
+
+        // 6. Dense hive wall framing the arena (inner ring collides, outer backdrop does not).
+        let inner = 40;
+        for i in 0..inner {
+            let angle = (i as f32 / inner as f32) * tau + rng.gen_range(-0.05..0.05);
+            let dist = rng.gen_range(45.0..53.0);
+            let p = Vec2::new(angle.cos() * dist, angle.sin() * dist);
+            let s = rng.gen_range(1.1..1.8);
+            let sy = rng.gen_range(1.0..1.9);
+            let tint = rng.gen_range(0.75..1.0);
+            let inside = p.x.abs() < arena_half_size + 1.5 && p.y.abs() < arena_half_size + 1.5;
+            let collider = if inside {
+                Some(Vec3::new(1.9 * s, 7.0 * sy, 1.9 * s))
+            } else {
+                None
+            };
+            push_prop(
+                &mut props,
+                MeshId::AlienHiveSpire,
+                p,
+                rng.gen_range(0.0..tau),
+                Vec3::new(s, sy, s),
+                [0.40 * tint, 0.50 * tint, 0.52 * tint, 1.0],
+                collider,
+                collider.is_some(),
+            );
+        }
+        for _ in 0..60 {
+            let angle = rng.gen_range(0.0..tau);
+            let dist = rng.gen_range(55.0..76.0);
+            let p = Vec2::new(angle.cos() * dist, angle.sin() * dist);
+            let s = rng.gen_range(1.5..2.6);
+            let sy = rng.gen_range(1.4..2.6);
+            push_prop(
+                &mut props,
+                MeshId::AlienHiveSpire,
+                p,
+                rng.gen_range(0.0..tau),
+                Vec3::new(s, sy, s),
+                [0.32, 0.42, 0.45, 1.0],
+                None,
+                false,
+            );
+        }
+
+        Self::finalize(props, arena_half_size, MapId::AlienHive, [0.50, 0.40, 0.50, 1.0])
+    }
+
+    /// Indexes all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
+    fn finalize(
+        props: Vec<StaticProp>,
+        arena_half_size: f32,
+        map_id: MapId,
+        terrain_tint: [f32; 4],
+    ) -> Self {
         let mut collider_grid = SpatialGrid::new(2.0);
         for (idx, prop) in props.iter().enumerate() {
             if let Some(aabb) = &prop.collider {
@@ -332,6 +540,8 @@ impl World {
         Self {
             props,
             arena_half_size,
+            map_id,
+            terrain_tint,
             collider_grid,
         }
     }
@@ -381,11 +591,15 @@ impl World {
     pub fn render(&self, renderer: &mut Renderer) {
         let identity = InstanceRaw {
             model: glam::Mat4::IDENTITY.to_cols_array_2d(),
-            color: [1.0, 1.0, 1.0, 1.0],
+            color: self.terrain_tint,
         };
         renderer.submit_uncullable(MeshId::Terrain, identity);
 
         for prop in &self.props {
+            // The dropship is drawn by the landing cinematic (it may still be airborne).
+            if prop.mesh == MeshId::Dropship {
+                continue;
+            }
             renderer.submit(prop.mesh, prop.instance, prop.center, prop.radius);
         }
     }
@@ -421,8 +635,8 @@ fn push_prop(
     };
 
     let (center, radius, collider) = match mesh {
-        MeshId::Tree => {
-            let h = 5.5 * scale.y;
+        MeshId::Tree | MeshId::AlienHiveSpire => {
+            let h = if mesh == MeshId::Tree { 5.5 } else { 7.0 } * scale.y;
             let r = 2.6 * scale.x.max(scale.z).max(h * 0.52);
             let col = local_box_size.map(|sz| Aabb {
                 min: Vec3::new(xz.x - sz.x * 0.5, base_y, xz.y - sz.z * 0.5),

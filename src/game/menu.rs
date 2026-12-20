@@ -3,9 +3,10 @@ use winit::keyboard::KeyCode;
 use crate::engine::font::{draw_text_centered, measure_width};
 use crate::engine::input::InputState;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, TimeOfDay};
+use crate::engine::types::{GraphicsMode, MapId, TimeOfDay};
 
-const ITEM_COUNT: usize = 5;
+const ITEM_COUNT: usize = 6;
+const EXIT_INDEX: usize = ITEM_COUNT - 1;
 
 const PANEL_W: f32 = 0.54;
 const PANEL_H: f32 = 0.68;
@@ -13,16 +14,17 @@ const PANEL_X: f32 = 0.5 - PANEL_W * 0.5;
 const PANEL_Y: f32 = 0.16;
 
 const BTN_W: f32 = 0.46;
-const BTN_H: f32 = 0.062;
+const BTN_H: f32 = 0.056;
 const BTN_X: f32 = 0.5 - BTN_W * 0.5;
 const BTN_START_Y: f32 = 0.320;
-const BTN_STEP_Y: f32 = 0.074;
+const BTN_STEP_Y: f32 = 0.066;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     None,
     Resume,
     Restart,
+    ChangeMap(MapId),
     Exit,
 }
 
@@ -33,6 +35,7 @@ pub struct PauseMenu {
     pub selected: usize,
     pub graphics_mode: GraphicsMode,
     pub time_of_day: TimeOfDay,
+    pub map_id: MapId,
 }
 
 impl Default for PauseMenu {
@@ -48,6 +51,7 @@ impl PauseMenu {
             selected: 0,
             graphics_mode: GraphicsMode::Toaster,
             time_of_day: TimeOfDay::Day,
+            map_id: MapId::EarthOutpost,
         }
     }
 
@@ -78,10 +82,15 @@ impl PauseMenu {
                 MenuAction::None
             }
             3 => {
+                self.map_id = self.map_id.toggle();
+                self.open = false;
+                MenuAction::ChangeMap(self.map_id)
+            }
+            4 => {
                 self.open = false;
                 MenuAction::Restart
             }
-            4 => MenuAction::Exit,
+            5 => MenuAction::Exit,
             _ => MenuAction::None,
         }
     }
@@ -98,8 +107,12 @@ impl PauseMenu {
                 TimeOfDay::Sunset => "TIME OF DAY: SUNSET",
                 TimeOfDay::Night => "TIME OF DAY: NIGHT",
             },
-            3 => "RESTART BATTLE",
-            4 => "EXIT GAME",
+            3 => match self.map_id {
+                MapId::EarthOutpost => "MAP: EARTH OUTPOST  (DEPLOY LV-426)",
+                MapId::AlienHive => "MAP: LV-426 ALIEN HIVE  (DEPLOY EARTH)",
+            },
+            4 => "RESTART BATTLE",
+            5 => "EXIT GAME",
             _ => "",
         }
     }
@@ -245,7 +258,7 @@ impl PauseMenu {
         for i in 0..ITEM_COUNT {
             let (bx, by, bw, bh) = Self::button_rect(i);
             let is_selected = i == self.selected;
-            let is_exit = i == 4;
+            let is_exit = i == EXIT_INDEX;
 
             let bg = if is_selected {
                 if is_exit {
@@ -316,7 +329,7 @@ impl PauseMenu {
         }
 
         // Footer divider
-        renderer.submit_hud_rect(PANEL_X + 0.03, 0.700, PANEL_W - 0.06, 0.003, divider);
+        renderer.submit_hud_rect(PANEL_X + 0.03, 0.722, PANEL_W - 0.06, 0.003, divider);
 
         // Live hint explaining active graphics mode
         let (mode_hint, mode_color) = match self.graphics_mode {
@@ -329,14 +342,14 @@ impl PauseMenu {
                 [0.96, 0.68, 0.28, 0.96],
             ),
         };
-        draw_text_centered(renderer, mode_hint, 0.5, 0.722, 0.0074, 0.0185, mode_color);
+        draw_text_centered(renderer, mode_hint, 0.5, 0.744, 0.0074, 0.0185, mode_color);
 
         // Bottom control hint
         draw_text_centered(
             renderer,
             "ESC RESUME  -  ARROWS/MOUSE SELECT  -  ENTER CONFIRM",
             0.5,
-            0.778,
+            0.792,
             0.0068,
             0.017,
             [0.62, 0.64, 0.56, 0.90],

@@ -1,4 +1,5 @@
 pub mod allies;
+pub mod cinematic;
 pub mod effects;
 pub mod menu;
 pub mod player;
@@ -7,14 +8,16 @@ pub mod weapons;
 pub mod world;
 pub mod zombie;
 
-use glam::Vec3;
+use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::keyboard::KeyCode;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::input::InputState;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, RenderStats, TimeOfDay};
+use crate::engine::font::{draw_text_centered};
+use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
+use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
 use crate::game::allies::{AllyManager, AllyShot};
 use crate::game::effects::Effects;
 use crate::game::menu::{MenuAction, PauseMenu};
@@ -41,7 +44,18 @@ pub struct Game {
     flame_hits_buf: Vec<BulletHit>,
     screen_w: f32,
     screen_h: f32,
+    pub cinematic: DropshipCinematic,
+    // RTS squad control state
+    prev_left_down: bool,
+    prev_right_down: bool,
+    select_drag_start: Option<Vec2>,
+    right_press_pos: Vec2,
+    order_marker: Vec3,
+    order_marker_timer: f32,
 }
+
+/// Pixels the mouse may travel and still count as a click (vs. a drag).
+const CLICK_SLOP_PX: f32 = 6.0;
 
 impl Game {
     pub fn new(width: f32, height: f32) -> Self {
@@ -49,7 +63,7 @@ impl Game {
         let zombies = ZombieManager::new();
         let last_wave = zombies.wave;
         Self {
-            world: World::generate(),
+            world: World::generate(MapId::EarthOutpost),
             player: Player::new(),
             allies: AllyManager::new(),
             zombies,
@@ -66,6 +80,13 @@ impl Game {
             flame_hits_buf: Vec::with_capacity(32),
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
+            cinematic: DropshipCinematic::new(),
+            prev_left_down: false,
+            prev_right_down: false,
+            select_drag_start: None,
+            right_press_pos: Vec2::ZERO,
+            order_marker: Vec3::ZERO,
+            order_marker_timer: 0.0,
         }
     }
 
@@ -75,11 +96,55 @@ impl Game {
         self.camera.resize(width, height);
     }
 
+    pub fn map_id(&self) -> MapId {
+        self.world.map_id
+    }
+
+    /// Rebuilds the battlefield for `map` and (on LV-426) plays the dropship insertion.
+    pub fn switch_map(&mut self, map: MapId) {
+        self.world = World::generate(map);
+        self.zombies.set_map(map);
+        self.menu.map_id = map;
+        self.restart();
+        if map == MapId::AlienHive {
+            // Fresh insertion: replace the instant deploy with the full cinematic.
+            self.allies.reset();
+            self.player.position = DropshipCinematic::ramp_foot() + Vec2::new(0.0, 1.5);
+            self.cinematic.start();
+        }
+    }
+
+    /// Places the player and a 4-marine squad on the ramp, marching into a firing arc.
+    fn deploy_marines(&mut self) {
+        let foot = DropshipCinematic::ramp_foot();
+        self.player.position = foot + Vec2::new(0.0, 1.5);
+        self.player.yaw = 0.0;
+        let first = self.allies.allies.len();
+        self.allies.spawn_marine_squad(foot, &self.world);
+        for (k, ally) in self.allies.allies[first..].iter_mut().enumerate() {
+            let goal = ally.pos;
+            ally.order_pos = Some(goal);
+            // Start in a column on the ramp so they visibly walk out of the bay.
+            ally.pos = foot + Vec2::new(if k % 2 == 0 { -0.6 } else { 0.6 }, -0.4 - k as f32 * 0.5);
+        }
+    }
+
     pub fn restart(&mut self) {
         self.player.reset();
         self.allies.reset();
         self.zombies.reset();
         self.effects.reset();
+        self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
+        self.cinematic.settle();
+        self.camera.cinematic = None;
+        self.select_drag_start = None;
+        self.order_marker_timer = 0.0;
+        if self.world.map_id == MapId::AlienHive {
+            self.deploy_marines();
+            for ally in &mut self.allies.allies {
+                ally.order_pos = None;
+            }
+        }
         self.last_wave = self.zombies.wave;
         self.muzzle_light_timer = 0.0;
         self.camera.follow_target(self.player.world_pos(), 1.0);
@@ -95,6 +160,7 @@ impl Game {
         match kind {
             ZombieKind::Shambler => (15, 12),
             ZombieKind::Runner => (22, 18),
+            ZombieKind::Warrior => (32, 26),
             ZombieKind::Brute => (65, 55),
         }
     }
@@ -134,6 +200,9 @@ impl Game {
                 MenuAction::Restart => {
                     self.restart();
                     self.menu.open = false;
+                }
+                MenuAction::ChangeMap(map) => {
+                    self.switch_map(map);
                 }
                 MenuAction::Exit => {
                     self.should_exit = true;
@@ -183,6 +252,40 @@ impl Game {
                 }
                 ShopAction::None => {}
             }
+            self.input.end_frame();
+            return;
+        }
+
+        // Dropship insertion cinematic (SPACE / ENTER skips)
+        if self.cinematic.active {
+            let skip = self.input.is_key_just_pressed(KeyCode::Space)
+                || self.input.is_key_just_pressed(KeyCode::Enter);
+            self.elapsed += dt;
+            match self
+                .cinematic
+                .update(dt, skip, &mut self.camera, &mut self.effects)
+            {
+                CinematicEvent::Deploy => self.deploy_marines(),
+                CinematicEvent::Finished => {
+                    if self.allies.count() == 0 {
+                        self.deploy_marines();
+                    }
+                    for ally in &mut self.allies.allies {
+                        ally.order_pos = None;
+                    }
+                    self.camera.target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
+                }
+                CinematicEvent::None => {}
+            }
+            self.allies.update(
+                dt,
+                self.player.position,
+                &self.world,
+                &self.zombies,
+                &mut self.ally_shots_buf,
+            );
+            self.effects.update(dt);
+            self.camera.update(dt);
             self.input.end_frame();
             return;
         }
@@ -237,6 +340,14 @@ impl Game {
             return;
         }
 
+        // RTS squad control (selection + move orders). Suppresses firing while selecting.
+        let rts_consumed_fire = self.update_rts(dt);
+        let saved_left = (self.input.left_down, self.input.left_just_pressed);
+        if rts_consumed_fire {
+            self.input.left_down = false;
+            self.input.left_just_pressed = false;
+        }
+
         let was_dashing = self.player.dash_timer > 0.0;
 
         // Player update (movement, aiming, weapons, firing)
@@ -248,6 +359,8 @@ impl Game {
             self.screen_w,
             self.screen_h,
         );
+        self.input.left_down = saved_left.0;
+        self.input.left_just_pressed = saved_left.1;
 
         if !was_dashing && self.player.dash_timer > 0.0 {
             self.effects
@@ -431,16 +544,23 @@ impl Game {
             frustum,
             self.menu.graphics_mode,
             self.menu.time_of_day,
+            self.world.map_id,
             self.elapsed,
             flash_pos,
             flash_dir,
             muzzle_intensity,
         );
         self.world.render(renderer);
+        if self.world.map_id == MapId::AlienHive {
+            self.cinematic.render(renderer);
+        }
         self.zombies.render(renderer);
         self.allies.render(renderer);
-        self.player.render(renderer, &self.camera);
+        if self.cinematic.marines_visible() {
+            self.player.render(renderer, &self.camera);
+        }
         self.effects.render(renderer);
+        self.render_order_marker(renderer);
         self.effects.submit_hud(
             renderer,
             &self.camera,
@@ -450,8 +570,9 @@ impl Game {
             self.input.mouse_pos,
             self.screen_w,
             self.screen_h,
-            self.menu.open || self.shop.open,
+            self.menu.open || self.shop.open || self.cinematic.active,
         );
+        self.render_rts_hud(renderer);
         self.shop.render(
             renderer,
             self.player.gold,
@@ -465,6 +586,164 @@ impl Game {
         );
         self.menu.render(renderer);
         renderer.render()
+    }
+
+    /// Projects the mouse cursor (or FPS crosshair) onto the terrain.
+    fn pick_ground(&self) -> Option<Vec2> {
+        let ray = if self.camera.is_fps() {
+            crate::engine::math::Ray {
+                origin: self.camera.eye_position(),
+                dir: self.camera.fps_forward(),
+            }
+        } else {
+            self.camera.screen_to_ray(
+                self.input.mouse_pos.x,
+                self.input.mouse_pos.y,
+                self.screen_w,
+                self.screen_h,
+            )
+        };
+        // Two refinement steps against the analytic height field.
+        let mut p = ray.intersect_ground_y(0.0)?;
+        for _ in 0..2 {
+            p = ray.intersect_ground_y(terrain_height(p.x, p.z))?;
+        }
+        Some(Vec2::new(p.x, p.z))
+    }
+
+    /// RTS controls:
+    /// - CTRL + LMB click / drag: select soldier / box-select (SHIFT adds)
+    /// - RMB click: move selected soldiers there (RMB drag still orbits the camera)
+    /// - F1: select whole squad, F2: deselect, G: selected regroup on the player
+    /// Returns `true` when the left mouse button is being used for selection.
+    fn update_rts(&mut self, dt: f32) -> bool {
+        self.order_marker_timer = (self.order_marker_timer - dt).max(0.0);
+        let left = self.input.left_down;
+        let right = self.input.right_down;
+        let mouse = self.input.mouse_pos;
+        let ctrl = self.input.is_key_down(KeyCode::ControlLeft)
+            || self.input.is_key_down(KeyCode::ControlRight);
+        let shift = self.input.is_key_down(KeyCode::ShiftLeft)
+            || self.input.is_key_down(KeyCode::ShiftRight);
+
+        if self.input.is_key_just_pressed(KeyCode::F1) {
+            self.allies.select_all();
+        }
+        if self.input.is_key_just_pressed(KeyCode::F2) {
+            self.allies.deselect_all();
+        }
+        if self.input.is_key_just_pressed(KeyCode::KeyG) {
+            self.allies.command_follow_selected();
+        }
+
+        let mut consumed = false;
+        if !self.camera.is_fps() {
+            if left && !self.prev_left_down && ctrl {
+                self.select_drag_start = Some(mouse);
+            }
+            if let Some(start) = self.select_drag_start {
+                consumed = true;
+                if !left {
+                    if (mouse - start).length() < CLICK_SLOP_PX {
+                        if let Some(g) = self.pick_ground() {
+                            if !self.allies.select_near_world(g, 1.6, shift) && !shift {
+                                self.allies.deselect_all();
+                            }
+                        }
+                    } else {
+                        let inv = Vec2::new(1.0 / self.screen_w, 1.0 / self.screen_h);
+                        self.allies
+                            .select_in_screen_rect(start * inv, mouse * inv, &self.camera, shift);
+                    }
+                    self.select_drag_start = None;
+                }
+            }
+        }
+
+        if right && !self.prev_right_down {
+            self.right_press_pos = mouse;
+        }
+        let right_released = !right && self.prev_right_down;
+        let is_click = self.camera.is_fps() || (mouse - self.right_press_pos).length() < CLICK_SLOP_PX;
+        if right_released && is_click && self.allies.selected_count() > 0 {
+            if let Some(g) = self.pick_ground() {
+                let g = self.world.resolve_circle(g, 0.5);
+                self.allies.command_move_selected(g);
+                self.order_marker = Vec3::new(g.x, terrain_height(g.x, g.y), g.y);
+                self.order_marker_timer = 1.0;
+            }
+        }
+
+        self.prev_left_down = left;
+        self.prev_right_down = right;
+        consumed
+    }
+
+    fn render_order_marker(&self, renderer: &mut Renderer) {
+        if self.order_marker_timer <= 0.0 {
+            return;
+        }
+        let k = self.order_marker_timer;
+        let r = 0.6 + (1.0 - k) * 0.9;
+        let m = Mat4::from_scale_rotation_translation(
+            Vec3::new(r, 0.03, r),
+            Quat::IDENTITY,
+            self.order_marker + Vec3::Y * 0.05,
+        );
+        renderer.submit(
+            MeshId::Cylinder,
+            InstanceRaw {
+                model: m.to_cols_array_2d(),
+                color: [0.2, 1.2, 0.35, 1.0 + 1.2 * k],
+            },
+            self.order_marker,
+            r + 0.5,
+        );
+    }
+
+    fn render_rts_hud(&self, renderer: &mut Renderer) {
+        // Cinematic letterbox + caption
+        let lb = self.cinematic.letterbox();
+        if lb > 0.0 {
+            let h = 0.11 * lb;
+            renderer.submit_hud_rect(0.0, 0.0, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            renderer.submit_hud_rect(0.0, 1.0 - h, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            let a = lb.min(1.0);
+            draw_text_centered(renderer, "LV-426  -  COLONIAL MARINES INSERTION", 0.5, 1.0 - h + 0.03, 0.0105, 0.026, [0.62, 0.95, 0.70, a]);
+            draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * a]);
+            return;
+        }
+        if self.menu.open || self.shop.open {
+            return;
+        }
+
+        // Box selection rectangle
+        if let Some(start) = self.select_drag_start {
+            let inv = Vec2::new(1.0 / self.screen_w, 1.0 / self.screen_h);
+            let a = start * inv;
+            let b = self.input.mouse_pos * inv;
+            let lo = a.min(b);
+            let size = (a.max(b) - lo).max(Vec2::splat(0.001));
+            let c = [0.30, 1.0, 0.45, 0.9];
+            let t = 0.002;
+            renderer.submit_hud_rect(lo.x, lo.y, size.x, size.y, [0.2, 0.9, 0.35, 0.12]);
+            renderer.submit_hud_rect(lo.x, lo.y, size.x, t * 1.6, c);
+            renderer.submit_hud_rect(lo.x, lo.y + size.y - t * 1.6, size.x, t * 1.6, c);
+            renderer.submit_hud_rect(lo.x, lo.y, t, size.y, c);
+            renderer.submit_hud_rect(lo.x + size.x - t, lo.y, t, size.y, c);
+        }
+
+        if self.allies.count() > 0 {
+            draw_text_centered(
+                renderer,
+                "CTRL+DRAG SELECT   RMB MOVE   F1 ALL   F2 NONE   G REGROUP",
+                0.5,
+                0.928,
+                0.0062,
+                0.016,
+                [0.62, 0.86, 0.66, 0.85],
+            );
+        }
     }
 
     pub fn graphics_mode(&self) -> GraphicsMode {

@@ -52,7 +52,11 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
         let meshes = build_all_meshes();
         let renderer = pollster::block_on(Renderer::new(window.clone(), &meshes));
-        let game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
+        let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
+        // `--map lv426` starts directly on the alien hive (dropship insertion cinematic).
+        if std::env::args().any(|a| a.eq_ignore_ascii_case("lv426")) {
+            game.switch_map(crate::engine::types::MapId::AlienHive);
+        }
 
         self.state = Some(AppState {
             window,

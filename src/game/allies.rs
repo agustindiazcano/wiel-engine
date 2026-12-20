@@ -1,6 +1,7 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
+use crate::engine::camera::TacticalCamera;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
@@ -42,6 +43,8 @@ pub struct Ally {
     pub muzzle_timer: f32,
     pub hit_flash: f32,
     pub formation_angle: f32,
+    pub selected: bool,
+    pub order_pos: Option<Vec2>,
 }
 
 impl Ally {
@@ -106,8 +109,162 @@ impl AllyManager {
             muzzle_timer: 0.0,
             hit_flash: 0.0,
             formation_angle: angle,
+            selected: false,
+            order_pos: None,
         });
         self.velocities.push(Vec2::ZERO);
+    }
+
+    /// Spawns a 4-soldier Colonial Marine squad in a crisp tactical arc in front of the Dropship ramp.
+    pub fn spawn_marine_squad(&mut self, origin: Vec2, world: &World) {
+        const ARC_OFFSETS: [Vec2; 4] = [
+            Vec2::new(-2.4, 2.2),
+            Vec2::new(-0.85, 3.1),
+            Vec2::new(0.85, 3.1),
+            Vec2::new(2.4, 2.2),
+        ];
+
+        for (idx, offset) in ARC_OFFSETS.iter().enumerate() {
+            let pos = world.resolve_circle(origin + *offset, ALLY_RADIUS);
+            let facing = offset.normalize_or(Vec2::Y);
+            let angle = 0.45 + self.spawn_counter as f32 * GOLDEN_ANGLE;
+            self.spawn_counter = self.spawn_counter.wrapping_add(1);
+
+            self.allies.push(Ally {
+                pos,
+                yaw: facing.x.atan2(facing.y),
+                hp: ALLY_MAX_HP,
+                max_hp: ALLY_MAX_HP,
+                walk_phase: idx as f32 * 0.4,
+                fire_cooldown: 0.15 + idx as f32 * 0.05,
+                muzzle_timer: 0.0,
+                hit_flash: 0.0,
+                formation_angle: angle,
+                selected: false,
+                order_pos: None,
+            });
+            self.velocities.push(Vec2::ZERO);
+        }
+    }
+
+    #[inline]
+    pub fn selected_count(&self) -> u32 {
+        let mut c = 0u32;
+        for ally in &self.allies {
+            if ally.selected {
+                c += 1;
+            }
+        }
+        c
+    }
+
+    pub fn select_all(&mut self) {
+        for ally in &mut self.allies {
+            ally.selected = true;
+        }
+    }
+
+    pub fn deselect_all(&mut self) {
+        for ally in &mut self.allies {
+            ally.selected = false;
+        }
+    }
+
+    /// Selects the closest ally within `radius` meters of `world_xz`.
+    /// Returns `true` if at least one ally was selected.
+    pub fn select_near_world(&mut self, world_xz: Vec2, radius: f32, additive: bool) -> bool {
+        let r2 = radius * radius;
+        let mut best_idx: Option<usize> = None;
+        let mut best_d2 = r2;
+
+        for (i, ally) in self.allies.iter().enumerate() {
+            let d2 = (ally.pos - world_xz).length_squared();
+            if d2 <= best_d2 {
+                best_d2 = d2;
+                best_idx = Some(i);
+            }
+        }
+
+        if let Some(idx) = best_idx {
+            if !additive {
+                self.deselect_all();
+            }
+            self.allies[idx].selected = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Box-selects all allies whose torso projects inside the normalized `0..1` screen rectangle.
+    /// Returns the number of allies newly inside the rectangle.
+    pub fn select_in_screen_rect(
+        &mut self,
+        min01: Vec2,
+        max01: Vec2,
+        camera: &TacticalCamera,
+        additive: bool,
+    ) -> u32 {
+        let lo = Vec2::new(min01.x.min(max01.x), min01.y.min(max01.y));
+        let hi = Vec2::new(min01.x.max(max01.x), min01.y.max(max01.y));
+
+        if !additive {
+            self.deselect_all();
+        }
+
+        let mut count = 0u32;
+        for ally in &mut self.allies {
+            let torso = Vec3::new(
+                ally.pos.x,
+                terrain_height(ally.pos.x, ally.pos.y) + 0.9,
+                ally.pos.y,
+            );
+            if let Some(uv) = camera.world_to_screen01(torso) {
+                if uv.x >= lo.x && uv.x <= hi.x && uv.y >= lo.y && uv.y <= hi.y {
+                    ally.selected = true;
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// Issues an RTS move-and-hold order to all selected allies with neat formation offsets.
+    pub fn command_move_selected(&mut self, target_xz: Vec2) {
+        let sel_count = self.selected_count() as usize;
+        if sel_count == 0 {
+            return;
+        }
+        let cols = (sel_count as f32).sqrt().ceil().max(1.0) as usize;
+        let rows = (sel_count + cols - 1) / cols;
+        let spacing = 1.75_f32;
+
+        let mut k = 0usize;
+        for ally in &mut self.allies {
+            if !ally.selected {
+                continue;
+            }
+            let offset = if sel_count == 1 {
+                Vec2::ZERO
+            } else {
+                let col = k % cols;
+                let row = k / cols;
+                let ox = (col as f32 - (cols.saturating_sub(1) as f32) * 0.5) * spacing;
+                let oz = (row as f32 - (rows.saturating_sub(1) as f32) * 0.5) * spacing;
+                Vec2::new(ox, oz)
+            };
+            ally.order_pos = Some(target_xz + offset);
+            k += 1;
+        }
+    }
+
+    /// Clears hold orders for all selected allies so they resume escorting the player.
+    pub fn command_follow_selected(&mut self) {
+        for ally in &mut self.allies {
+            if ally.selected {
+                ally.order_pos = None;
+            }
+        }
     }
 
     /// Updates squad formation movement, separation, zombie target acquisition, LOS checks,
@@ -188,26 +345,42 @@ impl AllyManager {
             ally.hit_flash = (ally.hit_flash - dt * 4.5).max(0.0);
             ally.hp = (ally.hp + ALLY_REGEN_PER_SEC * dt).min(ally.max_hp);
 
-            // Staggered tactical ring slot around the player (~3.8m .. 5.5m).
-            let slot_radius = 3.8 + (i % 3) as f32 * 0.85;
-            let slot_offset =
-                Vec2::new(ally.formation_angle.cos(), ally.formation_angle.sin()) * slot_radius;
-            let slot_pos = player_pos + slot_offset;
-
-            let to_slot = slot_pos - ally.pos;
-            let slot_dist = to_slot.length();
-            let player_dist = (player_pos - ally.pos).length();
-
-            let seek_vel = if slot_dist > 0.35 {
-                let max_speed = if player_dist > 9.0 {
-                    ALLY_CATCHUP_SPEED
+            // Either hold/march to an RTS move order, or follow the player in a tactical ring.
+            let seek_vel = if let Some(goal) = ally.order_pos {
+                let to_goal = goal - ally.pos;
+                let goal_dist = to_goal.length();
+                if goal_dist > 0.35 {
+                    let max_speed = if goal_dist > 4.5 {
+                        ALLY_CATCHUP_SPEED
+                    } else {
+                        ALLY_WALK_SPEED
+                    };
+                    let desired_speed = (goal_dist * 3.0).min(max_speed);
+                    (to_goal / goal_dist) * desired_speed
                 } else {
-                    ALLY_WALK_SPEED
-                };
-                let desired_speed = (slot_dist * 2.6).min(max_speed);
-                (to_slot / slot_dist) * desired_speed
+                    Vec2::ZERO
+                }
             } else {
-                Vec2::ZERO
+                let slot_radius = 3.8 + (i % 3) as f32 * 0.85;
+                let slot_offset =
+                    Vec2::new(ally.formation_angle.cos(), ally.formation_angle.sin()) * slot_radius;
+                let slot_pos = player_pos + slot_offset;
+
+                let to_slot = slot_pos - ally.pos;
+                let slot_dist = to_slot.length();
+                let player_dist = (player_pos - ally.pos).length();
+
+                if slot_dist > 0.35 {
+                    let max_speed = if player_dist > 9.0 {
+                        ALLY_CATCHUP_SPEED
+                    } else {
+                        ALLY_WALK_SPEED
+                    };
+                    let desired_speed = (slot_dist * 2.6).min(max_speed);
+                    (to_slot / slot_dist) * desired_speed
+                } else {
+                    Vec2::ZERO
+                }
             };
 
             let desired_vel = seek_vel + sep;
@@ -321,6 +494,22 @@ impl AllyManager {
             let rifle_col = lerp_col([0.92, 0.96, 1.0, 1.0], flash_col, flash);
 
             let center = root_pos + Vec3::new(0.0, 0.9, 0.0);
+
+            // Crisp glowing RTS selection ring under selected soldiers
+            if ally.selected {
+                let ring_mat = Mat4::from_scale_rotation_translation(
+                    Vec3::new(0.95, 0.04, 0.95),
+                    Quat::IDENTITY,
+                    root_pos + Vec3::new(0.0, 0.04, 0.0),
+                );
+                submit_part(
+                    renderer,
+                    MeshId::Cylinder,
+                    ring_mat,
+                    [0.15, 1.3, 0.35, 1.8],
+                    center,
+                );
+            }
 
             // Torso
             let torso_mat = root

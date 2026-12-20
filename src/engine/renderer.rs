@@ -7,8 +7,8 @@ use winit::window::Window;
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, TimeOfDay,
-    Vertex, ZombieInstanceRaw,
+    GraphicsMode, HudVertex, InstanceRaw, MapId, MeshData, MeshId, RenderStats, SceneUniform,
+    TimeOfDay, Vertex, ZombieInstanceRaw,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -21,6 +21,7 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_ZOMBIE_CAPACITY: usize = 512;
+const INITIAL_XENO_CAPACITY: usize = 512;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 
 struct LightingPreset {
@@ -35,40 +36,77 @@ struct LightingPreset {
     flashlight: f32,
 }
 
-fn lighting_preset(time_of_day: TimeOfDay) -> LightingPreset {
-    match time_of_day {
-        TimeOfDay::Day => LightingPreset {
-            sun_dir: Vec3::new(0.55, 0.78, 0.30).normalize(),
-            sun_color: [1.05, 0.96, 0.82],
-            ambient: 0.44,
-            sky_color: [0.48, 0.60, 0.78],
-            ground_color: [0.24, 0.19, 0.13],
-            fog_color: [0.58, 0.64, 0.70],
-            fog_start: 48.0,
-            fog_end: 148.0,
-            flashlight: 0.0,
+fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
+    match map_id {
+        MapId::EarthOutpost => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.55, 0.78, 0.30).normalize(),
+                sun_color: [1.05, 0.96, 0.82],
+                ambient: 0.44,
+                sky_color: [0.48, 0.60, 0.78],
+                ground_color: [0.24, 0.19, 0.13],
+                fog_color: [0.58, 0.64, 0.70],
+                fog_start: 48.0,
+                fog_end: 148.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.84, 0.27, -0.47).normalize(),
+                sun_color: [1.35, 0.56, 0.22],
+                ambient: 0.34,
+                sky_color: [0.55, 0.32, 0.44],
+                ground_color: [0.20, 0.12, 0.09],
+                fog_color: [0.52, 0.30, 0.26],
+                fog_start: 38.0,
+                fog_end: 130.0,
+                flashlight: 0.45,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.42, 0.72, -0.55).normalize(),
+                sun_color: [0.22, 0.34, 0.58],
+                ambient: 0.18,
+                sky_color: [0.08, 0.13, 0.24],
+                ground_color: [0.03, 0.04, 0.06],
+                fog_color: [0.04, 0.06, 0.11],
+                fog_start: 26.0,
+                fog_end: 105.0,
+                flashlight: 1.0,
+            },
         },
-        TimeOfDay::Sunset => LightingPreset {
-            sun_dir: Vec3::new(0.84, 0.27, -0.47).normalize(),
-            sun_color: [1.35, 0.56, 0.22],
-            ambient: 0.34,
-            sky_color: [0.55, 0.32, 0.44],
-            ground_color: [0.20, 0.12, 0.09],
-            fog_color: [0.52, 0.30, 0.26],
-            fog_start: 38.0,
-            fog_end: 130.0,
-            flashlight: 0.45,
-        },
-        TimeOfDay::Night => LightingPreset {
-            sun_dir: Vec3::new(-0.42, 0.72, -0.55).normalize(),
-            sun_color: [0.22, 0.34, 0.58],
-            ambient: 0.18,
-            sky_color: [0.08, 0.13, 0.24],
-            ground_color: [0.03, 0.04, 0.06],
-            fog_color: [0.04, 0.06, 0.11],
-            fog_start: 26.0,
-            fog_end: 105.0,
-            flashlight: 1.0,
+        MapId::AlienHive => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.45, 0.72, 0.38).normalize(),
+                sun_color: [0.68, 0.86, 0.84],
+                ambient: 0.34,
+                sky_color: [0.18, 0.34, 0.38],
+                ground_color: [0.06, 0.09, 0.08],
+                fog_color: [0.14, 0.24, 0.26],
+                fog_start: 30.0,
+                fog_end: 115.0,
+                flashlight: 0.45,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.80, 0.28, -0.52).normalize(),
+                sun_color: [1.15, 0.38, 0.48],
+                ambient: 0.26,
+                sky_color: [0.34, 0.16, 0.36],
+                ground_color: [0.08, 0.05, 0.07],
+                fog_color: [0.22, 0.12, 0.20],
+                fog_start: 26.0,
+                fog_end: 105.0,
+                flashlight: 0.65,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.38, 0.70, -0.58).normalize(),
+                sun_color: [0.14, 0.32, 0.36],
+                ambient: 0.14,
+                sky_color: [0.04, 0.11, 0.14],
+                ground_color: [0.02, 0.04, 0.04],
+                fog_color: [0.02, 0.05, 0.06],
+                fog_start: 20.0,
+                fog_end: 90.0,
+                flashlight: 1.0,
+            },
         },
     }
 }
@@ -123,6 +161,9 @@ pub struct Renderer {
     zombie_shadow_pipeline: wgpu::RenderPipeline,
     zombie_pipeline: wgpu::RenderPipeline,
     zombie_photoreal_pipeline: wgpu::RenderPipeline,
+    xeno_shadow_pipeline: wgpu::RenderPipeline,
+    xeno_pipeline: wgpu::RenderPipeline,
+    xeno_photoreal_pipeline: wgpu::RenderPipeline,
     bloom_bright_pipeline: wgpu::RenderPipeline,
     bloom_blur_h_pipeline: wgpu::RenderPipeline,
     bloom_blur_v_pipeline: wgpu::RenderPipeline,
@@ -147,6 +188,13 @@ pub struct Renderer {
     zombie_packed: Vec<ZombieInstanceRaw>,
     zombie_buffer: wgpu::Buffer,
     zombie_capacity: usize,
+
+    // Dynamic unified GPU-animated Xenomorph batching (32 bytes/xeno, 1 draw call)
+    xeno_pending: Vec<ZombieInstanceRaw>,
+    xeno_shadow_pending: Vec<ZombieInstanceRaw>,
+    xeno_packed: Vec<ZombieInstanceRaw>,
+    xeno_buffer: wgpu::Buffer,
+    xeno_capacity: usize,
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -248,7 +296,7 @@ impl Renderer {
             ..Default::default()
         });
 
-        let default_preset = lighting_preset(TimeOfDay::Day);
+        let default_preset = lighting_preset(TimeOfDay::Day, MapId::EarthOutpost);
         let initial_uniform = SceneUniform {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
@@ -517,6 +565,18 @@ impl Renderer {
             label: Some("zombie_photoreal_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie_photoreal.wgsl").into()),
         });
+        let xeno_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("xeno_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/xeno.wgsl").into()),
+        });
+        let xeno_shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("xeno_shadow_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/xeno_shadow.wgsl").into()),
+        });
+        let xeno_photoreal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("xeno_photoreal_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/xeno_photoreal.wgsl").into()),
+        });
         let bloom_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bloom_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom.wgsl").into()),
@@ -781,6 +841,126 @@ impl Renderer {
                 cache: None,
             });
 
+        // Unified GPU-animated Xenomorph shadow pipeline
+        let xeno_shadow_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("xeno_shadow_pipeline"),
+                layout: Some(&shadow_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &xeno_shadow_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Front),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+        // Unified GPU-animated Xenomorph forward pipeline (opaque, back-face culled)
+        let xeno_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("xeno_pipeline"),
+            layout: Some(&main_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &xeno_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &xeno_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // Unified GPU-animated Xenomorph photoreal pipeline (HDR Rgba16Float target)
+        let xeno_photoreal_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("xeno_photoreal_pipeline"),
+                layout: Some(&photoreal_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &xeno_photoreal_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &xeno_photoreal_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
         // Fullscreen HDR bloom post-process pipelines
         let bloom_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -886,6 +1066,7 @@ impl Renderer {
 
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
         let zombie_buffer = create_zombie_buffer(&device, INITIAL_ZOMBIE_CAPACITY);
+        let xeno_buffer = create_xeno_buffer(&device, INITIAL_XENO_CAPACITY);
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
@@ -909,6 +1090,9 @@ impl Renderer {
             zombie_shadow_pipeline,
             zombie_pipeline,
             zombie_photoreal_pipeline,
+            xeno_shadow_pipeline,
+            xeno_pipeline,
+            xeno_photoreal_pipeline,
             bloom_bright_pipeline,
             bloom_blur_h_pipeline,
             bloom_blur_v_pipeline,
@@ -927,6 +1111,11 @@ impl Renderer {
             zombie_packed: Vec::with_capacity(INITIAL_ZOMBIE_CAPACITY * 2),
             zombie_buffer,
             zombie_capacity: INITIAL_ZOMBIE_CAPACITY,
+            xeno_pending: Vec::with_capacity(INITIAL_XENO_CAPACITY),
+            xeno_shadow_pending: Vec::with_capacity(INITIAL_XENO_CAPACITY),
+            xeno_packed: Vec::with_capacity(INITIAL_XENO_CAPACITY * 2),
+            xeno_buffer,
+            xeno_capacity: INITIAL_XENO_CAPACITY,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
@@ -969,6 +1158,7 @@ impl Renderer {
         frustum: Frustum,
         graphics_mode: GraphicsMode,
         time_of_day: TimeOfDay,
+        map_id: MapId,
         elapsed_time: f32,
         flash_pos: Vec3,
         flash_dir: Vec3,
@@ -982,13 +1172,15 @@ impl Renderer {
         }
         self.zombie_pending.clear();
         self.zombie_shadow_pending.clear();
+        self.xeno_pending.clear();
+        self.xeno_shadow_pending.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
         self.shadow_center = camera_target;
         self.graphics_mode = graphics_mode;
 
-        let preset = lighting_preset(time_of_day);
+        let preset = lighting_preset(time_of_day, map_id);
         self.clear_color = preset.fog_color;
 
         let light_view_proj = compute_snapped_light_view_proj(camera_target, preset.sun_dir);
@@ -1082,6 +1274,21 @@ impl Renderer {
             && (center.z - self.shadow_center.z).abs() <= extent
         {
             self.zombie_shadow_pending.push(inst);
+        }
+    }
+
+    pub fn submit_xenomorph(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
+        if radius <= 0.0 || self.frustum.contains_sphere(center, radius) {
+            self.xeno_pending.push(inst);
+        } else {
+            self.culled_count += 1;
+        }
+
+        let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
+        if (center.x - self.shadow_center.x).abs() <= extent
+            && (center.z - self.shadow_center.z).abs() <= extent
+        {
+            self.xeno_shadow_pending.push(inst);
         }
     }
 
@@ -1184,6 +1391,29 @@ impl Renderer {
             );
         }
 
+        let xeno_mesh_idx = MeshId::XenomorphUnified as usize;
+        let has_xeno_mesh =
+            xeno_mesh_idx < self.meshes.len() && self.meshes[xeno_mesh_idx].index_count > 0;
+        self.xeno_packed.clear();
+        let (xeno_main_count, xeno_shadow_count) = if has_xeno_mesh {
+            let main_cnt = self.xeno_pending.len() as u32;
+            let shadow_cnt = self.xeno_shadow_pending.len() as u32;
+            self.xeno_packed.extend_from_slice(&self.xeno_pending);
+            self.xeno_packed
+                .extend_from_slice(&self.xeno_shadow_pending);
+            (main_cnt, shadow_cnt)
+        } else {
+            (0, 0)
+        };
+        if !self.xeno_packed.is_empty() {
+            self.ensure_xeno_capacity(self.xeno_packed.len());
+            self.queue.write_buffer(
+                &self.xeno_buffer,
+                0,
+                bytemuck::cast_slice(&self.xeno_packed),
+            );
+        }
+
         let hud_vert_count = self.hud_vertices.len();
         if hud_vert_count > 0 {
             self.ensure_hud_capacity(hud_vert_count);
@@ -1224,7 +1454,7 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            if !self.shadow_batches.is_empty() || zombie_shadow_count > 0 {
+            if !self.shadow_batches.is_empty() || zombie_shadow_count > 0 || xeno_shadow_count > 0 {
                 shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
             }
 
@@ -1258,11 +1488,26 @@ impl Renderer {
                 shadow_pass.draw_indexed(0..mesh.index_count, 0, z_start..z_end);
                 draw_calls += 1;
             }
+
+            if xeno_shadow_count > 0 {
+                let mesh = &self.meshes[xeno_mesh_idx];
+                shadow_pass.set_pipeline(&self.xeno_shadow_pipeline);
+                shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                shadow_pass.set_vertex_buffer(1, self.xeno_buffer.slice(..));
+                shadow_pass.set_index_buffer(
+                    mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                let x_start = xeno_main_count;
+                let x_end = xeno_main_count + xeno_shadow_count;
+                shadow_pass.draw_indexed(0..mesh.index_count, 0, x_start..x_end);
+                draw_calls += 1;
+            }
         }
 
         // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
         {
-            let (pass_label, target_view, scene_bg, scene_pipe, scene_zombie_pipe) =
+            let (pass_label, target_view, scene_bg, scene_pipe, scene_zombie_pipe, scene_xeno_pipe) =
                 match self.graphics_mode {
                     GraphicsMode::Toaster => (
                         "main_pass",
@@ -1270,6 +1515,7 @@ impl Renderer {
                         &self.main_bind_group,
                         &self.main_pipeline,
                         &self.zombie_pipeline,
+                        &self.xeno_pipeline,
                     ),
                     GraphicsMode::Photoreal => (
                         "photoreal_hdr_pass",
@@ -1277,6 +1523,7 @@ impl Renderer {
                         &self.photoreal_bind_group,
                         &self.photoreal_pipeline,
                         &self.zombie_photoreal_pipeline,
+                        &self.xeno_photoreal_pipeline,
                     ),
                 };
 
@@ -1307,7 +1554,7 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            if !self.draw_batches.is_empty() || zombie_main_count > 0 {
+            if !self.draw_batches.is_empty() || zombie_main_count > 0 || xeno_main_count > 0 {
                 main_pass.set_bind_group(0, scene_bg, &[]);
             }
 
@@ -1337,6 +1584,19 @@ impl Renderer {
                     wgpu::IndexFormat::Uint16,
                 );
                 main_pass.draw_indexed(0..mesh.index_count, 0, 0..zombie_main_count);
+                draw_calls += 1;
+            }
+
+            if xeno_main_count > 0 {
+                let mesh = &self.meshes[xeno_mesh_idx];
+                main_pass.set_pipeline(scene_xeno_pipe);
+                main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                main_pass.set_vertex_buffer(1, self.xeno_buffer.slice(..));
+                main_pass.set_index_buffer(
+                    mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                main_pass.draw_indexed(0..mesh.index_count, 0, 0..xeno_main_count);
                 draw_calls += 1;
             }
         }
@@ -1402,7 +1662,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances as u32 + zombie_main_count,
+            total_instances: main_instances as u32 + zombie_main_count + xeno_main_count,
             culled_instances: self.culled_count,
         })
     }
@@ -1423,6 +1683,15 @@ impl Renderer {
         let new_cap = required.max(self.zombie_capacity * 2).next_power_of_two();
         self.zombie_buffer = create_zombie_buffer(&self.device, new_cap);
         self.zombie_capacity = new_cap;
+    }
+
+    fn ensure_xeno_capacity(&mut self, required: usize) {
+        if required <= self.xeno_capacity {
+            return;
+        }
+        let new_cap = required.max(self.xeno_capacity * 2).next_power_of_two();
+        self.xeno_buffer = create_xeno_buffer(&self.device, new_cap);
+        self.xeno_capacity = new_cap;
     }
 
     fn ensure_hud_capacity(&mut self, required: usize) {
@@ -1726,6 +1995,15 @@ fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffe
 fn create_zombie_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("zombie_instance_buffer"),
+        size: (capacity * std::mem::size_of::<ZombieInstanceRaw>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_xeno_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("xeno_instance_buffer"),
         size: (capacity * std::mem::size_of::<ZombieInstanceRaw>()) as wgpu::BufferAddress,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,

@@ -73,6 +73,8 @@ pub struct Effects {
     pub damage_vignette: f32,
     pub hit_marker: f32,
     pub kill_marker: f32,
+    /// Glowing green xenomorph acid instead of red blood (LV-426 map).
+    pub acid_blood: bool,
 }
 
 impl Default for Effects {
@@ -92,6 +94,7 @@ impl Effects {
             damage_vignette: 0.0,
             hit_marker: 0.0,
             kill_marker: 0.0,
+            acid_blood: false,
         }
     }
 
@@ -207,7 +210,12 @@ impl Effects {
                 size: rng.gen_range(0.07..if is_kill { 0.19 } else { 0.14 }),
                 life: max_life,
                 max_life,
-                color: [0.68 * dark, 0.04 * dark, 0.04 * dark, 1.0],
+                color: if self.acid_blood {
+                    // HDR alpha > 1.0 => emissive acid that blooms in PHOTOREAL mode
+                    [0.42 * dark, 1.0 * dark, 0.12 * dark, 1.7]
+                } else {
+                    [0.68 * dark, 0.04 * dark, 0.04 * dark, 1.0]
+                },
                 gravity: 16.5,
                 bounce: 0.22,
             });

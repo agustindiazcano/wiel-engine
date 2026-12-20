@@ -36,6 +36,8 @@ pub struct TacticalCamera {
     pub fps_eye: Vec3,
     pub fps_yaw: f32,
     pub fps_pitch: f32,
+    /// Scripted `(eye, look_at)` override used by in-engine cinematics.
+    pub cinematic: Option<(Vec3, Vec3)>,
 }
 
 impl TacticalCamera {
@@ -55,6 +57,7 @@ impl TacticalCamera {
             fps_eye: Vec3::new(0.0, 1.52, 0.0),
             fps_yaw: 0.0,
             fps_pitch: 0.0,
+            cinematic: None,
         }
     }
 
@@ -132,6 +135,9 @@ impl TacticalCamera {
 
     pub fn eye_position(&self) -> Vec3 {
         let shake = self.shake_offset();
+        if let Some((eye, _)) = self.cinematic {
+            return eye + shake;
+        }
         match self.mode {
             CameraMode::FirstPerson => self.fps_eye + shake,
             CameraMode::Tactical3rd => {
@@ -170,6 +176,9 @@ impl TacticalCamera {
 
     pub fn view_matrix(&self) -> Mat4 {
         let eye = self.eye_position();
+        if let Some((_, look_at)) = self.cinematic {
+            return Mat4::look_at_rh(eye, look_at, Vec3::Y);
+        }
         match self.mode {
             CameraMode::FirstPerson => Mat4::look_at_rh(eye, eye + self.fps_forward(), Vec3::Y),
             CameraMode::Tactical3rd => Mat4::look_at_rh(eye, self.target, Vec3::Y),
@@ -177,6 +186,9 @@ impl TacticalCamera {
     }
 
     pub fn proj_matrix(&self) -> Mat4 {
+        if self.cinematic.is_some() {
+            return Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far);
+        }
         match self.mode {
             CameraMode::FirstPerson => Mat4::perspective_rh(
                 FPS_FOV_DEG.to_radians(),
