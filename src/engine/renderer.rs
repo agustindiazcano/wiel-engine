@@ -5,8 +5,10 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::engine::math::Frustum;
+use crate::engine::textures::ProceduralTextures;
 use crate::engine::types::{
-    HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw,
+    GraphicsMode, HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, TimeOfDay,
+    Vertex, ZombieInstanceRaw,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -16,15 +18,70 @@ const SHADOW_NEAR: f32 = 1.0;
 const SHADOW_FAR: f32 = 140.0;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_ZOMBIE_CAPACITY: usize = 512;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 
-const SUN_COLOR: [f32; 3] = [1.0, 0.92, 0.78];
-const AMBIENT_STRENGTH: f32 = 0.42;
-const FOG_COLOR: [f32; 3] = [0.58, 0.64, 0.70];
-const FOG_START: f32 = 45.0;
-const FOG_END: f32 = 145.0;
+struct LightingPreset {
+    sun_dir: Vec3,
+    sun_color: [f32; 3],
+    ambient: f32,
+    sky_color: [f32; 3],
+    ground_color: [f32; 3],
+    fog_color: [f32; 3],
+    fog_start: f32,
+    fog_end: f32,
+    flashlight: f32,
+}
+
+fn lighting_preset(time_of_day: TimeOfDay) -> LightingPreset {
+    match time_of_day {
+        TimeOfDay::Day => LightingPreset {
+            sun_dir: Vec3::new(0.55, 0.78, 0.30).normalize(),
+            sun_color: [1.05, 0.96, 0.82],
+            ambient: 0.44,
+            sky_color: [0.48, 0.60, 0.78],
+            ground_color: [0.24, 0.19, 0.13],
+            fog_color: [0.58, 0.64, 0.70],
+            fog_start: 48.0,
+            fog_end: 148.0,
+            flashlight: 0.0,
+        },
+        TimeOfDay::Sunset => LightingPreset {
+            sun_dir: Vec3::new(0.84, 0.27, -0.47).normalize(),
+            sun_color: [1.35, 0.56, 0.22],
+            ambient: 0.34,
+            sky_color: [0.55, 0.32, 0.44],
+            ground_color: [0.20, 0.12, 0.09],
+            fog_color: [0.52, 0.30, 0.26],
+            fog_start: 38.0,
+            fog_end: 130.0,
+            flashlight: 0.45,
+        },
+        TimeOfDay::Night => LightingPreset {
+            sun_dir: Vec3::new(-0.42, 0.72, -0.55).normalize(),
+            sun_color: [0.22, 0.34, 0.58],
+            ambient: 0.18,
+            sky_color: [0.08, 0.13, 0.24],
+            ground_color: [0.03, 0.04, 0.06],
+            fog_color: [0.04, 0.06, 0.11],
+            fog_start: 26.0,
+            fog_end: 105.0,
+            flashlight: 1.0,
+        },
+    }
+}
+
+struct BloomResources {
+    hdr_view: wgpu::TextureView,
+    bloom_a_view: wgpu::TextureView,
+    bloom_b_view: wgpu::TextureView,
+    bright_bg: wgpu::BindGroup,
+    blur_h_bg: wgpu::BindGroup,
+    blur_v_bg: wgpu::BindGroup,
+    composite_bg: wgpu::BindGroup,
+}
 
 struct GpuMesh {
     vertex_buffer: wgpu::Buffer,
@@ -46,20 +103,30 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     size: (u32, u32),
 
-    // Depth & shadow resources
+    // Depth, shadow & offscreen HDR/bloom resources
     depth_view: wgpu::TextureView,
     shadow_view: wgpu::TextureView,
+    bloom_bgl: wgpu::BindGroupLayout,
+    bloom_sampler: wgpu::Sampler,
+    bloom: BloomResources,
 
     // Shared uniform & bind groups
     scene_buffer: wgpu::Buffer,
     shadow_bind_group: wgpu::BindGroup,
     main_bind_group: wgpu::BindGroup,
+    photoreal_bind_group: wgpu::BindGroup,
 
     // Pipelines
     shadow_pipeline: wgpu::RenderPipeline,
     main_pipeline: wgpu::RenderPipeline,
+    photoreal_pipeline: wgpu::RenderPipeline,
     zombie_shadow_pipeline: wgpu::RenderPipeline,
     zombie_pipeline: wgpu::RenderPipeline,
+    zombie_photoreal_pipeline: wgpu::RenderPipeline,
+    bloom_bright_pipeline: wgpu::RenderPipeline,
+    bloom_blur_h_pipeline: wgpu::RenderPipeline,
+    bloom_blur_v_pipeline: wgpu::RenderPipeline,
+    bloom_composite_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
 
     // Uploaded procedural meshes indexed by MeshId as usize
@@ -86,10 +153,12 @@ pub struct Renderer {
     hud_buffer: wgpu::Buffer,
     hud_capacity: usize,
 
-    // Per-frame culling state
+    // Per-frame culling & mode state
     frustum: Frustum,
     shadow_center: Vec3,
     culled_count: u32,
+    graphics_mode: GraphicsMode,
+    clear_color: [f32; 3],
 }
 
 impl Renderer {
@@ -154,6 +223,7 @@ impl Renderer {
 
         let depth_view = create_depth_view(&device, width, height);
         let shadow_view = create_shadow_view(&device);
+        let proc_textures = ProceduralTextures::generate(&device, &queue);
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
@@ -167,13 +237,54 @@ impl Renderer {
             ..Default::default()
         });
 
+        let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("bloom_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let default_preset = lighting_preset(TimeOfDay::Day);
         let initial_uniform = SceneUniform {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            camera_pos: [0.0, 10.0, 10.0, 1.0],
-            sun_dir: [0.55, 0.78, 0.30, AMBIENT_STRENGTH],
-            sun_color: [SUN_COLOR[0], SUN_COLOR[1], SUN_COLOR[2], FOG_START],
-            fog_color: [FOG_COLOR[0], FOG_COLOR[1], FOG_COLOR[2], FOG_END],
+            camera_pos: [0.0, 10.0, 10.0, 0.0],
+            sun_dir: [
+                default_preset.sun_dir.x,
+                default_preset.sun_dir.y,
+                default_preset.sun_dir.z,
+                default_preset.ambient,
+            ],
+            sun_color: [
+                default_preset.sun_color[0],
+                default_preset.sun_color[1],
+                default_preset.sun_color[2],
+                default_preset.fog_start,
+            ],
+            fog_color: [
+                default_preset.fog_color[0],
+                default_preset.fog_color[1],
+                default_preset.fog_color[2],
+                default_preset.fog_end,
+            ],
+            sky_color: [
+                default_preset.sky_color[0],
+                default_preset.sky_color[1],
+                default_preset.sky_color[2],
+                GraphicsMode::Toaster as u32 as f32,
+            ],
+            ground_color: [
+                default_preset.ground_color[0],
+                default_preset.ground_color[1],
+                default_preset.ground_color[2],
+                TimeOfDay::Day as u32 as f32,
+            ],
+            flash_pos: [0.0, 0.0, 0.0, 0.0],
+            flash_dir: [0.0, 0.0, -1.0, default_preset.flashlight],
         };
         let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_uniform_buffer"),
@@ -255,6 +366,132 @@ impl Renderer {
             ],
         });
 
+        // Photoreal pass bind group: 0..2 same as main + 3 = albedo/roughness D2Array,
+        // 4 = normal/height D2Array, 5 = filtering sampler
+        let photoreal_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("photoreal_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let photoreal_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("photoreal_bind_group"),
+            layout: &photoreal_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: scene_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &proc_textures.albedo_roughness_view,
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&proc_textures.normal_height_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&proc_textures.sampler),
+                },
+            ],
+        });
+
+        // Bloom post-process bind group layout: 0 = src_tex, 1 = src_sampler, 2 = bloom_tex
+        let bloom_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bloom_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bloom = create_bloom_resources(&device, &bloom_bgl, &bloom_sampler, width, height);
+
         // Shaders
         let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow_shader"),
@@ -264,6 +501,10 @@ impl Renderer {
             label: Some("main_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/main.wgsl").into()),
         });
+        let photoreal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("photoreal_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/photoreal.wgsl").into()),
+        });
         let zombie_shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zombie_shadow_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie_shadow.wgsl").into()),
@@ -271,6 +512,14 @@ impl Renderer {
         let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zombie_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie.wgsl").into()),
+        });
+        let zombie_photoreal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("zombie_photoreal_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie_photoreal.wgsl").into()),
+        });
+        let bloom_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bloom_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom.wgsl").into()),
         });
         let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hud_shader"),
@@ -339,6 +588,53 @@ impl Renderer {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // Photoreal forward pipeline (HDR Rgba16Float target, PBR + POM + 5x5 PCF)
+        let photoreal_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("photoreal_pipeline_layout"),
+                bind_group_layouts: &[&photoreal_bgl],
+                push_constant_ranges: &[],
+            });
+        let photoreal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("photoreal_pipeline"),
+            layout: Some(&photoreal_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &photoreal_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::desc(), InstanceRaw::desc()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &photoreal_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -443,6 +739,88 @@ impl Renderer {
             cache: None,
         });
 
+        // Unified GPU-animated zombie photoreal pipeline (HDR Rgba16Float target)
+        let zombie_photoreal_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("zombie_photoreal_pipeline"),
+                layout: Some(&photoreal_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &zombie_photoreal_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &zombie_photoreal_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+        // Fullscreen HDR bloom post-process pipelines
+        let bloom_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("bloom_pipeline_layout"),
+                bind_group_layouts: &[&bloom_bgl],
+                push_constant_ranges: &[],
+            });
+        let bloom_bright_pipeline = create_fullscreen_pipeline(
+            &device,
+            &bloom_pipeline_layout,
+            &bloom_shader,
+            "bloom_bright_pipeline",
+            "fs_bright",
+            HDR_FORMAT,
+        );
+        let bloom_blur_h_pipeline = create_fullscreen_pipeline(
+            &device,
+            &bloom_pipeline_layout,
+            &bloom_shader,
+            "bloom_blur_h_pipeline",
+            "fs_blur_h",
+            HDR_FORMAT,
+        );
+        let bloom_blur_v_pipeline = create_fullscreen_pipeline(
+            &device,
+            &bloom_pipeline_layout,
+            &bloom_shader,
+            "bloom_blur_v_pipeline",
+            "fs_blur_v",
+            HDR_FORMAT,
+        );
+        let bloom_composite_pipeline = create_fullscreen_pipeline(
+            &device,
+            &bloom_pipeline_layout,
+            &bloom_shader,
+            "bloom_composite_pipeline",
+            "fs_composite",
+            surface_format,
+        );
+
         // 2D HUD pipeline (no depth, alpha blending)
         let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pipeline_layout"),
@@ -518,13 +896,23 @@ impl Renderer {
             size: (width, height),
             depth_view,
             shadow_view,
+            bloom_bgl,
+            bloom_sampler,
+            bloom,
             scene_buffer,
             shadow_bind_group,
             main_bind_group,
+            photoreal_bind_group,
             shadow_pipeline,
             main_pipeline,
+            photoreal_pipeline,
             zombie_shadow_pipeline,
             zombie_pipeline,
+            zombie_photoreal_pipeline,
+            bloom_bright_pipeline,
+            bloom_blur_h_pipeline,
+            bloom_blur_v_pipeline,
+            bloom_composite_pipeline,
             hud_pipeline,
             meshes: gpu_meshes,
             pending_instances: std::array::from_fn(|_| Vec::new()),
@@ -545,6 +933,8 @@ impl Renderer {
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
             shadow_center: Vec3::ZERO,
             culled_count: 0,
+            graphics_mode: GraphicsMode::Toaster,
+            clear_color: default_preset.fog_color,
         }
     }
 
@@ -561,14 +951,28 @@ impl Renderer {
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
         self.depth_view = create_depth_view(&self.device, width, height);
+        self.bloom = create_bloom_resources(
+            &self.device,
+            &self.bloom_bgl,
+            &self.bloom_sampler,
+            width,
+            height,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn begin_frame(
         &mut self,
         camera_pos: Vec3,
         camera_target: Vec3,
         view_proj: Mat4,
         frustum: Frustum,
+        graphics_mode: GraphicsMode,
+        time_of_day: TimeOfDay,
+        elapsed_time: f32,
+        flash_pos: Vec3,
+        flash_dir: Vec3,
+        muzzle_intensity: f32,
     ) {
         for bucket in &mut self.pending_instances {
             bucket.clear();
@@ -582,18 +986,59 @@ impl Renderer {
         self.culled_count = 0;
         self.frustum = frustum;
         self.shadow_center = camera_target;
+        self.graphics_mode = graphics_mode;
 
-        // Warm afternoon sun direction (normalized vector TO the sun)
-        let sun_dir = Vec3::new(0.55, 0.78, 0.30).normalize();
-        let light_view_proj = compute_snapped_light_view_proj(camera_target, sun_dir);
+        let preset = lighting_preset(time_of_day);
+        self.clear_color = preset.fog_color;
+
+        let light_view_proj = compute_snapped_light_view_proj(camera_target, preset.sun_dir);
+        let norm_flash_dir = if flash_dir.length_squared() > 1e-6 {
+            flash_dir.normalize()
+        } else {
+            Vec3::NEG_Z
+        };
 
         let uniform = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
-            camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, 1.0],
-            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, AMBIENT_STRENGTH],
-            sun_color: [SUN_COLOR[0], SUN_COLOR[1], SUN_COLOR[2], FOG_START],
-            fog_color: [FOG_COLOR[0], FOG_COLOR[1], FOG_COLOR[2], FOG_END],
+            camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, elapsed_time],
+            sun_dir: [
+                preset.sun_dir.x,
+                preset.sun_dir.y,
+                preset.sun_dir.z,
+                preset.ambient,
+            ],
+            sun_color: [
+                preset.sun_color[0],
+                preset.sun_color[1],
+                preset.sun_color[2],
+                preset.fog_start,
+            ],
+            fog_color: [
+                preset.fog_color[0],
+                preset.fog_color[1],
+                preset.fog_color[2],
+                preset.fog_end,
+            ],
+            sky_color: [
+                preset.sky_color[0],
+                preset.sky_color[1],
+                preset.sky_color[2],
+                graphics_mode as u32 as f32,
+            ],
+            ground_color: [
+                preset.ground_color[0],
+                preset.ground_color[1],
+                preset.ground_color[2],
+                time_of_day as u32 as f32,
+            ],
+            flash_pos: [flash_pos.x, flash_pos.y, flash_pos.z, muzzle_intensity],
+            flash_dir: [
+                norm_flash_dir.x,
+                norm_flash_dir.y,
+                norm_flash_dir.z,
+                preset.flashlight,
+            ],
         };
         self.queue
             .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&uniform));
@@ -815,18 +1260,36 @@ impl Renderer {
             }
         }
 
-        // Pass 2: Main forward shaded pass
+        // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
         {
+            let (pass_label, target_view, scene_bg, scene_pipe, scene_zombie_pipe) =
+                match self.graphics_mode {
+                    GraphicsMode::Toaster => (
+                        "main_pass",
+                        &color_view,
+                        &self.main_bind_group,
+                        &self.main_pipeline,
+                        &self.zombie_pipeline,
+                    ),
+                    GraphicsMode::Photoreal => (
+                        "photoreal_hdr_pass",
+                        &self.bloom.hdr_view,
+                        &self.photoreal_bind_group,
+                        &self.photoreal_pipeline,
+                        &self.zombie_photoreal_pipeline,
+                    ),
+                };
+
             let mut main_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
+                label: Some(pass_label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
+                    view: target_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: FOG_COLOR[0] as f64,
-                            g: FOG_COLOR[1] as f64,
-                            b: FOG_COLOR[2] as f64,
+                            r: self.clear_color[0] as f64,
+                            g: self.clear_color[1] as f64,
+                            b: self.clear_color[2] as f64,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -845,11 +1308,11 @@ impl Renderer {
             });
 
             if !self.draw_batches.is_empty() || zombie_main_count > 0 {
-                main_pass.set_bind_group(0, &self.main_bind_group, &[]);
+                main_pass.set_bind_group(0, scene_bg, &[]);
             }
 
             if !self.draw_batches.is_empty() {
-                main_pass.set_pipeline(&self.main_pipeline);
+                main_pass.set_pipeline(scene_pipe);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
                 for batch in &self.draw_batches {
@@ -866,7 +1329,7 @@ impl Renderer {
 
             if zombie_main_count > 0 {
                 let mesh = &self.meshes[zombie_mesh_idx];
-                main_pass.set_pipeline(&self.zombie_pipeline);
+                main_pass.set_pipeline(scene_zombie_pipe);
                 main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 main_pass.set_vertex_buffer(1, self.zombie_buffer.slice(..));
                 main_pass.set_index_buffer(
@@ -878,7 +1341,40 @@ impl Renderer {
             }
         }
 
-        // Pass 3: 2D HUD overlay pass (1 draw call for all rects)
+        // Optional HDR Bloom post-process pipeline (Photoreal mode only)
+        if self.graphics_mode == GraphicsMode::Photoreal {
+            run_fullscreen_pass(
+                &mut encoder,
+                "bloom_bright_pass",
+                &self.bloom.bloom_a_view,
+                &self.bloom_bright_pipeline,
+                &self.bloom.bright_bg,
+            );
+            run_fullscreen_pass(
+                &mut encoder,
+                "bloom_blur_h_pass",
+                &self.bloom.bloom_b_view,
+                &self.bloom_blur_h_pipeline,
+                &self.bloom.blur_h_bg,
+            );
+            run_fullscreen_pass(
+                &mut encoder,
+                "bloom_blur_v_pass",
+                &self.bloom.bloom_a_view,
+                &self.bloom_blur_v_pipeline,
+                &self.bloom.blur_v_bg,
+            );
+            run_fullscreen_pass(
+                &mut encoder,
+                "bloom_composite_pass",
+                &color_view,
+                &self.bloom_composite_pipeline,
+                &self.bloom.composite_bg,
+            );
+            draw_calls += 4;
+        }
+
+        // Final Pass: 2D HUD overlay pass (1 draw call for all rects)
         if hud_vert_count > 0 {
             let mut hud_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hud_pass"),
@@ -1035,6 +1531,187 @@ fn create_shadow_view(device: &wgpu::Device) -> wgpu::TextureView {
         view_formats: &[],
     });
     texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_hdr_view(
+    device: &wgpu::Device,
+    label: &str,
+    width: u32,
+    height: u32,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_bloom_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    label: &str,
+    src_view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+    bloom_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(src_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(bloom_view),
+            },
+        ],
+    })
+}
+
+fn create_bloom_resources(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    width: u32,
+    height: u32,
+) -> BloomResources {
+    let w = width.max(1);
+    let h = height.max(1);
+    let hw = (w / 2).max(1);
+    let hh = (h / 2).max(1);
+
+    let hdr_view = create_hdr_view(device, "hdr_scene_texture", w, h);
+    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", hw, hh);
+    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", hw, hh);
+
+    // Keep unused bloom_tex distinct from each pass's active color attachment to satisfy wgpu hazards.
+    let bright_bg = create_bloom_bind_group(
+        device,
+        layout,
+        "bloom_bright_bg",
+        &hdr_view,
+        sampler,
+        &bloom_b_view,
+    );
+    let blur_h_bg = create_bloom_bind_group(
+        device,
+        layout,
+        "bloom_blur_h_bg",
+        &bloom_a_view,
+        sampler,
+        &hdr_view,
+    );
+    let blur_v_bg = create_bloom_bind_group(
+        device,
+        layout,
+        "bloom_blur_v_bg",
+        &bloom_b_view,
+        sampler,
+        &hdr_view,
+    );
+    let composite_bg = create_bloom_bind_group(
+        device,
+        layout,
+        "bloom_composite_bg",
+        &hdr_view,
+        sampler,
+        &bloom_a_view,
+    );
+
+    BloomResources {
+        hdr_view,
+        bloom_a_view,
+        bloom_b_view,
+        bright_bg,
+        blur_h_bg,
+        blur_v_bg,
+        composite_bg,
+    }
+}
+
+fn create_fullscreen_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    fs_entry: &str,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_fullscreen"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs_entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            unclipped_depth: false,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn run_fullscreen_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    target_view: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind_group: &wgpu::BindGroup,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
