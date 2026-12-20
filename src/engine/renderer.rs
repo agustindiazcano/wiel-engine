@@ -139,6 +139,9 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    /// Debug console: write the next presented frame to this PNG path.
+    pub screenshot_request: Option<std::path::PathBuf>,
+    can_capture: bool,
     size: (u32, u32),
 
     // Depth, shadow & offscreen HDR/bloom resources
@@ -257,8 +260,15 @@ impl Renderer {
             surface_caps.present_modes[0]
         };
 
+        // COPY_SRC (when supported) lets the debug console read back screenshots.
+        let can_capture = surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        let surface_usage = if can_capture {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        };
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: surface_usage,
             format: surface_format,
             width,
             height,
@@ -1070,6 +1080,8 @@ impl Renderer {
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
+            screenshot_request: None,
+            can_capture,
             surface,
             device,
             queue,
@@ -1657,7 +1669,72 @@ impl Renderer {
             draw_calls += 1;
         }
 
+        let capture = match self.screenshot_request.take() {
+            Some(path) if self.can_capture => {
+                let w = output.texture.width();
+                let h = output.texture.height();
+                let padded = (w * 4 + 255) & !255;
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("screenshot_readback"),
+                    size: (padded * h) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    output.texture.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded),
+                            rows_per_image: Some(h),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                Some((path, buf, w, h, padded))
+            }
+            Some(path) => {
+                eprintln!("[console] screenshot unsupported by this surface: {}", path.display());
+                None
+            }
+            None => None,
+        };
+
         self.queue.submit(std::iter::once(encoder.finish()));
+
+        if let Some((path, buf, w, h, padded)) = capture {
+            let slice = buf.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+            let _ = self.device.poll(wgpu::Maintain::Wait);
+            let data = slice.get_mapped_range();
+            let bgra = matches!(
+                self.config.format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+            );
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize {
+                let row = &data[y * padded as usize..y * padded as usize + w as usize * 4];
+                for px in row.chunks_exact(4) {
+                    if bgra {
+                        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                    } else {
+                        rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                    }
+                }
+            }
+            drop(data);
+            buf.unmap();
+            match crate::engine::png::write_rgba_png(&path, w, h, &rgba) {
+                Ok(()) => println!("[console] screenshot saved {}", path.display()),
+                Err(e) => println!("[console] screenshot failed {}: {e}", path.display()),
+            }
+        }
+
         output.present();
 
         Ok(RenderStats {
@@ -1707,6 +1784,7 @@ impl Renderer {
 #[inline]
 fn casts_shadow(mesh_idx: usize) -> bool {
     mesh_idx != MeshId::Terrain as usize
+        && mesh_idx != MeshId::TerrainAlien as usize
         && mesh_idx != MeshId::Tracer as usize
         && mesh_idx != MeshId::Particle as usize
 }

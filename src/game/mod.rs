@@ -1,5 +1,6 @@
 pub mod allies;
 pub mod cinematic;
+pub mod console;
 pub mod effects;
 pub mod menu;
 pub mod player;
@@ -45,6 +46,9 @@ pub struct Game {
     screen_w: f32,
     screen_h: f32,
     pub cinematic: DropshipCinematic,
+    /// Debug console: player ignores incoming damage.
+    pub god_mode: bool,
+    pending_skip: bool,
     // RTS squad control state
     prev_left_down: bool,
     prev_right_down: bool,
@@ -81,6 +85,8 @@ impl Game {
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
+            god_mode: false,
+            pending_skip: false,
             prev_left_down: false,
             prev_right_down: false,
             select_drag_start: None,
@@ -94,6 +100,11 @@ impl Game {
         self.screen_w = width.max(1) as f32;
         self.screen_h = height.max(1) as f32;
         self.camera.resize(width, height);
+    }
+
+    /// Requests the active cinematic to jump to its end on the next update.
+    pub fn skip_cinematic(&mut self) {
+        self.pending_skip = self.cinematic.active;
     }
 
     pub fn map_id(&self) -> MapId {
@@ -259,7 +270,8 @@ impl Game {
         // Dropship insertion cinematic (SPACE / ENTER skips)
         if self.cinematic.active {
             let skip = self.input.is_key_just_pressed(KeyCode::Space)
-                || self.input.is_key_just_pressed(KeyCode::Enter);
+                || self.input.is_key_just_pressed(KeyCode::Enter)
+                || std::mem::take(&mut self.pending_skip);
             self.elapsed += dt;
             match self
                 .cinematic
@@ -491,7 +503,7 @@ impl Game {
             self.player.alive,
             &self.world,
         );
-        if dmg_taken > 0.0 {
+        if dmg_taken > 0.0 && !self.god_mode {
             let died = self.player.take_damage(dmg_taken);
             self.effects
                 .trigger_damage((dmg_taken / 28.0).clamp(0.28, 0.95));

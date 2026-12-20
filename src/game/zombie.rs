@@ -235,6 +235,13 @@ impl ZombieManager {
         self.wave_pause = 0.0;
     }
 
+    /// Debug console: spawns `n` extra hostiles of the current wave mix at the arena edge.
+    pub fn debug_spawn(&mut self, n: u32, world: &World, player_pos: Vec2) {
+        for _ in 0..n {
+            self.spawn_one(world, player_pos);
+        }
+    }
+
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
         let mut rng = rand::thread_rng();
         let angle = rng.gen_range(0.0..std::f32::consts::TAU);

@@ -14,6 +14,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use crate::engine::mesh::build_all_meshes;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::RenderStats;
+use crate::game::console::DebugConsole;
 use crate::game::Game;
 
 struct AppState {
@@ -26,6 +27,7 @@ struct AppState {
     frame_time_acc: f32,
     last_stats: RenderStats,
     cursor_locked: bool,
+    console: DebugConsole,
 }
 
 #[derive(Default)]
@@ -68,6 +70,7 @@ impl ApplicationHandler for App {
             frame_time_acc: 0.0,
             last_stats: RenderStats::default(),
             cursor_locked: false,
+            console: DebugConsole::from_args(),
         });
     }
 
@@ -142,8 +145,17 @@ impl ApplicationHandler for App {
                 state.last_frame = now;
 
                 let (sw, sh) = state.renderer.size();
-                state.game.update(dt, sw as f32, sh as f32);
-                if state.game.should_exit {
+                state.console.tick(
+                    dt,
+                    &mut state.game,
+                    &mut state.renderer,
+                    state.last_stats,
+                    1.0 / dt,
+                );
+                if let Some(sim_dt) = state.console.sim_dt(dt) {
+                    state.game.update(sim_dt, sw as f32, sh as f32);
+                }
+                if state.game.should_exit || state.console.quit {
                     event_loop.exit();
                     return;
                 }
