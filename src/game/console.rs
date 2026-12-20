@@ -33,6 +33,7 @@ commands (one per line, '#' comments):
   frames N                     let N frames run
   screenshot PATH.png          save the next presented frame
   stats                        print telemetry
+  bench SECONDS                measure frame / update / render CPU times (use --novsync)
   god on|off                   ignore player damage
   freeze on|off                pause simulation (rendering continues)
   timescale F                  simulation speed multiplier
@@ -55,6 +56,11 @@ pub struct DebugConsole {
     pub fixed_dt: Option<f32>,
     pub quit: bool,
     exit_when_done: bool,
+    bench_left: f32,
+    bench_frames: Vec<f32>,
+    bench_update_ms: f64,
+    bench_render_ms: f64,
+    bench_gpu_wait_ms: f64,
 }
 
 impl DebugConsole {
@@ -111,7 +117,45 @@ impl DebugConsole {
             fixed_dt: None,
             quit: false,
             exit_when_done,
+            bench_left: 0.0,
+            bench_frames: Vec::new(),
+            bench_update_ms: 0.0,
+            bench_render_ms: 0.0,
+            bench_gpu_wait_ms: 0.0,
         }
+    }
+
+    /// Records one frame's timings while a `bench` is running (allocation reserved up front).
+    pub fn record_frame(&mut self, frame_dt: f32, update_ms: f64, render_ms: f64, gpu_wait_ms: f64) {
+        if self.bench_left <= 0.0 {
+            return;
+        }
+        self.bench_frames.push(frame_dt);
+        self.bench_update_ms += update_ms;
+        self.bench_render_ms += render_ms - gpu_wait_ms;
+        self.bench_gpu_wait_ms += gpu_wait_ms;
+        self.bench_left -= frame_dt;
+        if self.bench_left <= 0.0 {
+            let n = self.bench_frames.len().max(1) as f64;
+            let total: f64 = self.bench_frames.iter().map(|&d| d as f64).sum();
+            self.bench_frames.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            let worst = (self.bench_frames.len() / 100).max(1);
+            let low1: f64 = self.bench_frames[..worst].iter().map(|&d| d as f64).sum::<f64>() / worst as f64;
+            println!(
+                "[console] bench frames={} avg_fps={:.1} avg_frame_ms={:.3} p1_low_fps={:.1} cpu_update_ms={:.3} cpu_render_submit_ms={:.3} swapchain_wait_ms={:.3}",
+                self.bench_frames.len(),
+                n / total.max(1e-9),
+                total / n * 1000.0,
+                1.0 / low1.max(1e-9),
+                self.bench_update_ms / n,
+                self.bench_render_ms / n,
+                self.bench_gpu_wait_ms / n
+            );
+        }
+    }
+
+    pub fn benchmarking(&self) -> bool {
+        self.bench_left > 0.0
     }
 
     /// Simulation step to feed into `Game::update` for this frame.
@@ -140,6 +184,9 @@ impl DebugConsole {
             }
         }
 
+        if self.bench_left > 0.0 {
+            return;
+        }
         if self.wait_frames > 0 {
             self.wait_frames -= 1;
             return;
@@ -268,6 +315,15 @@ impl DebugConsole {
                     game.cinematic.active,
                     self.frozen
                 );
+            }
+            "bench" => {
+                self.bench_left = num(1).unwrap_or(5.0).max(0.1);
+                self.bench_frames.clear();
+                self.bench_frames.reserve(20_000);
+                self.bench_update_ms = 0.0;
+                self.bench_render_ms = 0.0;
+                self.bench_gpu_wait_ms = 0.0;
+                return true;
             }
             "god" => game.god_mode = on(1),
             "freeze" => self.frozen = on(1),

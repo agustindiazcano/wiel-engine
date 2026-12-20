@@ -1,0 +1,24 @@
+# Performance benchmark: run with --novsync. Earth + LV-426, toaster + photoreal, 300 extra hostiles.
+god on
+fixeddt 0.016
+cam orbit 0.6 0.9 30
+frames 30
+spawn 300
+wait 8
+stats
+gfx toaster
+bench 6
+gfx photoreal
+bench 6
+map lv426
+skip
+frames 10
+spawn 300
+wait 8
+cam orbit 0.6 0.9 30
+stats
+gfx toaster
+bench 6
+gfx photoreal
+bench 6
+quit

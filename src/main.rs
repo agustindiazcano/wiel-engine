@@ -152,9 +152,11 @@ impl ApplicationHandler for App {
                     state.last_stats,
                     1.0 / dt,
                 );
+                let t_update = Instant::now();
                 if let Some(sim_dt) = state.console.sim_dt(dt) {
                     state.game.update(sim_dt, sw as f32, sh as f32);
                 }
+                let update_ms = t_update.elapsed().as_secs_f64() * 1000.0;
                 if state.game.should_exit || state.console.quit {
                     event_loop.exit();
                     return;
@@ -175,7 +177,12 @@ impl ApplicationHandler for App {
                     }
                     state.cursor_locked = want_lock;
                 }
-                match state.game.render(&mut state.renderer) {
+                let t_render = Instant::now();
+                let render_result = state.game.render(&mut state.renderer);
+                let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
+                let gpu_wait_ms = state.renderer.last_acquire_ms;
+                state.console.record_frame(dt, update_ms, render_ms, gpu_wait_ms);
+                match render_result {
                     Ok(stats) => state.last_stats = stats,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                         let (w, h) = state.renderer.size();

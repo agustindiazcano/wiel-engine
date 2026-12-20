@@ -141,6 +141,8 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
+    /// Time blocked in `get_current_texture` last frame (GPU/compositor back-pressure).
+    pub last_acquire_ms: f64,
     can_capture: bool,
     size: (u32, u32),
 
@@ -251,13 +253,17 @@ impl Renderer {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
-        let present_mode = if surface_caps
-            .present_modes
-            .contains(&wgpu::PresentMode::Fifo)
-        {
+        // `--novsync` uncaps the frame rate for benchmarking (Immediate > Mailbox > Fifo).
+        let novsync = std::env::args().any(|a| a == "--novsync");
+        let modes = &surface_caps.present_modes;
+        let present_mode = if novsync && modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else if novsync && modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if modes.contains(&wgpu::PresentMode::Fifo) {
             wgpu::PresentMode::Fifo
         } else {
-            surface_caps.present_modes[0]
+            modes[0]
         };
 
         // COPY_SRC (when supported) lets the debug console read back screenshots.
@@ -1081,6 +1087,7 @@ impl Renderer {
 
         Self {
             screenshot_request: None,
+            last_acquire_ms: 0.0,
             can_capture,
             surface,
             device,
@@ -1436,7 +1443,9 @@ impl Renderer {
             );
         }
 
+        let t_acquire = std::time::Instant::now();
         let output = self.surface.get_current_texture()?;
+        self.last_acquire_ms = t_acquire.elapsed().as_secs_f64() * 1000.0;
         let color_view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
