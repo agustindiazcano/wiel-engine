@@ -1,0 +1,156 @@
+use crate::engine::math::{Frustum, Ray};
+use glam::{Mat4, Vec2, Vec3, Vec4};
+
+const MIN_PITCH: f32 = 0.45;
+const MAX_PITCH: f32 = 1.35;
+const MIN_DISTANCE: f32 = 10.0;
+const MAX_DISTANCE: f32 = 42.0;
+
+/// Men of War style angled tactical third-person/isometric camera.
+#[derive(Copy, Clone, Debug)]
+pub struct TacticalCamera {
+    pub target: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub fov_y: f32,
+    pub aspect: f32,
+    pub near: f32,
+    pub far: f32,
+    pub shake_time: f32,
+    pub shake_intensity: f32,
+}
+
+impl TacticalCamera {
+    pub fn new(aspect: f32) -> Self {
+        Self {
+            target: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.88,
+            distance: 22.0,
+            fov_y: 45.0_f32.to_radians(),
+            aspect: aspect.max(0.01),
+            near: 0.5,
+            far: 220.0,
+            shake_time: 0.0,
+            shake_intensity: 0.0,
+        }
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            self.aspect = width as f32 / height as f32;
+        }
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        if self.shake_time > 0.0 {
+            self.shake_time = (self.shake_time - dt.max(0.0)).max(0.0);
+            if self.shake_time == 0.0 {
+                self.shake_intensity = 0.0;
+            }
+        }
+    }
+
+    pub fn eye_position(&self) -> Vec3 {
+        let cos_p = self.pitch.cos();
+        let offset = Vec3::new(
+            cos_p * self.yaw.sin(),
+            self.pitch.sin(),
+            cos_p * self.yaw.cos(),
+        ) * self.distance;
+
+        let shake = if self.shake_time > 0.0 {
+            let t = self.shake_time;
+            let amp = self.shake_intensity * (t * 4.0).clamp(0.0, 1.0);
+            Vec3::new(
+                (t * 67.3).sin() * amp,
+                (t * 53.7).cos() * amp * 0.6,
+                (t * 43.1).sin() * amp,
+            )
+        } else {
+            Vec3::ZERO
+        };
+
+        self.target + offset + shake
+    }
+
+    /// Forward ground-plane movement vector (XZ mapped to Vec2 x, y).
+    pub fn forward_xz(&self) -> Vec2 {
+        Vec2::new(-self.yaw.sin(), -self.yaw.cos())
+    }
+
+    /// Rightward ground-plane movement vector (XZ mapped to Vec2 x, y).
+    pub fn right_xz(&self) -> Vec2 {
+        Vec2::new(self.yaw.cos(), -self.yaw.sin())
+    }
+
+    pub fn view_matrix(&self) -> Mat4 {
+        Mat4::look_at_rh(self.eye_position(), self.target, Vec3::Y)
+    }
+
+    pub fn proj_matrix(&self) -> Mat4 {
+        Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far)
+    }
+
+    pub fn view_proj(&self) -> Mat4 {
+        self.proj_matrix() * self.view_matrix()
+    }
+
+    pub fn frustum(&self) -> Frustum {
+        Frustum::from_view_proj(self.view_proj())
+    }
+
+    pub fn follow_target(&mut self, desired: Vec3, dt: f32) {
+        let alpha = 1.0 - (-8.0 * dt.max(0.0)).exp();
+        self.target = self.target.lerp(desired, alpha);
+    }
+
+    pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32) {
+        self.yaw += delta_yaw;
+        self.pitch = (self.pitch + delta_pitch).clamp(MIN_PITCH, MAX_PITCH);
+    }
+
+    pub fn zoom(&mut self, delta: f32) {
+        self.distance = (self.distance + delta).clamp(MIN_DISTANCE, MAX_DISTANCE);
+    }
+
+    pub fn add_shake(&mut self, intensity: f32, duration: f32) {
+        if intensity > self.shake_intensity || self.shake_time <= 0.0 {
+            self.shake_intensity = intensity;
+        }
+        self.shake_time = self.shake_time.max(duration.max(0.0));
+    }
+
+    /// Unprojects screen coordinates (top-left origin, in pixels) into a world-space ray.
+    pub fn screen_to_ray(&self, mouse_x: f32, mouse_y: f32, screen_w: f32, screen_h: f32) -> Ray {
+        let ndc_x = (2.0 * mouse_x / screen_w.max(1.0)) - 1.0;
+        let ndc_y = 1.0 - (2.0 * mouse_y / screen_h.max(1.0));
+
+        let inv_vp = self.view_proj().inverse();
+        let near_h = inv_vp * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let far_h = inv_vp * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+
+        let near_pt = near_h.truncate() / near_h.w;
+        let far_pt = far_h.truncate() / far_h.w;
+
+        Ray {
+            origin: near_pt,
+            dir: (far_pt - near_pt).normalize_or_zero(),
+        }
+    }
+
+    /// Projects a world position to normalized `0..1` screen coordinates (top-left origin).
+    /// Returns `None` if the point is behind the camera.
+    pub fn world_to_screen01(&self, world_pos: Vec3) -> Option<Vec2> {
+        let clip = self.view_proj() * world_pos.extend(1.0);
+        if clip.w <= 1e-5 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        if ndc.z < 0.0 {
+            return None;
+        }
+        Some(Vec2::new((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5))
+    }
+}
