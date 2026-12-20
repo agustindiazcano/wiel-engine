@@ -56,11 +56,16 @@ fn hash2(x: i32, z: i32) -> f32 {
 struct MeshBuilder {
     vertices: Vec<Vertex>,
     indices: Vec<u16>,
+    part_id: i8,
 }
 
 impl MeshBuilder {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn set_part(&mut self, part_id: i8) {
+        self.part_id = part_id;
     }
 
     fn finish(self) -> MeshData {
@@ -88,7 +93,12 @@ impl MeshBuilder {
         } else {
             Vec3::Y
         };
-        self.vertices.push(Vertex::pack(pos.to_array(), n.to_array(), color));
+        self.vertices.push(Vertex::pack_with_part(
+            pos.to_array(),
+            n.to_array(),
+            color,
+            self.part_id,
+        ));
         idx
     }
 
@@ -406,7 +416,7 @@ impl MeshBuilder {
     }
 }
 
-/// Builds all 13 built-in procedural meshes in exact `MeshId` enum order.
+/// Builds all 14 built-in procedural meshes in exact `MeshId` enum order.
 pub fn build_all_meshes() -> Vec<MeshData> {
     let meshes = vec![
         build_terrain(),        // 0
@@ -422,6 +432,7 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         build_weapon_rifle(),   // 10
         build_tracer(),         // 11
         build_particle(),       // 12
+        build_zombie_unified(), // 13
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes
@@ -916,6 +927,90 @@ fn build_particle() -> MeshData {
         let hint_dn = (eq[i] + eq[j] + bot).normalize();
         b.tri_flat(eq[i], eq[j], top, c_top, hint_up);
         b.tri_flat(eq[j], eq[i], bot, c_bot, hint_dn);
+    }
+
+    b.finish()
+}
+
+/// 13: Unified low-poly zombie mesh standing with feet at y=0.0 facing +Z.
+/// Vertices carry anatomical `part_id` in `normal.w` for single-draw GPU animation:
+///   0 = Torso, 1 = Head, 2 = Left Arm, 3 = Right Arm, 4 = Left Leg, 5 = Right Leg.
+/// Neutral-bright vertex colors allow `ZombieInstanceRaw.color` to tint variants cleanly.
+fn build_zombie_unified() -> MeshData {
+    let mut b = MeshBuilder::new();
+
+    let skin_hi = [0.98, 0.98, 0.98];
+    let skin_mid = [0.88, 0.88, 0.88];
+    let cloth_hi = [0.84, 0.84, 0.84];
+    let cloth_mid = [0.74, 0.74, 0.74];
+    let cloth_dark = [0.60, 0.60, 0.60];
+    let rib_col = [0.96, 0.94, 0.92];
+    let eye_col = [0.22, 0.22, 0.22];
+    let boot_col = [0.54, 0.54, 0.54];
+
+    // Part 0: Torso (centered ~y=1.02, height ~0.68, width ~0.52, depth ~0.30)
+    b.set_part(0);
+    // Core tapered chest/abdomen (y: 0.68..1.36)
+    b.add_tapered_box((0.0, 0.0), 0.68, 1.36, 0.40, 0.24, 0.52, 0.30, cloth_mid, skin_mid);
+    // Rounded hunched shoulder yoke
+    b.add_box(Vec3::new(0.0, 1.31, -0.01), Vec3::new(0.55, 0.11, 0.26), cloth_hi);
+    // Tattered vest/jacket front panels (+Z)
+    b.add_box(Vec3::new(-0.15, 1.07, 0.145), Vec3::new(0.18, 0.44, 0.055), cloth_dark);
+    b.add_box(Vec3::new(0.16, 1.11, 0.145), Vec3::new(0.16, 0.38, 0.055), cloth_dark);
+    // Ragged belt / pelvis hem
+    b.add_box(Vec3::new(0.0, 0.72, 0.0), Vec3::new(0.44, 0.10, 0.27), cloth_dark);
+    // Exposed ribs peeking through torn center of chest
+    for &ry in &[0.98_f32, 1.07, 1.16] {
+        b.add_box(Vec3::new(0.0, ry, 0.152), Vec3::new(0.19, 0.038, 0.04), rib_col);
+    }
+    // Tattered back jacket + hunched spine ridge (-Z)
+    b.add_box(Vec3::new(0.0, 1.06, -0.15), Vec3::new(0.44, 0.48, 0.055), cloth_dark);
+    for &ry in &[0.96_f32, 1.10, 1.24] {
+        b.add_box(Vec3::new(0.0, ry, -0.182), Vec3::new(0.075, 0.07, 0.045), skin_mid);
+    }
+
+    // Part 1: Head (centered ~y=1.54, size ~0.32, slightly hunched brow)
+    b.set_part(1);
+    // Neck stub tucked into torso top so forward lean never opens a gap
+    b.add_frustum((0.0, 0.01), 1.31, 1.43, 0.10, 0.095, 6, 0.0, cloth_mid, skin_mid, true, false);
+    // Main cranium (y: 1.40..1.70, ~0.30 wide/deep)
+    b.add_tapered_box((0.0, 0.02), 1.40, 1.70, 0.25, 0.27, 0.30, 0.31, skin_mid, skin_hi);
+    // Slightly hunched protruding brow ridge (+Z)
+    b.add_box(Vec3::new(0.0, 1.60, 0.165), Vec3::new(0.28, 0.06, 0.07), skin_hi);
+    // Recessed dark eye sockets beneath brow
+    b.add_box(Vec3::new(-0.075, 1.54, 0.162), Vec3::new(0.07, 0.048, 0.03), eye_col);
+    b.add_box(Vec3::new(0.075, 1.54, 0.162), Vec3::new(0.07, 0.048, 0.03), eye_col);
+    // Open gaunt lower jaw
+    b.add_box(Vec3::new(0.0, 1.425, 0.115), Vec3::new(0.19, 0.075, 0.12), cloth_mid);
+    // Crown/hair tuft silhouette
+    b.add_box(Vec3::new(0.0, 1.71, -0.01), Vec3::new(0.28, 0.055, 0.28), cloth_dark);
+
+    // Part 2: Left Arm (shoulder pivot at (-0.34, 1.28, 0.0), extends down ~0.62 to y=0.66)
+    // Part 3: Right Arm (shoulder pivot at (0.34, 1.28, 0.0), extends down ~0.62 to y=0.66)
+    for (part_id, sx) in [(2_i8, -0.34_f32), (3_i8, 0.34_f32)] {
+        b.set_part(part_id);
+        // Shoulder joint cap above pivot
+        b.add_tapered_box((sx, 0.0), 1.22, 1.35, 0.16, 0.16, 0.12, 0.12, cloth_mid, cloth_hi);
+        // Upper arm (y: 0.96..1.24)
+        b.add_tapered_box((sx, 0.0), 0.96, 1.24, 0.135, 0.135, 0.16, 0.16, cloth_mid, cloth_hi);
+        // Forearm (y: 0.74..0.98)
+        b.add_tapered_box((sx, 0.01), 0.74, 0.98, 0.11, 0.11, 0.13, 0.13, skin_mid, cloth_mid);
+        // Hand / claw (y: 0.65..0.76)
+        b.add_tapered_box((sx, 0.02), 0.65, 0.76, 0.115, 0.135, 0.105, 0.11, boot_col, skin_mid);
+    }
+
+    // Part 4: Left Leg (hip pivot at (-0.15, 0.68, 0.0), extends down to y=0.0)
+    // Part 5: Right Leg (hip pivot at (0.15, 0.68, 0.0), extends down to y=0.0)
+    for (part_id, sx) in [(4_i8, -0.15_f32), (5_i8, 0.15_f32)] {
+        b.set_part(part_id);
+        // Hip joint cap above pivot
+        b.add_tapered_box((sx, 0.0), 0.60, 0.73, 0.18, 0.18, 0.14, 0.14, cloth_mid, cloth_dark);
+        // Thigh (y: 0.34..0.63)
+        b.add_tapered_box((sx, 0.0), 0.34, 0.63, 0.15, 0.155, 0.18, 0.185, cloth_dark, cloth_mid);
+        // Shin (y: 0.10..0.36)
+        b.add_tapered_box((sx, 0.0), 0.10, 0.36, 0.125, 0.13, 0.15, 0.155, cloth_dark, cloth_mid);
+        // Flat grounded boot/foot resting at y=0.0
+        b.add_tapered_box((sx, 0.03), 0.0, 0.11, 0.14, 0.22, 0.125, 0.14, boot_col, cloth_dark);
     }
 
     b.finish()

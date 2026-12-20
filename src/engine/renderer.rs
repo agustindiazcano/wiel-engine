@@ -5,7 +5,9 @@ use wgpu::util::DeviceExt;
 use winit::window::Window;
 
 use crate::engine::math::Frustum;
-use crate::engine::types::{HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, Vertex};
+use crate::engine::types::{
+    HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw,
+};
 
 const SHADOW_MAP_SIZE: u32 = 1024;
 const SHADOW_HALF_EXTENT: f32 = 42.0;
@@ -15,6 +17,7 @@ const SHADOW_FAR: f32 = 140.0;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const INITIAL_INSTANCE_CAPACITY: usize = 1024;
+const INITIAL_ZOMBIE_CAPACITY: usize = 512;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 
 const SUN_COLOR: [f32; 3] = [1.0, 0.92, 0.78];
@@ -55,6 +58,8 @@ pub struct Renderer {
     // Pipelines
     shadow_pipeline: wgpu::RenderPipeline,
     main_pipeline: wgpu::RenderPipeline,
+    zombie_shadow_pipeline: wgpu::RenderPipeline,
+    zombie_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
 
     // Uploaded procedural meshes indexed by MeshId as usize
@@ -68,6 +73,13 @@ pub struct Renderer {
     shadow_batches: Vec<DrawBatch>,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
+
+    // Dynamic unified GPU-animated zombie batching (32 bytes/zombie, 1 draw call)
+    zombie_pending: Vec<ZombieInstanceRaw>,
+    zombie_shadow_pending: Vec<ZombieInstanceRaw>,
+    zombie_packed: Vec<ZombieInstanceRaw>,
+    zombie_buffer: wgpu::Buffer,
+    zombie_capacity: usize,
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -252,6 +264,14 @@ impl Renderer {
             label: Some("main_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/main.wgsl").into()),
         });
+        let zombie_shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("zombie_shadow_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie_shadow.wgsl").into()),
+        });
+        let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("zombie_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie.wgsl").into()),
+        });
         let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hud_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud.wgsl").into()),
@@ -345,6 +365,84 @@ impl Renderer {
             cache: None,
         });
 
+        // Unified GPU-animated zombie shadow pipeline
+        let zombie_shadow_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("zombie_shadow_pipeline"),
+                layout: Some(&shadow_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &zombie_shadow_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Front),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+        // Unified GPU-animated zombie forward pipeline (opaque, back-face culled)
+        let zombie_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("zombie_pipeline"),
+            layout: Some(&main_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &zombie_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Vertex::desc(), ZombieInstanceRaw::desc()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &zombie_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         // 2D HUD pipeline (no depth, alpha blending)
         let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pipeline_layout"),
@@ -409,6 +507,7 @@ impl Renderer {
             .collect();
 
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
+        let zombie_buffer = create_zombie_buffer(&device, INITIAL_ZOMBIE_CAPACITY);
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
@@ -424,6 +523,8 @@ impl Renderer {
             main_bind_group,
             shadow_pipeline,
             main_pipeline,
+            zombie_shadow_pipeline,
+            zombie_pipeline,
             hud_pipeline,
             meshes: gpu_meshes,
             pending_instances: std::array::from_fn(|_| Vec::new()),
@@ -433,6 +534,11 @@ impl Renderer {
             shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
+            zombie_pending: Vec::with_capacity(INITIAL_ZOMBIE_CAPACITY),
+            zombie_shadow_pending: Vec::with_capacity(INITIAL_ZOMBIE_CAPACITY),
+            zombie_packed: Vec::with_capacity(INITIAL_ZOMBIE_CAPACITY * 2),
+            zombie_buffer,
+            zombie_capacity: INITIAL_ZOMBIE_CAPACITY,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
@@ -470,6 +576,8 @@ impl Renderer {
         for bucket in &mut self.shadow_pending {
             bucket.clear();
         }
+        self.zombie_pending.clear();
+        self.zombie_shadow_pending.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
@@ -514,6 +622,21 @@ impl Renderer {
         self.pending_instances[mesh_idx].push(instance);
         if casts_shadow(mesh_idx) {
             self.shadow_pending[mesh_idx].push(instance);
+        }
+    }
+
+    pub fn submit_zombie(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
+        if radius <= 0.0 || self.frustum.contains_sphere(center, radius) {
+            self.zombie_pending.push(inst);
+        } else {
+            self.culled_count += 1;
+        }
+
+        let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
+        if (center.x - self.shadow_center.x).abs() <= extent
+            && (center.z - self.shadow_center.z).abs() <= extent
+        {
+            self.zombie_shadow_pending.push(inst);
         }
     }
 
@@ -593,6 +716,29 @@ impl Renderer {
             );
         }
 
+        let zombie_mesh_idx = MeshId::ZombieUnified as usize;
+        let has_zombie_mesh = zombie_mesh_idx < self.meshes.len()
+            && self.meshes[zombie_mesh_idx].index_count > 0;
+        self.zombie_packed.clear();
+        let (zombie_main_count, zombie_shadow_count) = if has_zombie_mesh {
+            let main_cnt = self.zombie_pending.len() as u32;
+            let shadow_cnt = self.zombie_shadow_pending.len() as u32;
+            self.zombie_packed.extend_from_slice(&self.zombie_pending);
+            self.zombie_packed
+                .extend_from_slice(&self.zombie_shadow_pending);
+            (main_cnt, shadow_cnt)
+        } else {
+            (0, 0)
+        };
+        if !self.zombie_packed.is_empty() {
+            self.ensure_zombie_capacity(self.zombie_packed.len());
+            self.queue.write_buffer(
+                &self.zombie_buffer,
+                0,
+                bytemuck::cast_slice(&self.zombie_packed),
+            );
+        }
+
         let hud_vert_count = self.hud_vertices.len();
         if hud_vert_count > 0 {
             self.ensure_hud_capacity(hud_vert_count);
@@ -633,9 +779,12 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
+            if !self.shadow_batches.is_empty() || zombie_shadow_count > 0 {
+                shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+            }
+
             if !self.shadow_batches.is_empty() {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
-                shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
                 shadow_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
                 for batch in &self.shadow_batches {
@@ -648,6 +797,21 @@ impl Renderer {
                     shadow_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
                     draw_calls += 1;
                 }
+            }
+
+            if zombie_shadow_count > 0 {
+                let mesh = &self.meshes[zombie_mesh_idx];
+                shadow_pass.set_pipeline(&self.zombie_shadow_pipeline);
+                shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                shadow_pass.set_vertex_buffer(1, self.zombie_buffer.slice(..));
+                shadow_pass.set_index_buffer(
+                    mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                let z_start = zombie_main_count;
+                let z_end = zombie_main_count + zombie_shadow_count;
+                shadow_pass.draw_indexed(0..mesh.index_count, 0, z_start..z_end);
+                draw_calls += 1;
             }
         }
 
@@ -680,9 +844,12 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
+            if !self.draw_batches.is_empty() || zombie_main_count > 0 {
+                main_pass.set_bind_group(0, &self.main_bind_group, &[]);
+            }
+
             if !self.draw_batches.is_empty() {
                 main_pass.set_pipeline(&self.main_pipeline);
-                main_pass.set_bind_group(0, &self.main_bind_group, &[]);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
                 for batch in &self.draw_batches {
@@ -695,6 +862,19 @@ impl Renderer {
                     main_pass.draw_indexed(0..mesh.index_count, 0, batch.start..batch.end);
                     draw_calls += 1;
                 }
+            }
+
+            if zombie_main_count > 0 {
+                let mesh = &self.meshes[zombie_mesh_idx];
+                main_pass.set_pipeline(&self.zombie_pipeline);
+                main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                main_pass.set_vertex_buffer(1, self.zombie_buffer.slice(..));
+                main_pass.set_index_buffer(
+                    mesh.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                main_pass.draw_indexed(0..mesh.index_count, 0, 0..zombie_main_count);
+                draw_calls += 1;
             }
         }
 
@@ -726,7 +906,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances as u32,
+            total_instances: main_instances as u32 + zombie_main_count,
             culled_instances: self.culled_count,
         })
     }
@@ -738,6 +918,15 @@ impl Renderer {
         let new_cap = required.max(self.instance_capacity * 2).next_power_of_two();
         self.instance_buffer = create_instance_buffer(&self.device, new_cap);
         self.instance_capacity = new_cap;
+    }
+
+    fn ensure_zombie_capacity(&mut self, required: usize) {
+        if required <= self.zombie_capacity {
+            return;
+        }
+        let new_cap = required.max(self.zombie_capacity * 2).next_power_of_two();
+        self.zombie_buffer = create_zombie_buffer(&self.device, new_cap);
+        self.zombie_capacity = new_cap;
     }
 
     fn ensure_hud_capacity(&mut self, required: usize) {
@@ -852,6 +1041,15 @@ fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffe
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("instance_buffer"),
         size: (capacity * std::mem::size_of::<InstanceRaw>()) as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_zombie_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("zombie_instance_buffer"),
+        size: (capacity * std::mem::size_of::<ZombieInstanceRaw>()) as wgpu::BufferAddress,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

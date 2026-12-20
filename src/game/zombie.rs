@@ -1,10 +1,10 @@
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use rand::Rng;
 
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::ZombieInstanceRaw;
 use crate::game::world::World;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -585,150 +585,37 @@ impl ZombieManager {
             let px = self.pos_x[i];
             let pz = self.pos_z[i];
             let base_y = terrain_height(px, pz);
-            let root_pos = Vec3::new(px, base_y, pz);
-            let yaw_rot = Quat::from_rotation_y(self.yaw[i]);
-            let death_t = self.death_timer[i];
-            let is_alive = death_t < 0.0;
-            let kind = self.kind[i];
-            let tint = self.tint_var[i];
             let scale = self.scale[i];
-            let walk_phase = self.walk_phase[i];
-            let hit_flash = self.hit_flash[i];
-
-            let (collapse, sink) = if !is_alive {
-                let c = (death_t / 0.34).min(1.0);
-                let ease = 1.0 - (1.0 - c) * (1.0 - c);
-                let late_sink = ((death_t - 1.6) / 1.0).clamp(0.0, 1.0) * 0.45;
-                (ease, late_sink)
+            let death_timer = self.death_timer[i];
+            let death_t = if death_timer >= 0.0 {
+                (death_timer / 0.45).clamp(0.0, 1.0)
             } else {
-                (0.0, 0.0)
+                0.0
             };
 
-            let (base_body, base_head, base_limb, forward_lean) = match kind {
-                ZombieKind::Shambler => (
-                    [0.35 * tint, 0.46 * tint, 0.27 * tint, 1.0],
-                    [0.42 * tint, 0.54 * tint, 0.33 * tint, 1.0],
-                    [0.24 * tint, 0.29 * tint, 0.20 * tint, 1.0],
-                    0.22,
-                ),
-                ZombieKind::Runner => (
-                    [0.54 * tint, 0.28 * tint, 0.24 * tint, 1.0],
-                    [0.62 * tint, 0.35 * tint, 0.30 * tint, 1.0],
-                    [0.32 * tint, 0.20 * tint, 0.19 * tint, 1.0],
-                    0.42,
-                ),
-                ZombieKind::Brute => (
-                    [0.29 * tint, 0.21 * tint, 0.34 * tint, 1.0],
-                    [0.36 * tint, 0.28 * tint, 0.40 * tint, 1.0],
-                    [0.21 * tint, 0.17 * tint, 0.25 * tint, 1.0],
-                    0.16,
-                ),
+            let (base_r, base_g, base_b) = match self.kind[i] {
+                ZombieKind::Shambler => (0.35_f32, 0.48_f32, 0.27_f32),
+                ZombieKind::Runner => (0.58_f32, 0.28_f32, 0.24_f32),
+                ZombieKind::Brute => (0.31_f32, 0.21_f32, 0.37_f32),
+            };
+            let fade = if death_timer >= 0.0 { 0.68 } else { 1.0 };
+            let mul = self.tint_var[i] * fade * 255.0;
+            let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;
+            let g = (base_g * mul).clamp(0.0, 255.0).round() as u8;
+            let b = (base_b * mul).clamp(0.0, 255.0).round() as u8;
+            let flash = (self.hit_flash[i] * 255.0).clamp(0.0, 255.0) as u8;
+
+            let inst = ZombieInstanceRaw {
+                pos_scale: [px, base_y, pz, scale],
+                anim_params: [self.yaw[i], self.walk_phase[i], death_t],
+                color: [r, g, b, flash],
             };
 
-            let flash_col = [1.8, 1.5, 1.2, 1.0];
-            let fade = if collapse > 0.0 { 0.62 } else { 1.0 };
-            let body_col = lerp_col(scale_rgb(base_body, fade), flash_col, hit_flash);
-            let head_col = lerp_col(scale_rgb(base_head, fade), flash_col, hit_flash);
-            let limb_col = lerp_col(scale_rgb(base_limb, fade), flash_col, hit_flash);
-
-            let alive_mult = if is_alive { 1.0 } else { 0.0 };
-            let swing = walk_phase.sin() * 0.68 * alive_mult;
-            let bob = (walk_phase * 2.0).abs().sin() * 0.055 * alive_mult;
-            let sway = (walk_phase * 0.7).sin() * 0.12 * alive_mult;
-
-            let death_rot = Quat::from_rotation_x(-collapse * std::f32::consts::FRAC_PI_2);
-            let root = Mat4::from_scale_rotation_translation(
-                Vec3::splat(scale),
-                yaw_rot * death_rot * Quat::from_rotation_z(sway),
-                root_pos + Vec3::new(0.0, bob - sink, 0.0),
-            );
-
-            let cull_center = root_pos + Vec3::new(0.0, 0.9 * scale, 0.0);
+            let cull_center = Vec3::new(px, base_y + 0.9 * scale, pz);
             let cull_radius = 1.45 * scale;
-
-            // Torso hunched forward
-            let torso_w = if kind == ZombieKind::Brute { 1.28 } else { 0.96 };
-            let torso = root
-                * Mat4::from_translation(Vec3::new(0.0, 0.95, 0.0))
-                * Mat4::from_rotation_x(forward_lean)
-                * Mat4::from_scale(Vec3::new(torso_w, 1.0, 0.90));
-            submit_part(renderer, MeshId::HumanoidBody, torso, body_col, cull_center, cull_radius);
-
-            // Head lunging forward
-            let head = root
-                * Mat4::from_translation(Vec3::new(0.0, 1.46, forward_lean * 0.45))
-                * Mat4::from_rotation_x(forward_lean * 0.4)
-                * Mat4::from_scale(Vec3::splat(0.95));
-            submit_part(renderer, MeshId::HumanoidHead, head, head_col, cull_center, cull_radius);
-
-            // Shambling legs (mesh pivot is at top y=0, extends down to -0.65)
-            let left_leg = root
-                * Mat4::from_translation(Vec3::new(-0.17, 0.65, 0.0))
-                * Mat4::from_rotation_x(swing);
-            let right_leg = root
-                * Mat4::from_translation(Vec3::new(0.17, 0.65, 0.0))
-                * Mat4::from_rotation_x(-swing);
-            submit_part(renderer, MeshId::HumanoidLimb, left_leg, limb_col, cull_center, cull_radius);
-            submit_part(renderer, MeshId::HumanoidLimb, right_leg, limb_col, cull_center, cull_radius);
-
-            // Outstretched reaching arms
-            let reach_l = -std::f32::consts::FRAC_PI_2 + 0.25 + swing * 0.24;
-            let reach_r = -std::f32::consts::FRAC_PI_2 + 0.18 - swing * 0.24;
-            let arm_scale = if kind == ZombieKind::Brute {
-                Vec3::new(1.15, 1.12, 1.15)
-            } else {
-                Vec3::new(0.76, 0.96, 0.76)
-            };
-            let arm_offset_x = if kind == ZombieKind::Brute { 0.38 } else { 0.29 };
-
-            let left_arm = root
-                * Mat4::from_translation(Vec3::new(-arm_offset_x, 1.24, forward_lean * 0.25))
-                * Mat4::from_rotation_x(reach_l)
-                * Mat4::from_scale(arm_scale);
-            let right_arm = root
-                * Mat4::from_translation(Vec3::new(arm_offset_x, 1.24, forward_lean * 0.25))
-                * Mat4::from_rotation_x(reach_r)
-                * Mat4::from_scale(arm_scale);
-            submit_part(renderer, MeshId::HumanoidLimb, left_arm, head_col, cull_center, cull_radius);
-            submit_part(renderer, MeshId::HumanoidLimb, right_arm, head_col, cull_center, cull_radius);
+            renderer.submit_zombie(inst, cull_center, cull_radius);
         }
     }
-}
-
-#[inline]
-fn submit_part(
-    renderer: &mut Renderer,
-    mesh: MeshId,
-    model: Mat4,
-    color: [f32; 4],
-    center: Vec3,
-    radius: f32,
-) {
-    renderer.submit(
-        mesh,
-        InstanceRaw {
-            model: model.to_cols_array_2d(),
-            color,
-        },
-        center,
-        radius,
-    );
-}
-
-#[inline]
-fn lerp_col(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    let t = t.clamp(0.0, 1.0);
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-        a[3] + (b[3] - a[3]) * t,
-    ]
-}
-
-#[inline]
-fn scale_rgb(c: [f32; 4], s: f32) -> [f32; 4] {
-    [c[0] * s, c[1] * s, c[2] * s, c[3]]
 }
 
 #[inline]

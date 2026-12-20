@@ -81,6 +81,34 @@ impl InstanceRaw {
     }
 }
 
+/// Per-instance GPU data for unified GPU-animated zombies.
+/// Compact 32 bytes per zombie.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct ZombieInstanceRaw {
+    pub pos_scale: [f32; 4],   // @location(3) Float32x4: xyz = world base pos (y = terrain height), w = uniform scale
+    pub anim_params: [f32; 3], // @location(4) Float32x3: x = yaw (rad), y = walk_phase (rad), z = death_t (0.0 = alive, 0..1 = collapsing)
+    pub color: [u8; 4],        // @location(5) Unorm8x4: rgb = linear zombie tint, a = hit_flash (0..255 -> 0..1)
+}
+
+const _: () = assert!(std::mem::size_of::<ZombieInstanceRaw>() == 32);
+
+impl ZombieInstanceRaw {
+    pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        3 => Float32x4,
+        4 => Float32x3,
+        5 => Unorm8x4,
+    ];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ZombieInstanceRaw>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBS,
+        }
+    }
+}
+
 /// Camera & scene lighting uniform sent once per frame.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -133,7 +161,8 @@ pub enum MeshId {
     WeaponRifle = 10,
     Tracer = 11,
     Particle = 12,
-    COUNT = 13,
+    ZombieUnified = 13,
+    COUNT = 14,
 }
 
 impl MeshId {
