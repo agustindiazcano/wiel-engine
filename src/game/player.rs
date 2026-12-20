@@ -416,7 +416,7 @@ impl Player {
                 let fwd = self.forward_xz();
                 let right = Vec2::new(fwd.y, -fwd.x);
                 let muzzle_xz = self.position
-                    + fwd * (0.34 + 0.90 * stats.visual_scale[2])
+                    + fwd * (0.34 + self.inventory.active.muzzle_local()[1] * stats.visual_scale[2])
                     + right * 0.24;
                 let ground_y = terrain_height(self.position.x, self.position.y);
                 let muzzle_world = Vec3::new(muzzle_xz.x, ground_y + 1.15, muzzle_xz.y);
@@ -443,6 +443,8 @@ impl Player {
     pub fn render(&self, renderer: &mut Renderer, camera: &TacticalCamera) {
         let stats = self.inventory.active_stats();
         let weapon_scale = Vec3::from_array(stats.visual_scale);
+        let weapon_mesh = self.inventory.active.mesh();
+        let [muzzle_y, muzzle_z] = self.inventory.active.muzzle_local();
         let flash_col = [1.65, 0.35, 0.25, 1.0];
 
         if camera.is_fps() {
@@ -478,7 +480,7 @@ impl Player {
             let rifle_mat = basis * Mat4::from_scale(weapon_scale);
             let vm_col = lerp_col(stats.visual_color, flash_col, self.hit_flash * 0.5);
             renderer.submit_uncullable(
-                MeshId::WeaponRifle,
+                weapon_mesh,
                 InstanceRaw {
                     model: rifle_mat.to_cols_array_2d(),
                     color: vm_col,
@@ -499,8 +501,8 @@ impl Player {
                 let flash_mat = basis
                     * Mat4::from_translation(Vec3::new(
                         0.0,
-                        0.065 * weapon_scale.y,
-                        0.94 * weapon_scale.z,
+                        muzzle_y * weapon_scale.y,
+                        muzzle_z * weapon_scale.z,
                     ))
                     * Mat4::from_rotation_z(self.muzzle_flash * 3.1)
                     * Mat4::from_scale(Vec3::new(s, s, s * 1.8));
@@ -572,6 +574,7 @@ impl Player {
             * Mat4::from_translation(Vec3::new(0.0, 1.50, lean * 0.22))
             * Mat4::from_rotation_x(lean * 0.3)
             * Mat4::from_scale(Vec3::splat(1.02));
+        submit_part(renderer, MeshId::HumanoidFace, head_mat, tint(SKIN_COL), center);
         submit_part(renderer, MeshId::HumanoidHead, head_mat, helmet_col, center);
 
         // Left & right legs (mesh pivot is at top y=0, extends down to -0.65)
@@ -584,8 +587,8 @@ impl Player {
             * Mat4::from_translation(Vec3::new(0.16, 0.65, 0.0))
             * Mat4::from_rotation_x(-swing)
             * Mat4::from_scale(leg_scale);
-        submit_part(renderer, MeshId::HumanoidLimb, left_leg, trousers_col, center);
-        submit_part(renderer, MeshId::HumanoidLimb, right_leg, trousers_col, center);
+        submit_part(renderer, MeshId::HumanoidLeg, left_leg, trousers_col, center);
+        submit_part(renderer, MeshId::HumanoidLeg, right_leg, trousers_col, center);
 
         // Arms raised from shoulders aiming the weapon forward along +Z
         let kick = self.recoil * 0.09;
@@ -599,14 +602,14 @@ impl Player {
             * Mat4::from_rotation_y(0.56)
             * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
             * Mat4::from_scale(arm_scale);
-        submit_part(renderer, MeshId::HumanoidLimb, right_arm, skin_arm_col, center);
-        submit_part(renderer, MeshId::HumanoidLimb, left_arm, skin_arm_col, center);
+        submit_part(renderer, MeshId::HumanoidArm, right_arm, skin_arm_col, center);
+        submit_part(renderer, MeshId::HumanoidArm, left_arm, skin_arm_col, center);
 
         // Weapon pointing forward along local +Z (origin at pistol grip, muzzle at +0.92 * scale.z)
         let rifle_mat = root
             * Mat4::from_translation(Vec3::new(0.24, 1.12, 0.34 - kick))
             * Mat4::from_scale(weapon_scale);
-        submit_part(renderer, MeshId::WeaponRifle, rifle_mat, rifle_col, center);
+        submit_part(renderer, weapon_mesh, rifle_mat, rifle_col, center);
 
         // Crisp emissive muzzle flash octahedron right at muzzle brake
         if self.muzzle_flash > 0.05 && self.alive {
@@ -623,8 +626,8 @@ impl Player {
             let flash_mat = root
                 * Mat4::from_translation(Vec3::new(
                     0.24,
-                    1.12 + 0.065 * weapon_scale.y,
-                    0.34 - kick + 0.94 * weapon_scale.z,
+                    1.12 + muzzle_y * weapon_scale.y,
+                    0.34 - kick + muzzle_z * weapon_scale.z,
                 ))
                 * Mat4::from_rotation_z(self.muzzle_flash * 3.1)
                 * Mat4::from_scale(Vec3::new(s, s, s * 1.9));
@@ -632,6 +635,9 @@ impl Player {
         }
     }
 }
+
+/// Linear skin tone for the face mesh (not tinted by uniform colors).
+pub const SKIN_COL: [f32; 4] = [0.62, 0.42, 0.31, 1.0];
 
 #[inline]
 fn submit_part(renderer: &mut Renderer, mesh: MeshId, model: Mat4, color: [f32; 4], center: Vec3) {

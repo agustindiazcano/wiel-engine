@@ -436,9 +436,9 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_crate(), MAT_WOOD),            // 5
         tag_material(build_ruin_wall(), MAT_STONE),       // 6
         tag_material(build_humanoid_body(), MAT_CLOTH),   // 7
-        tag_material(build_humanoid_head(), MAT_CLOTH),   // 8
+        tag_material(build_humanoid_head(), MAT_PLAIN),   // 8 helmet shell
         tag_material(build_humanoid_limb(), MAT_CLOTH),   // 9
-        tag_material(build_weapon_rifle(), MAT_WOOD),     // 10
+        tag_material(build_weapon_rifle(), MAT_PLAIN),    // 10
         tag_material(build_tracer(), MAT_CLOTH),          // 11
         tag_material(build_particle(), MAT_STONE),        // 12
         tag_material(build_zombie_unified(), MAT_CLOTH),  // 13
@@ -447,6 +447,13 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_alien_egg(), MAT_TERRAIN),     // 16 leathery organic
         tag_material(build_xenomorph_unified(), MAT_CLOTH), // 17
         tag_material(build_terrain_alien(), MAT_TERRAIN), // 18
+        tag_material(build_weapon_pistol(), MAT_PLAIN),   // 19
+        tag_material(build_weapon_smg(), MAT_PLAIN),      // 20
+        tag_material(build_weapon_flamer(), MAT_PLAIN),   // 21
+        tag_material(build_weapon_m249(), MAT_PLAIN),     // 22
+        tag_material(build_humanoid_arm(), MAT_CLOTH),    // 23
+        tag_material(build_humanoid_leg(), MAT_CLOTH),    // 24
+        tag_material(build_humanoid_face(), MAT_PLAIN),   // 25
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes
@@ -784,82 +791,177 @@ fn build_ruin_wall() -> MeshData {
 /// ~0.55m wide, 0.7m tall, 0.32m deep, neutral bright colors for instance tinting).
 fn build_humanoid_body() -> MeshData {
     let mut b = MeshBuilder::new();
-    let white = [0.96, 0.96, 0.96];
-    let waist = [0.80, 0.80, 0.80];
-    let vest = [0.76, 0.76, 0.76];
-    let gear = [0.64, 0.64, 0.64];
-    let strap = [0.58, 0.58, 0.58];
+    let shirt = [0.92, 0.92, 0.92];
+    let shirt_dark = [0.78, 0.78, 0.78];
+    let plate = [0.80, 0.80, 0.80];
+    let pouch = [0.66, 0.66, 0.66];
+    let strap = [0.52, 0.52, 0.52];
+    let black = [0.22, 0.22, 0.22];
 
-    // Core athletic tapered torso (y: -0.35..0.35)
-    b.add_tapered_box((0.0, 0.0), -0.35, 0.35, 0.42, 0.26, 0.54, 0.30, waist, white);
+    // Combat shirt torso with V taper (y: -0.35..0.35)
+    b.add_tapered_box((0.0, 0.0), -0.35, 0.33, 0.40, 0.25, 0.52, 0.29, shirt_dark, shirt);
+    // Collar
+    b.add_tapered_box((0.0, 0.0), 0.30, 0.37, 0.30, 0.22, 0.24, 0.20, shirt_dark, shirt);
+    // Shoulder pads / deltoid caps
+    for sx in [-0.27_f32, 0.27] {
+        b.add_beveled_bag(Vec3::new(sx, 0.27, 0.0), Vec3::new(0.16, 0.10, 0.22), Quat::from_rotation_z(-sx * 1.2), plate);
+    }
 
-    // Shoulder/collar yoke
-    b.add_box(Vec3::new(0.0, 0.31, 0.0), Vec3::new(0.56, 0.09, 0.26), [0.90, 0.90, 0.90]);
-
-    // Front tactical vest/chest rig (+Z forward)
-    b.add_box(Vec3::new(0.0, 0.07, 0.14), Vec3::new(0.42, 0.38, 0.08), vest);
-    // Front ammo pouches
+    // Plate carrier: front & back plates
+    b.add_beveled_bag(Vec3::new(0.0, 0.06, 0.15), Vec3::new(0.40, 0.46, 0.07), Quat::IDENTITY, plate);
+    b.add_box(Vec3::new(0.0, 0.08, -0.15), Vec3::new(0.40, 0.44, 0.06), plate);
+    // Cummerbund side panels
+    for sx in [-0.215_f32, 0.215] {
+        b.add_box(Vec3::new(sx, -0.04, 0.0), Vec3::new(0.05, 0.24, 0.27), plate);
+    }
+    // MOLLE webbing rows on the front plate
+    for row in 0..3 {
+        b.add_box(Vec3::new(0.0, 0.20 - row as f32 * 0.075, 0.19), Vec3::new(0.38, 0.018, 0.012), strap);
+    }
+    // Triple mag pouches + admin pouch
     for &px in &[-0.12_f32, 0.0, 0.12] {
-        b.add_box(Vec3::new(px, -0.05, 0.195), Vec3::new(0.09, 0.15, 0.06), gear);
+        b.add_tapered_box((px, 0.205), -0.14, 0.03, 0.10, 0.055, 0.095, 0.05, pouch, plate);
     }
-
-    // Belt + hip pouches
-    b.add_box(Vec3::new(0.0, -0.26, 0.0), Vec3::new(0.46, 0.09, 0.30), strap);
-    b.add_box(Vec3::new(0.24, -0.26, 0.02), Vec3::new(0.08, 0.12, 0.14), gear);
-    b.add_box(Vec3::new(-0.24, -0.26, -0.02), Vec3::new(0.08, 0.12, 0.14), gear);
-
-    // Field backpack (-Z back)
-    b.add_beveled_bag(Vec3::new(0.0, 0.06, -0.22), Vec3::new(0.36, 0.44, 0.19), Quat::IDENTITY, gear);
-    // Small bedroll atop backpack
-    b.add_beveled_bag(Vec3::new(0.0, 0.30, -0.21), Vec3::new(0.34, 0.11, 0.12), Quat::IDENTITY, vest);
-    // Shoulder straps connecting vest to backpack
+    b.add_box(Vec3::new(0.0, 0.16, 0.20), Vec3::new(0.16, 0.08, 0.04), pouch);
+    // Shoulder straps
     for &sx in &[-0.14_f32, 0.14] {
-        b.add_box(Vec3::new(sx, 0.34, 0.0), Vec3::new(0.07, 0.05, 0.34), strap);
+        b.add_box(Vec3::new(sx, 0.32, 0.0), Vec3::new(0.07, 0.04, 0.33), strap);
     }
+
+    // Radio pouch + antenna on the back-left
+    b.add_box(Vec3::new(-0.12, 0.12, -0.21), Vec3::new(0.10, 0.20, 0.07), black);
+    b.add_tapered_segment(Vec3::new(-0.15, 0.22, -0.22), Vec3::new(-0.20, 0.72, -0.27), 0.008, 0.004, 4, black, black, false, true);
+    // Hydration pack
+    b.add_beveled_bag(Vec3::new(0.08, 0.06, -0.21), Vec3::new(0.18, 0.34, 0.08), Quat::IDENTITY, pouch);
+
+    // Belt, buckle, dump pouch, holster
+    b.add_box(Vec3::new(0.0, -0.27, 0.0), Vec3::new(0.46, 0.08, 0.30), strap);
+    b.add_box(Vec3::new(0.0, -0.27, 0.152), Vec3::new(0.07, 0.05, 0.012), black);
+    b.add_beveled_bag(Vec3::new(-0.20, -0.30, -0.10), Vec3::new(0.12, 0.14, 0.12), Quat::IDENTITY, pouch);
+    b.add_box(Vec3::new(0.25, -0.33, 0.03), Vec3::new(0.06, 0.18, 0.10), black);
+    // Frag grenade on the chest rig
+    b.add_frustum((0.17, 0.20), 0.12, 0.20, 0.035, 0.03, 6, 0.0, pouch, pouch, true, true);
 
     b.finish()
 }
 
-/// 8: Low-poly head + subtle helmet/brow silhouette (origin at center, ~0.34m,
-/// neutral bright vertex colors for instance tinting).
+/// 8: Combat helmet shell with cover band, goggles, NVG mount and chin straps
+/// (origin at head center, ~0.34m). The skin face is mesh 25 so it is not tinted by the helmet color.
 fn build_humanoid_head() -> MeshData {
     let mut b = MeshBuilder::new();
-    let face = [0.98, 0.98, 0.98];
-    let chin = [0.84, 0.84, 0.84];
-    let helm = [0.86, 0.86, 0.86];
-    let helm_rim = [0.70, 0.70, 0.70];
+    let helm = [0.90, 0.90, 0.90];
+    let helm_rim = [0.72, 0.72, 0.72];
+    let band = [0.50, 0.50, 0.50];
+    let lens = [0.20, 0.22, 0.24];
+    let mount = [0.30, 0.30, 0.30];
 
-    // Neck stub
-    b.add_frustum((0.0, 0.0), -0.19, -0.10, 0.095, 0.10, 6, 0.0, chin, face, true, false);
-    // Slightly tapered head
-    b.add_tapered_box((0.0, 0.0), -0.13, 0.13, 0.22, 0.24, 0.26, 0.27, chin, face);
-    // Subtle brow ridge facing +Z
-    b.add_box(Vec3::new(0.0, 0.04, 0.12), Vec3::new(0.24, 0.05, 0.06), [0.88, 0.88, 0.88]);
-    // Helmet rim / subtle overhanging silhouette
-    b.add_frustum((0.0, -0.01), 0.04, 0.12, 0.19, 0.185, 8, std::f32::consts::FRAC_PI_8, helm_rim, helm, true, false);
-    // Helmet dome crown
-    b.add_frustum((0.0, -0.01), 0.12, 0.20, 0.185, 0.10, 8, std::f32::consts::FRAC_PI_8, helm, [0.96, 0.96, 0.96], false, true);
+    // Helmet rim + dome (slightly larger than the skull)
+    b.add_frustum((0.0, -0.01), 0.02, 0.11, 0.185, 0.18, 10, 0.0, helm_rim, helm, true, false);
+    b.add_frustum((0.0, -0.01), 0.11, 0.18, 0.18, 0.13, 10, 0.0, helm, helm, false, false);
+    b.add_frustum((0.0, -0.01), 0.18, 0.215, 0.13, 0.04, 10, 0.0, helm, helm, false, true);
+    // Ear cut / side rails
+    for sx in [-0.185_f32, 0.185] {
+        b.add_box(Vec3::new(sx, 0.07, 0.0), Vec3::new(0.02, 0.03, 0.18), mount);
+    }
+    // Elastic cover band
+    b.add_frustum((0.0, -0.01), 0.085, 0.115, 0.19, 0.187, 10, 0.0, band, band, false, false);
+    // Goggles resting on the helmet front
+    b.add_box(Vec3::new(0.0, 0.135, 0.15), Vec3::new(0.22, 0.05, 0.05), band);
+    for sx in [-0.055_f32, 0.055] {
+        b.add_box(Vec3::new(sx, 0.135, 0.176), Vec3::new(0.08, 0.04, 0.012), lens);
+    }
+    // NVG shroud
+    b.add_box(Vec3::new(0.0, 0.09, 0.185), Vec3::new(0.06, 0.05, 0.03), mount);
+    // Chin straps
+    for sx in [-0.135_f32, 0.135] {
+        b.add_box(Vec3::new(sx, -0.06, 0.03), Vec3::new(0.015, 0.16, 0.02), band);
+    }
+    b.add_box(Vec3::new(0.0, -0.15, 0.075), Vec3::new(0.12, 0.015, 0.02), band);
 
     b.finish()
 }
 
-/// 9: Tapered low-poly arm/leg limb (origin at top pivot y=0 extending down to y=-0.65).
+/// 25: Skin head (face, nose, ears, jaw) sitting under the helmet; origin at head center.
+fn build_humanoid_face() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let skin = [1.0, 1.0, 1.0];
+    let shade = [0.82, 0.82, 0.82];
+    let brow = [0.55, 0.50, 0.48];
+    let eye = [0.15, 0.15, 0.15];
+
+    b.add_tapered_box((0.0, 0.0), -0.15, 0.10, 0.19, 0.21, 0.23, 0.25, shade, skin);
+    // Jaw
+    b.add_tapered_box((0.0, 0.025), -0.17, -0.10, 0.15, 0.17, 0.18, 0.20, shade, skin);
+    // Nose
+    b.add_tapered_box((0.0, 0.125), -0.04, 0.03, 0.04, 0.05, 0.03, 0.03, shade, skin);
+    // Brow + eyes
+    b.add_box(Vec3::new(0.0, 0.045, 0.117), Vec3::new(0.18, 0.025, 0.02), brow);
+    for sx in [-0.05_f32, 0.05] {
+        b.add_box(Vec3::new(sx, 0.015, 0.118), Vec3::new(0.035, 0.018, 0.012), eye);
+    }
+    // Ears
+    for sx in [-0.118_f32, 0.118] {
+        b.add_box(Vec3::new(sx, -0.01, 0.0), Vec3::new(0.025, 0.06, 0.045), shade);
+    }
+    b.finish()
+}
+
+/// 9: Legacy tapered limb (kept for compatibility; soldiers use meshes 23/24).
 fn build_humanoid_limb() -> MeshData {
     let mut b = MeshBuilder::new();
     let top_col = [0.96, 0.96, 0.96];
     let mid_col = [0.86, 0.86, 0.86];
     let low_col = [0.78, 0.78, 0.78];
     let boot_col = [0.62, 0.62, 0.62];
-
-    // Small shoulder/hip joint cap slightly above y=0 so swinging never shows gaps
     b.add_tapered_box((0.0, 0.0), -0.06, 0.06, 0.17, 0.17, 0.13, 0.13, mid_col, top_col);
-    // Upper limb segment (y: -0.34..-0.04)
     b.add_tapered_box((0.0, 0.0), -0.34, -0.04, 0.15, 0.15, 0.18, 0.18, mid_col, top_col);
-    // Lower limb segment (y: -0.56..-0.32)
     b.add_tapered_box((0.0, 0.0), -0.56, -0.32, 0.125, 0.125, 0.15, 0.15, low_col, mid_col);
-    // Darker cuff / boot / glove tip (y: -0.65..-0.55)
     b.add_tapered_box((0.0, 0.0), -0.65, -0.55, 0.13, 0.16, 0.125, 0.13, boot_col, [0.70, 0.70, 0.70]);
+    b.finish()
+}
 
+/// 23: Arm (pivot at shoulder y=0, hand at y=-0.65): sleeve, rolled cuff, elbow pad, glove.
+fn build_humanoid_arm() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let sleeve = [0.96, 0.96, 0.96];
+    let sleeve_dark = [0.82, 0.82, 0.82];
+    let pad = [0.55, 0.55, 0.55];
+    let glove = [0.26, 0.26, 0.26];
+
+    b.add_tapered_segment(Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.0, -0.32, 0.0), 0.085, 0.068, 7, sleeve, sleeve_dark, true, false);
+    b.add_tapered_segment(Vec3::new(0.0, -0.32, 0.0), Vec3::new(0.0, -0.55, 0.01), 0.066, 0.052, 7, sleeve_dark, sleeve, false, false);
+    // Rolled cuff
+    b.add_tapered_segment(Vec3::new(0.0, -0.50, 0.01), Vec3::new(0.0, -0.55, 0.01), 0.062, 0.062, 7, sleeve_dark, sleeve_dark, true, true);
+    // Elbow pad (behind the elbow, -Z)
+    b.add_beveled_bag(Vec3::new(0.0, -0.33, -0.05), Vec3::new(0.10, 0.11, 0.05), Quat::IDENTITY, pad);
+    // Velcro patch on the upper sleeve
+    b.add_box(Vec3::new(0.08, -0.10, 0.0), Vec3::new(0.012, 0.07, 0.08), pad);
+    // Glove + fingers
+    b.add_tapered_box((0.0, 0.015), -0.66, -0.55, 0.09, 0.10, 0.085, 0.09, glove, glove);
+    b.add_box(Vec3::new(0.0, -0.69, 0.035), Vec3::new(0.08, 0.05, 0.05), glove);
+    b.finish()
+}
+
+/// 24: Leg (pivot at hip y=0, sole at y=-0.65): cargo trousers, knee pad, laced boot with toe +Z.
+fn build_humanoid_leg() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let cloth = [0.96, 0.96, 0.96];
+    let cloth_dark = [0.80, 0.80, 0.80];
+    let pad = [0.50, 0.50, 0.50];
+    let boot = [0.30, 0.27, 0.24];
+    let sole = [0.14, 0.14, 0.14];
+
+    b.add_tapered_segment(Vec3::new(0.0, 0.05, 0.0), Vec3::new(0.0, -0.33, 0.01), 0.10, 0.078, 7, cloth, cloth_dark, true, false);
+    b.add_tapered_segment(Vec3::new(0.0, -0.33, 0.01), Vec3::new(0.0, -0.52, 0.0), 0.076, 0.062, 7, cloth_dark, cloth, false, false);
+    // Cargo pocket on the outer thigh
+    b.add_box(Vec3::new(0.0, -0.18, 0.0), Vec3::new(0.21, 0.13, 0.11), cloth_dark);
+    // Knee pad (+Z front)
+    b.add_beveled_bag(Vec3::new(0.0, -0.34, 0.07), Vec3::new(0.12, 0.13, 0.05), Quat::IDENTITY, pad);
+    // Boot shaft + laces + toe box + sole
+    b.add_tapered_box((0.0, 0.0), -0.60, -0.48, 0.13, 0.15, 0.13, 0.14, boot, boot);
+    b.add_box(Vec3::new(0.0, -0.53, 0.072), Vec3::new(0.06, 0.09, 0.01), sole);
+    b.add_tapered_box((0.0, 0.06), -0.64, -0.57, 0.13, 0.26, 0.12, 0.20, boot, boot);
+    b.add_box(Vec3::new(0.0, -0.645, 0.06), Vec3::new(0.135, 0.025, 0.28), sole);
     b.finish()
 }
 
@@ -1394,5 +1496,112 @@ fn build_xenomorph_unified() -> MeshData {
     let blade_root = Vec3::new(0.0, 1.08, -2.10);
     b.add_tapered_segment(blade_root, blade_root + Vec3::new(0.0, 0.10, -0.32), 0.06, 0.0, 4, rib, rib, true, false);
 
+    b.finish()
+}
+
+/// 19: Polymer-frame service pistol (grip at origin, muzzle at z=+0.20).
+fn build_weapon_pistol() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let slide = srgb(0.20, 0.21, 0.23);
+    let frame = srgb(0.12, 0.12, 0.13);
+    let hi = srgb(0.40, 0.41, 0.44);
+    b.add_box_transformed(Vec3::new(0.0, -0.055, -0.005), Vec3::new(0.034, 0.12, 0.05), Quat::from_rotation_x(0.22), frame, 1.05, 0.8);
+    b.add_box(Vec3::new(0.0, 0.035, 0.07), Vec3::new(0.032, 0.04, 0.24), slide);
+    b.add_box(Vec3::new(0.0, 0.005, 0.07), Vec3::new(0.030, 0.025, 0.18), frame);
+    // Serrations + sights
+    for k in 0..4 {
+        b.add_box(Vec3::new(0.0, 0.04, -0.02 + k as f32 * 0.012), Vec3::new(0.034, 0.03, 0.004), hi);
+    }
+    b.add_box(Vec3::new(0.0, 0.06, 0.18), Vec3::new(0.008, 0.012, 0.01), hi);
+    b.add_box(Vec3::new(0.0, 0.06, -0.035), Vec3::new(0.026, 0.012, 0.01), hi);
+    // Trigger guard + barrel crown
+    b.add_box(Vec3::new(0.0, -0.022, 0.04), Vec3::new(0.012, 0.012, 0.06), frame);
+    b.add_tapered_segment(Vec3::new(0.0, 0.035, 0.19), Vec3::new(0.0, 0.035, 0.20), 0.009, 0.009, 6, hi, hi, false, true);
+    b.finish()
+}
+
+/// 20: Compact SMG with folding stock and long mag (grip at origin, muzzle at z=+0.46).
+fn build_weapon_smg() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let metal = srgb(0.17, 0.18, 0.20);
+    let poly = srgb(0.10, 0.10, 0.11);
+    let hi = srgb(0.36, 0.37, 0.40);
+    b.add_box_transformed(Vec3::new(0.0, -0.06, -0.01), Vec3::new(0.04, 0.13, 0.06), Quat::from_rotation_x(0.25), poly, 1.05, 0.8);
+    b.add_box(Vec3::new(0.0, 0.04, 0.10), Vec3::new(0.06, 0.09, 0.32), metal);
+    b.add_box(Vec3::new(0.0, 0.095, 0.10), Vec3::new(0.026, 0.02, 0.28), hi); // rail
+    b.add_box(Vec3::new(0.0, -0.09, 0.12), Vec3::new(0.035, 0.18, 0.045), poly); // straight mag
+    b.add_box(Vec3::new(0.0, -0.01, 0.26), Vec3::new(0.05, 0.05, 0.08), poly); // foregrip block
+    b.add_tapered_segment(Vec3::new(0.0, 0.05, 0.26), Vec3::new(0.0, 0.05, 0.46), 0.024, 0.024, 8, hi, metal, false, true); // suppressor
+    // Folding wire stock
+    for sy in [0.01_f32, 0.07] {
+        b.add_box(Vec3::new(0.0, sy, -0.16), Vec3::new(0.012, 0.012, 0.24), metal);
+    }
+    b.add_box(Vec3::new(0.0, 0.04, -0.28), Vec3::new(0.016, 0.09, 0.02), metal);
+    // Red-dot sight
+    b.add_box(Vec3::new(0.0, 0.125, 0.08), Vec3::new(0.034, 0.04, 0.06), poly);
+    b.add_box(Vec3::new(0.0, 0.13, 0.112), Vec3::new(0.026, 0.026, 0.004), srgb(0.6, 0.15, 0.1));
+    b.finish()
+}
+
+/// 21: Flamethrower: fuel/propellant tanks, igniter shroud and long wand (nozzle at z=+0.80).
+fn build_weapon_flamer() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let tank = srgb(0.40, 0.16, 0.11);
+    let tank_hi = srgb(0.50, 0.46, 0.30);
+    let metal = srgb(0.22, 0.22, 0.24);
+    let brass = srgb(0.62, 0.46, 0.18);
+    let poly = srgb(0.10, 0.10, 0.11);
+    b.add_box_transformed(Vec3::new(0.0, -0.06, -0.01), Vec3::new(0.045, 0.14, 0.065), Quat::from_rotation_x(0.25), poly, 1.05, 0.8);
+    // Under-slung fuel tank + gas bottle
+    b.add_tapered_segment(Vec3::new(0.0, -0.06, -0.20), Vec3::new(0.0, -0.06, 0.20), 0.075, 0.075, 10, tank, tank, true, true);
+    b.add_tapered_segment(Vec3::new(0.0, 0.07, -0.18), Vec3::new(0.0, 0.07, 0.06), 0.035, 0.035, 8, tank_hi, tank_hi, true, true);
+    // Body + wand
+    b.add_box(Vec3::new(0.0, 0.03, 0.05), Vec3::new(0.06, 0.07, 0.24), metal);
+    b.add_tapered_segment(Vec3::new(0.0, 0.03, 0.17), Vec3::new(0.0, 0.03, 0.70), 0.022, 0.018, 8, metal, metal, false, false);
+    // Heat shroud with vents and brass nozzle
+    b.add_tapered_segment(Vec3::new(0.0, 0.03, 0.48), Vec3::new(0.0, 0.03, 0.74), 0.042, 0.038, 8, metal, metal, true, true);
+    for k in 0..4 {
+        b.add_box(Vec3::new(0.0, 0.074, 0.52 + k as f32 * 0.05), Vec3::new(0.03, 0.008, 0.02), poly);
+    }
+    b.add_tapered_segment(Vec3::new(0.0, 0.03, 0.74), Vec3::new(0.0, 0.03, 0.80), 0.026, 0.016, 8, brass, brass, false, true);
+    // Pilot light igniter (pinned under nozzle)
+    b.add_box(Vec3::new(0.0, -0.015, 0.76), Vec3::new(0.018, 0.018, 0.04), brass);
+    // Front handle
+    b.add_box_transformed(Vec3::new(0.0, -0.05, 0.40), Vec3::new(0.035, 0.12, 0.04), Quat::from_rotation_x(-0.15), poly, 1.0, 0.8);
+    // Fuel hose loop
+    b.add_tapered_segment(Vec3::new(0.0, -0.06, 0.20), Vec3::new(0.0, -0.01, 0.30), 0.012, 0.012, 5, poly, poly, false, false);
+    b.finish()
+}
+
+/// 22: M249-style light machine gun: box mag, bipod, carry handle, heavy barrel (muzzle z=+1.02).
+fn build_weapon_m249() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let metal = srgb(0.16, 0.17, 0.18);
+    let hi = srgb(0.32, 0.33, 0.35);
+    let poly = srgb(0.09, 0.09, 0.10);
+    let pouch = srgb(0.30, 0.32, 0.22);
+    b.add_box_transformed(Vec3::new(0.0, -0.06, -0.01), Vec3::new(0.045, 0.14, 0.065), Quat::from_rotation_x(0.25), poly, 1.05, 0.8);
+    // Receiver + feed cover
+    b.add_box(Vec3::new(0.0, 0.05, 0.13), Vec3::new(0.085, 0.12, 0.40), metal);
+    b.add_box(Vec3::new(0.0, 0.125, 0.12), Vec3::new(0.08, 0.03, 0.22), hi);
+    // Skeleton stock
+    b.add_box(Vec3::new(0.0, 0.03, -0.22), Vec3::new(0.05, 0.10, 0.32), poly);
+    b.add_box(Vec3::new(0.0, 0.00, -0.39), Vec3::new(0.055, 0.17, 0.03), poly);
+    // Soft 200-round ammo pouch + belt link
+    b.add_beveled_bag(Vec3::new(-0.01, -0.10, 0.15), Vec3::new(0.16, 0.16, 0.12), Quat::IDENTITY, pouch);
+    b.add_box(Vec3::new(-0.045, 0.06, 0.15), Vec3::new(0.02, 0.03, 0.06), srgb(0.7, 0.55, 0.2));
+    // Heat shield + heavy barrel + flash hider
+    b.add_box(Vec3::new(0.0, 0.08, 0.42), Vec3::new(0.07, 0.03, 0.22), hi);
+    b.add_tapered_segment(Vec3::new(0.0, 0.05, 0.33), Vec3::new(0.0, 0.05, 0.96), 0.026, 0.024, 8, metal, metal, false, false);
+    b.add_tapered_segment(Vec3::new(0.0, 0.05, 0.95), Vec3::new(0.0, 0.05, 1.02), 0.03, 0.028, 8, hi, hi, true, true);
+    // Carry handle
+    b.add_box(Vec3::new(0.0, 0.15, 0.45), Vec3::new(0.02, 0.02, 0.14), poly);
+    for z in [0.39_f32, 0.51] {
+        b.add_box(Vec3::new(0.0, 0.115, z), Vec3::new(0.02, 0.05, 0.02), poly);
+    }
+    // Folded bipod legs under the barrel
+    for sx in [-0.025_f32, 0.025] {
+        b.add_tapered_segment(Vec3::new(sx, 0.02, 0.80), Vec3::new(sx * 1.4, -0.01, 0.56), 0.01, 0.01, 5, hi, hi, true, true);
+    }
     b.finish()
 }

@@ -1,3 +1,5 @@
+use crate::engine::types::MeshId;
+
 #[repr(usize)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum WeaponKind {
@@ -37,6 +39,28 @@ impl WeaponKind {
         self as usize
     }
 
+    /// Dedicated procedural model for this weapon.
+    pub fn mesh(self) -> MeshId {
+        match self {
+            Self::Pistol => MeshId::WeaponPistol,
+            Self::Smg => MeshId::WeaponSmg,
+            Self::AssaultRifle => MeshId::WeaponRifle,
+            Self::Flamethrower => MeshId::WeaponFlamer,
+            Self::M249 => MeshId::WeaponM249,
+        }
+    }
+
+    /// Muzzle position in weapon-local space (grip at origin, barrel along +Z).
+    pub fn muzzle_local(self) -> [f32; 2] {
+        match self {
+            Self::Pistol => [0.035, 0.21],
+            Self::Smg => [0.05, 0.47],
+            Self::AssaultRifle => [0.065, 0.93],
+            Self::Flamethrower => [0.03, 0.82],
+            Self::M249 => [0.05, 1.03],
+        }
+    }
+
     pub fn stats(self) -> WeaponStats {
         match self {
             Self::Pistol => WeaponStats {
@@ -50,8 +74,8 @@ impl WeaponKind {
                 range: 36.0,
                 shake: 0.09,
                 is_flame: false,
-                visual_scale: [0.72, 0.78, 0.56],
-                visual_color: [0.65, 0.68, 0.72, 1.0],
+                visual_scale: [1.0, 1.0, 1.0],
+                visual_color: [1.0, 1.0, 1.0, 1.0],
             },
             Self::Smg => WeaponStats {
                 name: "SMG",
@@ -64,8 +88,8 @@ impl WeaponKind {
                 range: 34.0,
                 shake: 0.08,
                 is_flame: false,
-                visual_scale: [0.88, 0.90, 0.78],
-                visual_color: [0.42, 0.46, 0.50, 1.0],
+                visual_scale: [1.0, 1.0, 1.0],
+                visual_color: [1.0, 1.0, 1.0, 1.0],
             },
             Self::AssaultRifle => WeaponStats {
                 name: "ASSAULT RIFLE",
@@ -78,8 +102,8 @@ impl WeaponKind {
                 range: 48.0,
                 shake: 0.12,
                 is_flame: false,
-                visual_scale: [1.0, 1.0, 1.08],
-                visual_color: [0.95, 0.92, 0.88, 1.0],
+                visual_scale: [1.0, 1.0, 1.0],
+                visual_color: [1.0, 1.0, 1.0, 1.0],
             },
             Self::Flamethrower => WeaponStats {
                 name: "FLAMETHROWER",
@@ -92,8 +116,8 @@ impl WeaponKind {
                 range: 11.5,
                 shake: 0.05,
                 is_flame: true,
-                visual_scale: [1.25, 1.18, 1.15],
-                visual_color: [0.88, 0.42, 0.14, 1.0],
+                visual_scale: [1.0, 1.0, 1.0],
+                visual_color: [1.0, 1.0, 1.0, 1.0],
             },
             Self::M249 => WeaponStats {
                 name: "M249 SAW",
@@ -106,8 +130,8 @@ impl WeaponKind {
                 range: 52.0,
                 shake: 0.15,
                 is_flame: false,
-                visual_scale: [1.35, 1.22, 1.28],
-                visual_color: [0.35, 0.39, 0.32, 1.0],
+                visual_scale: [1.0, 1.0, 1.0],
+                visual_color: [1.0, 1.0, 1.0, 1.0],
             },
         }
     }

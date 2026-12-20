@@ -277,7 +277,14 @@ pub enum MeshId {
     AlienEgg = 16,
     XenomorphUnified = 17,
     TerrainAlien = 18,
-    COUNT = 19,
+    WeaponPistol = 19,
+    WeaponSmg = 20,
+    WeaponFlamer = 21,
+    WeaponM249 = 22,
+    HumanoidArm = 23,
+    HumanoidLeg = 24,
+    HumanoidFace = 25,
+    COUNT = 26,
 }
 
 impl MeshId {

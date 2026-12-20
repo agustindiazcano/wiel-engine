@@ -523,6 +523,13 @@ impl AllyManager {
                 * Mat4::from_translation(Vec3::new(0.0, 1.50, lean * 0.22))
                 * Mat4::from_rotation_x(lean * 0.3)
                 * Mat4::from_scale(Vec3::splat(1.02));
+            submit_part(
+                renderer,
+                MeshId::HumanoidFace,
+                head_mat,
+                lerp_col(crate::game::player::SKIN_COL, flash_col, flash),
+                center,
+            );
             submit_part(renderer, MeshId::HumanoidHead, head_mat, helmet_col, center);
 
             // Legs
@@ -535,8 +542,8 @@ impl AllyManager {
                 * Mat4::from_translation(Vec3::new(0.16, 0.65, 0.0))
                 * Mat4::from_rotation_x(-swing)
                 * Mat4::from_scale(leg_scale);
-            submit_part(renderer, MeshId::HumanoidLimb, left_leg, trousers_col, center);
-            submit_part(renderer, MeshId::HumanoidLimb, right_leg, trousers_col, center);
+            submit_part(renderer, MeshId::HumanoidLeg, left_leg, trousers_col, center);
+            submit_part(renderer, MeshId::HumanoidLeg, right_leg, trousers_col, center);
 
             // Arms aiming rifle forward along +Z
             let recoil = (ally.muzzle_timer / ALLY_MUZZLE_FLASH_DUR).clamp(0.0, 1.0);
@@ -551,8 +558,8 @@ impl AllyManager {
                 * Mat4::from_rotation_y(0.56)
                 * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
                 * Mat4::from_scale(arm_scale);
-            submit_part(renderer, MeshId::HumanoidLimb, right_arm, arm_col, center);
-            submit_part(renderer, MeshId::HumanoidLimb, left_arm, arm_col, center);
+            submit_part(renderer, MeshId::HumanoidArm, right_arm, arm_col, center);
+            submit_part(renderer, MeshId::HumanoidArm, left_arm, arm_col, center);
 
             // Service rifle
             let rifle_mat = root
