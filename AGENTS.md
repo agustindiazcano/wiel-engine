@@ -21,21 +21,43 @@ src/
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
-│   ├── mesh.rs              # Generador procedural de mallas 3D y terreno
+│   ├── mesh.rs              # Mallas procedurales: terrenos, soldado por partes, 5 armas, xenomorfo, dropship, colmena
+│   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
+│   ├── textures.rs          # Texturas PBR procedurales (Texture2DArray + mipmaps CPU)
 │   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
 │   └── shaders/
 │       ├── shadow.wgsl      # Depth pass instanciado (shadow map 1024x1024)
-│       ├── main.wgsl        # Iluminación direccional + PCF 3x3 + hemisférica + niebla + ACES
+│       ├── main.wgsl        # Iluminación direccional + PCF 3x3 (early-out) + hemisférica + niebla + ACES
+│       ├── photoreal.wgsl   # PBR GGX + POM + PCF Poisson 25 (early-out), UV en espacio de objeto
+│       ├── xeno*.wgsl       # Xenomorfo animado en GPU (cola, cuadrúpedo con escala negativa)
+│       ├── zombie*.wgsl     # Zombie animado en GPU
+│       └── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/
     ├── mod.rs               # Orquestación de juego, controles y loop
-    ├── world.rs             # Campo de batalla táctico 100x100m (props, colliders)
+    ├── world.rs             # Mapas: EARTH OUTPOST y LV-426 ALIEN HIVE (props, colliders CSR)
+    ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
+    ├── console.rs           # Consola sandbox para agentes (scripts / stdin / capturas / bench)
+    ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
+    ├── weapons.rs / shop.rs / menu.rs
     ├── player.rs            # Soldado articulado, movimiento WASD, apuntado, disparo, dash
     ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
     └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
 docs/
 └── OPTIMIZATION_PLAN.md     # Plan de optimización Top 1% a nivel máquina (CPU + GPU + compilador)
 ```
+
+## Sandbox para Agentes (depurar sin mouse ni teclado)
+El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con prefijo `[console]`.
+- `toaster_engine.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
+- `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
+- Órdenes clave: `map earth|lv426`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
+  `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
+  `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
+- Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
+  (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
+- Flujo recomendado: tocar shaders/mallas → `cargo build --release` → correr el tour → mirar los PNG en `sandbox/out/` (ignorado por git).
+- `bench` separa `cpu_update_ms`, `cpu_render_submit_ms` y `swapchain_wait_ms` (back-pressure de GPU): si domina este último, el cuello es la GPU.
 
 ## Principios de Ingeniería y Performance ("Lenguaje Máquina")
 Todo agente o desarrollador que trabaje en este repo debe respetar estas reglas:

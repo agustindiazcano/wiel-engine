@@ -1,15 +1,15 @@
 # LASTCONTEXT.md — Último Contexto de Sesión
 
-> **Última actualización**: 2026-12-20 04:08 (ART)
+> **Última actualización**: 2026-12-20 (ART)
 
-## Estado Actual del Proyecto
-- **Proyecto**: `toaster_engine` — Motor gráfico 3D desde cero en **Rust + WGSL (`wgpu` 24, `winit` 0.30, `glam` 0.29)**.
-- **Cámaras (`C`)**:
-  - **3ª Persona Táctica** (por defecto, estilo *Men of War*, órbita `Q/E` o click derecho, zoom rueda).
-  - **1ª Persona (FPS)** al apretar **`C`**: *mouse-look* 360° con captura automática del cursor (`DeviceEvent::MouseMotion`), *viewmodel* 3D del arma con retroceso, mira centrada y linterna apuntando al frente.
-- **Armas (`1–5`)**: **Pistola** (inicial), **SMG** (`100G`), **Fusil de Asalto** (`220G`), **Lanzallamas** (`340G`, daño en cono + fuego emisivo HDR) y **M249 SAW** (`500G`, cargador de 100).
-- **Tienda (`B` / `Tab`) + Progresión**: Oro y XP por cada zombie y oleada, subida de nivel (+15 HP máx., +10% daño), compra de armas, **contratar soldados aliados IA (`120G`)**, comprar `+100 XP (80G)` y botiquín `+50 HP (60G)`.
-- **Menú de Pausa (`Esc`)**: Resume, Graphics (`TOASTER OPTIMAL` / `PHOTOREAL EXPERIMENTAL`), Time of Day (`DAY` / `SUNSET` / `NIGHT`), Restart y Exit Game.
+## Estado Actual
+- Motor Rust + WGSL (`wgpu` 24, `winit` 0.30). Dos mapas: **EARTH OUTPOST** (zombies) y **LV-426 ALIEN HIVE** (xenomorfos + cinemática del dropship), seleccionables desde `Esc` → `MAP`.
+- Escuadrón con órdenes RTS, 5 armas con modelo propio, soldados detallados, PHOTOREAL corregido (mipmaps, UV de objeto, materiales por malla).
+- **Sandbox para agentes**: `toaster_engine.exe --script sandbox/gfx_tour.txt` (ver `AGENTS.md`). Las capturas quedan en `sandbox/out/`.
+- Rendimiento (Intel UHD 620, `--novsync`, 300 hostiles extra): EARTH TOASTER 148.9 FPS, EARTH PHOTOREAL 68.0, LV-426 TOASTER 137.8, LV-426 PHOTOREAL 65.9. Limitado por GPU; CPU ≈1.7–3.4 ms/frame.
+
+## Commits de esta sesión
+`92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- Finalizar compilación `--release` nativa de `target/release/toaster_engine.exe` y quedar listo para ejecutarlo cuando el usuario lo pida.
+- Atacar los 1% lows con `sandbox/bench.txt` y validar visualmente con `sandbox/gfx_tour.txt`.
