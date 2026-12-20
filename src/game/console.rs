@@ -25,6 +25,7 @@ commands (one per line, '#' comments):
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
+  cam hostile N                frame live hostile N (zero-based)
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
   cam free                     release a locked pose
@@ -70,7 +71,7 @@ impl DebugConsole {
         let mut queue = VecDeque::new();
         let mut enabled = false;
         let mut stdin_rx = None;
-        let mut exit_when_done = false;
+        let mut exit_when_done = args.iter().any(|a| a == "--headless");
 
         let mut i = 1;
         while i < args.len() {
@@ -210,6 +211,7 @@ impl DebugConsole {
         if self.queue.is_empty()
             && self.wait_time <= 0.0
             && self.wait_frames == 0
+            && renderer.screenshot_request.is_none()
             && self.exit_when_done
             && self.stdin_rx.is_none()
         {
@@ -257,6 +259,12 @@ impl DebugConsole {
                 Some("fps") => {
                     if !game.camera.is_fps() {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
+                    }
+                }
+                Some("hostile") => {
+                    match parts.get(2).and_then(|v| v.parse().ok()).and_then(|i| game.zombies.portrait(i)) {
+                        Some(pose) => game.camera.cinematic = Some(pose),
+                        None => println!("[console] no such hostile"),
                     }
                 }
                 Some("pose") => match (num(2), num(3), num(4), num(5), num(6), num(7)) {

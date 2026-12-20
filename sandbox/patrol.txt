@@ -1,0 +1,38 @@
+god on
+fixeddt 0.033
+freeze on
+gfx photoreal
+weapon 3
+cam pose 1.1 1.55 1.95 0 1.05 0
+screenshot sandbox/out/marine.png
+cam pose -1.45 1.41 1.45 0 1.22 0.22
+screenshot sandbox/out/patrol.png
+spawn 6
+cam hostile 0
+screenshot sandbox/out/infected.png
+cam hostile 1
+screenshot sandbox/out/infected2.png
+cam pose 4 3 13 8 1 8
+screenshot sandbox/out/bunker.png
+map lv426
+skip
+freeze off
+frames 3
+stats
+freeze on
+spawn 8
+cam hostile 0
+screenshot sandbox/out/hunter.png
+cam hostile 1
+screenshot sandbox/out/hunter2.png
+cam hostile 2
+screenshot sandbox/out/hunter3.png
+cam pose 0 5 2 0 1 14
+screenshot sandbox/out/hive.png
+cam free
+cam tactical
+freeze off
+frames 4
+stats
+screenshot sandbox/out/squad.png
+quit

@@ -53,7 +53,7 @@ impl ApplicationHandler for App {
         );
         let size = window.inner_size();
         let meshes = build_all_meshes();
-        let renderer = pollster::block_on(Renderer::new(window.clone(), &meshes));
+        let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &meshes));
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
         // `--map lv426` starts directly on the alien hive (dropship insertion cinematic).
         if std::env::args().any(|a| a.eq_ignore_ascii_case("lv426")) {
@@ -245,7 +245,39 @@ impl ApplicationHandler for App {
     }
 }
 
+fn run_headless() {
+    assert!(std::env::args().any(|a| a == "--script"), "--headless requires --script");
+    let mut console = DebugConsole::from_args();
+    let mut renderer = pollster::block_on(Renderer::new(None, &build_all_meshes()));
+    let (w, h) = renderer.size();
+    let mut game = Game::new(w as f32, h as f32);
+    if std::env::args().any(|a| a.eq_ignore_ascii_case("lv426")) {
+        game.switch_map(crate::engine::types::MapId::AlienHive);
+    }
+    let mut stats = RenderStats::default();
+    let mut last = Instant::now();
+    loop {
+        let dt = last.elapsed().as_secs_f32().max(0.0001);
+        last = Instant::now();
+        console.tick(dt, &mut game, &mut renderer, stats, 1.0 / dt);
+        if console.quit || game.should_exit {
+            break;
+        }
+        let start = Instant::now();
+        if let Some(step) = console.sim_dt(dt.min(0.1)) {
+            game.update(step, w as f32, h as f32);
+        }
+        let update = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        stats = game.render(&mut renderer).expect("offscreen frame");
+        console.record_frame(dt, update, start.elapsed().as_secs_f64() * 1000.0, 0.0);
+    }
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--headless") {
+        return run_headless();
+    }
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();

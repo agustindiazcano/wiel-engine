@@ -135,7 +135,8 @@ struct DrawBatch {
 }
 
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    offscreen: Option<wgpu::Texture>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -215,8 +216,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, meshes: &[MeshData]) -> Self {
-        let win_size = window.inner_size();
+    pub async fn new(window: Option<Arc<Window>>, meshes: &[MeshData]) -> Self {
+        let win_size = window.as_ref().map(|w| w.inner_size()).unwrap_or(winit::dpi::PhysicalSize::new(1280, 720));
         let width = win_size.width.max(1);
         let height = win_size.height.max(1);
 
@@ -225,11 +226,12 @@ impl Renderer {
             ..Default::default()
         });
 
-        let surface = instance
+        let surface = window.map(|window| instance
             .create_surface(window)
-            .expect("Failed to create wgpu surface");
+            .expect("Failed to create wgpu surface"));
 
-        let adapter = request_adapter_with_fallback(&instance, &surface).await;
+        let adapter = request_adapter_with_fallback(&instance, surface.as_ref()).await;
+        println!("[renderer] {}", adapter.get_info().name);
 
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         let (device, queue) = adapter
@@ -245,7 +247,13 @@ impl Renderer {
             .await
             .expect("Failed to request wgpu device");
 
-        let surface_caps = surface.get_capabilities(&adapter);
+        let surface_caps = surface.as_ref().map(|s| s.get_capabilities(&adapter))
+            .unwrap_or_else(|| wgpu::SurfaceCapabilities {
+                formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb],
+                present_modes: vec![wgpu::PresentMode::Fifo],
+                alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+                usages: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            });
         let surface_format = surface_caps
             .formats
             .iter()
@@ -283,7 +291,7 @@ impl Renderer {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &config);
+        let offscreen = configure_target(surface.as_ref(), &device, &config);
 
         let depth_view = create_depth_view(&device, width, height);
         let shadow_view = create_shadow_view(&device);
@@ -1090,6 +1098,7 @@ impl Renderer {
             last_acquire_ms: 0.0,
             can_capture,
             surface,
+            offscreen,
             device,
             queue,
             config,
@@ -1157,7 +1166,7 @@ impl Renderer {
         self.size = (width, height);
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        self.offscreen = configure_target(self.surface.as_ref(), &self.device, &self.config);
         self.depth_view = create_depth_view(&self.device, width, height);
         self.bloom = create_bloom_resources(
             &self.device,
@@ -1444,10 +1453,11 @@ impl Renderer {
         }
 
         let t_acquire = std::time::Instant::now();
-        let output = self.surface.get_current_texture()?;
+        let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
         self.last_acquire_ms = t_acquire.elapsed().as_secs_f64() * 1000.0;
-        let color_view = output
-            .texture
+        let target = output.as_ref().map(|o| &o.texture)
+            .or(self.offscreen.as_ref()).expect("configured render target");
+        let color_view = target
             .create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut encoder = self
@@ -1689,8 +1699,8 @@ impl Renderer {
 
         let capture = match self.screenshot_request.take() {
             Some(path) if self.can_capture => {
-                let w = output.texture.width();
-                let h = output.texture.height();
+                let w = target.width();
+                let h = target.height();
                 let padded = (w * 4 + 255) & !255;
                 let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("screenshot_readback"),
@@ -1699,7 +1709,7 @@ impl Renderer {
                     mapped_at_creation: false,
                 });
                 encoder.copy_texture_to_buffer(
-                    output.texture.as_image_copy(),
+                    target.as_image_copy(),
                     wgpu::TexelCopyBufferInfo {
                         buffer: &buf,
                         layout: wgpu::TexelCopyBufferLayout {
@@ -1753,7 +1763,9 @@ impl Renderer {
             }
         }
 
-        output.present();
+        if let Some(frame) = output {
+            frame.present();
+        }
 
         Ok(RenderStats {
             draw_calls,
@@ -1838,7 +1850,7 @@ fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
 
 async fn request_adapter_with_fallback(
     instance: &wgpu::Instance,
-    surface: &wgpu::Surface<'_>,
+    surface: Option<&wgpu::Surface<'_>>,
 ) -> wgpu::Adapter {
     let attempts = [
         (wgpu::PowerPreference::HighPerformance, false),
@@ -1850,7 +1862,7 @@ async fn request_adapter_with_fallback(
         if let Some(adapter) = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference,
-                compatible_surface: Some(surface),
+                compatible_surface: surface,
                 force_fallback_adapter,
             })
             .await
@@ -2113,4 +2125,29 @@ fn create_hud_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+fn configure_target(
+    surface: Option<&wgpu::Surface<'_>>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Option<wgpu::Texture> {
+    if let Some(surface) = surface {
+        surface.configure(device, config);
+        return None;
+    }
+    Some(device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sandbox_capture"),
+        size: wgpu::Extent3d {
+            width: config.width,
+            height: config.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: config.usage,
+        view_formats: &[],
+    }))
 }

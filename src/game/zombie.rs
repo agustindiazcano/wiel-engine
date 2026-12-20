@@ -242,6 +242,18 @@ impl ZombieManager {
         }
     }
 
+    /// Frame a live hostile in its own forward/right basis, even on sloping terrain.
+    pub fn portrait(&self, index: usize) -> Option<(Vec3, Vec3)> {
+        let i = self.death_timer.iter().enumerate().filter(|(_, t)| **t < 0.0).nth(index)?.0;
+        let (x, z) = (self.pos_x[i], self.pos_z[i]);
+        let (sin, cos) = self.yaw[i].sin_cos();
+        let fwd = Vec3::new(sin, 0.0, cos);
+        let right = Vec3::new(cos, 0.0, -sin);
+        let scale = self.scale[i];
+        let target = Vec3::new(x, terrain_height(x, z) + scale, z);
+        Some((target + (fwd * 1.75 + right * 1.45 + Vec3::Y * 0.38) * scale, target))
+    }
+
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
         let mut rng = rand::thread_rng();
         let angle = rng.gen_range(0.0..std::f32::consts::TAU);
