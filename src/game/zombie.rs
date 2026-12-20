@@ -579,6 +579,79 @@ impl ZombieManager {
         })
     }
 
+    /// AoE cone damage (used by Flamethrower) hitting all alive zombies inside `(range, cos_half_angle)`.
+    /// Appends every hit to `out_hits` (caller clears or reuses `out_hits`).
+    pub fn damage_in_cone(
+        &mut self,
+        origin: Vec2,
+        dir_xz: Vec2,
+        range: f32,
+        cos_half_angle: f32,
+        damage: f32,
+        out_hits: &mut Vec<BulletHit>,
+    ) {
+        out_hits.clear();
+        let fwd = dir_xz.normalize_or(Vec2::Y);
+        let center = origin + fwd * (range * 0.5);
+        self.query_buf.clear();
+        self.grid.query_radius(center, range * 0.65 + 1.5, &mut self.query_buf);
+
+        let len = self.death_timer.len();
+        let range_sq = range * range;
+        for &idx in &self.query_buf {
+            if idx >= len || self.death_timer[idx] >= 0.0 {
+                continue;
+            }
+            let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
+            let to_z = z_pos - origin;
+            let dist_sq = to_z.length_squared();
+            if dist_sq > range_sq || dist_sq < 1e-5 {
+                continue;
+            }
+            let to_dir = to_z / dist_sq.sqrt();
+            if to_dir.dot(fwd) < cos_half_angle {
+                continue;
+            }
+            let kind = self.kind[idx];
+            self.hp[idx] -= damage;
+            self.hit_flash[idx] = 0.85;
+            self.vel_x[idx] += fwd.x * 1.4;
+            self.vel_z[idx] += fwd.y * 1.4;
+
+            let killed = self.hp[idx] <= 0.0;
+            if killed {
+                self.hp[idx] = 0.0;
+                self.death_timer[idx] = 0.0;
+                self.alive_cached = self.alive_cached.saturating_sub(1);
+                self.kills += 1;
+            }
+            out_hits.push(BulletHit {
+                pos_xz: z_pos,
+                killed,
+                kind,
+            });
+        }
+    }
+
+    /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
+    pub fn find_nearest_alive(&self, pos: Vec2, max_range: f32) -> Option<Vec2> {
+        let len = self.death_timer.len();
+        let mut best_dist_sq = max_range * max_range;
+        let mut best_pos = None;
+        self.grid.for_each_in_radius(pos, max_range, |idx| {
+            if idx >= len || self.death_timer[idx] >= 0.0 {
+                return;
+            }
+            let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
+            let d2 = (z_pos - pos).length_squared();
+            if d2 < best_dist_sq {
+                best_dist_sq = d2;
+                best_pos = Some(z_pos);
+            }
+        });
+        best_pos
+    }
+
     pub fn render(&self, renderer: &mut Renderer) {
         let len = self.death_timer.len();
         for i in 0..len {
