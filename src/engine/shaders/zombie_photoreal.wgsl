@@ -305,8 +305,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, tex_lod);
     let nh = textureSampleLevel(mat_normal_height, mat_sampler, cloth_uv, MAT_CLOTH_LAYER, tex_lod);
 
-    let nx = (nh.r * 2.0 - 1.0) * 0.85;
-    let ny = (nh.g * 2.0 - 1.0) * 0.85;
+    let relief = select(0.48, 0.08, in.local_pos.y > 1.37);
+    let nx = (nh.r * 2.0 - 1.0) * relief;
+    let ny = (nh.g * 2.0 - 1.0) * relief;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
 
@@ -387,5 +388,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog_col = scene.fog_color.rgb + sun_glare;
 
     // Linear HDR output (bloom.wgsl performs bloom + ACES tonemapping)
+    // Saturated vertex accents mark bioluminescent tissue.
+    color = color + vec3<f32>(1.4, 0.21, 0.018) * max(in.vert_color.r - in.vert_color.b - 0.73, 0.0);
     return vec4<f32>(mix(color, fog_col, fog_t), 1.0);
 }

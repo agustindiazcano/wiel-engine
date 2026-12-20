@@ -438,5 +438,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog_col = scene.fog_color.rgb + sun_glare;
 
     // Linear HDR output (bloom.wgsl performs bloom + ACES tonemapping)
+    // Saturated vertex accents mark bioluminescent tissue.
+    color = color + vec3<f32>(0.035, 0.78, 0.54) * max(in.vert_color.g - in.vert_color.r - 0.45, 0.0);
     return vec4<f32>(mix(color, fog_col, fog_t), 1.0);
 }

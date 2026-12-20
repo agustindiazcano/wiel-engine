@@ -933,46 +933,144 @@ fn build_zombie_unified() -> MeshData {
     let cloth_mid = [0.74, 0.74, 0.74];
     let cloth_dark = [0.60, 0.60, 0.60];
     let rib_col = [0.96, 0.94, 0.92];
-    let eye_col = [0.22, 0.22, 0.22];
     let boot_col = [0.54, 0.54, 0.54];
 
     // Part 0: Torso (centered ~y=1.02, height ~0.68, width ~0.52, depth ~0.30)
     b.set_part(0);
-    // Core tapered chest/abdomen (y: 0.68..1.36)
-    b.add_tapered_box((0.0, 0.0), 0.68, 1.36, 0.40, 0.24, 0.52, 0.30, cloth_mid, skin_mid);
-    // Rounded hunched shoulder yoke
-    b.add_box(Vec3::new(0.0, 1.31, -0.01), Vec3::new(0.55, 0.11, 0.26), cloth_hi);
-    // Tattered vest/jacket front panels (+Z)
-    b.add_box(Vec3::new(-0.15, 1.07, 0.145), Vec3::new(0.18, 0.44, 0.055), cloth_dark);
-    b.add_box(Vec3::new(0.16, 1.11, 0.145), Vec3::new(0.16, 0.38, 0.055), cloth_dark);
-    // Ragged belt / pelvis hem
-    b.add_box(Vec3::new(0.0, 0.72, 0.0), Vec3::new(0.44, 0.10, 0.27), cloth_dark);
-    // Exposed ribs peeking through torn center of chest
-    for &ry in &[0.98_f32, 1.07, 1.16] {
-        b.add_box(Vec3::new(0.0, ry, 0.152), Vec3::new(0.19, 0.038, 0.04), rib_col);
+    // Infection breaches the left shoulder of a torn pressure suit.
+    let rot = [0.31, 0.024, 0.015];
+    let bone = [1., 0.77, 0.44];
+    let suit = [0.17, 0.235, 0.29];
+    b.add_tapered_box((0., 0.), 0.68, 1.33, 0.36, 0.23, 0.52, 0.315, suit, cloth_mid);
+    b.add_beveled_bag(
+        Vec3::new(0., 1.302, -0.015),
+        Vec3::new(0.716, 0.218, 0.354),
+        Quat::from_rotation_z(0.125),
+        suit,
+    );
+    b.add_box(Vec3::new(0., 0.75, 0.), Vec3::new(0.422, 0.104, 0.272), [0.074; 3]);
+    for side in [-1., 1.] {
+        b.add_tapered_box(
+            (side * 0.171, 0.145),
+            0.816,
+            1.298,
+            0.09,
+            0.058,
+            0.14,
+            0.089,
+            cloth_dark,
+            suit,
+        );
+        for n in 0..3 {
+            let y = 1.03 + n as f32 * 0.085;
+            b.add_tapered_segment(
+                Vec3::new(side * 0.154, y + 0.06, 0.158),
+                Vec3::new(side * 0.022, y, 0.207),
+                0.024,
+                0.011,
+                5,
+                bone,
+                rib_col,
+                false,
+                true,
+            );
+        }
     }
-    // Tattered back jacket + hunched spine ridge (-Z)
-    b.add_box(Vec3::new(0.0, 1.06, -0.15), Vec3::new(0.44, 0.48, 0.055), cloth_dark);
-    for &ry in &[0.96_f32, 1.10, 1.24] {
-        b.add_box(Vec3::new(0.0, ry, -0.182), Vec3::new(0.075, 0.07, 0.045), skin_mid);
+    b.add_tapered_segment(
+        Vec3::new(0., 0.81, 0.127),
+        Vec3::new(0., 1.29, 0.148),
+        0.043,
+        0.09,
+        7,
+        rot,
+        [0.095, 0.009, 0.011],
+        true,
+        true,
+    );
+    for (x, h) in [(-0.28, 1.53), (-0.22, 1.44), (-0.18, 1.59), (-0.08, 1.48)] {
+        b.add_tapered_segment(
+            Vec3::new(x, 1.29, 0.),
+            Vec3::new(x * 1.36, h, -0.064),
+            0.079,
+            0.015,
+            5,
+            rot,
+            [1., 0.31, 0.031],
+            false,
+            true,
+        );
     }
-
-    // Part 1: Head (centered ~y=1.54, size ~0.32, slightly hunched brow)
     b.set_part(1);
-    // Neck stub tucked into torso top so forward lean never opens a gap
-    b.add_frustum((0.0, 0.01), 1.31, 1.43, 0.10, 0.095, 6, 0.0, cloth_mid, skin_mid, true, false);
-    // Main cranium (y: 1.40..1.70, ~0.30 wide/deep)
-    b.add_tapered_box((0.0, 0.02), 1.40, 1.70, 0.25, 0.27, 0.30, 0.31, skin_mid, skin_hi);
-    // Slightly hunched protruding brow ridge (+Z)
-    b.add_box(Vec3::new(0.0, 1.60, 0.165), Vec3::new(0.28, 0.06, 0.07), skin_hi);
-    // Recessed dark eye sockets beneath brow
-    b.add_box(Vec3::new(-0.075, 1.54, 0.162), Vec3::new(0.07, 0.048, 0.03), eye_col);
-    b.add_box(Vec3::new(0.075, 1.54, 0.162), Vec3::new(0.07, 0.048, 0.03), eye_col);
-    // Open gaunt lower jaw
-    b.add_box(Vec3::new(0.0, 1.425, 0.115), Vec3::new(0.19, 0.075, 0.12), cloth_mid);
-    // Crown/hair tuft silhouette
-    b.add_box(Vec3::new(0.0, 1.71, -0.01), Vec3::new(0.28, 0.055, 0.28), cloth_dark);
-
+    b.add_frustum((0., 0.041), 1.29, 1.49, 0.117, 0.082, 7, 0., rot, skin_mid, false, false);
+    b.add_frustum(
+        (0., 0.066),
+        1.412,
+        1.598,
+        0.106,
+        0.164,
+        10,
+        0.,
+        skin_mid,
+        skin_hi,
+        true,
+        false,
+    );
+    b.add_frustum(
+        (0., 0.066),
+        1.598,
+        1.713,
+        0.164,
+        0.083,
+        10,
+        0.,
+        skin_hi,
+        [0.52, 0.39, 0.32],
+        false,
+        true,
+    );
+    for s in [-1., 1.] {
+        b.add_beveled_bag(
+            Vec3::new(s * 0.067, 1.563, 0.199),
+            Vec3::new(0.136, 0.075, 0.064),
+            Quat::from_rotation_z(s * 0.225),
+            [0.023; 3],
+        );
+        b.add_box(
+            Vec3::new(s * 0.069, 1.563, 0.235),
+            Vec3::new(0.029, 0.028, 0.011),
+            [1., 0.61, 0.055],
+        );
+    }
+    b.add_tapered_box(
+        (0., 0.178),
+        1.372,
+        1.501,
+        0.105,
+        0.092,
+        0.163,
+        0.083,
+        rot,
+        [0.031, 0.004, 0.003],
+    );
+    b.add_beveled_bag(
+        Vec3::new(0.017, 1.374, 0.194),
+        Vec3::new(0.154, 0.059, 0.09),
+        Quat::from_rotation_z(0.199),
+        skin_mid,
+    );
+    for x in [-0.046, -0.015, 0.019, 0.054] {
+        b.add_tapered_segment(
+            Vec3::new(x, 1.51, 0.223),
+            Vec3::new(x, 1.477, 0.226),
+            0.016,
+            0.008,
+            4,
+            bone,
+            bone,
+            false,
+            true,
+        );
+    }
     // Part 2: Left Arm (shoulder pivot at (-0.34, 1.28, 0.0), extends down ~0.62 to y=0.66)
     // Part 3: Right Arm (shoulder pivot at (0.34, 1.28, 0.0), extends down ~0.62 to y=0.66)
     for (part_id, sx) in [(2_i8, -0.34_f32), (3_i8, 0.34_f32)] {
@@ -983,6 +1081,19 @@ fn build_zombie_unified() -> MeshData {
         b.add_tapered_box((sx, 0.0), 0.96, 1.24, 0.135, 0.135, 0.16, 0.16, cloth_mid, cloth_hi);
         // Forearm (y: 0.74..0.98)
         b.add_tapered_box((sx, 0.01), 0.74, 0.98, 0.11, 0.11, 0.13, 0.13, skin_mid, cloth_mid);
+        for x in [-0.043, 0.0, 0.043] {
+            b.add_tapered_segment(
+                Vec3::new(sx + x, 0.67, 0.04),
+                Vec3::new(sx + x * 1.24, 0.557, 0.083),
+                0.023,
+                0.008,
+                4,
+                rot,
+                bone,
+                false,
+                true,
+            );
+        }
         // Hand / claw (y: 0.65..0.76)
         b.add_tapered_box((sx, 0.02), 0.65, 0.76, 0.115, 0.135, 0.105, 0.11, boot_col, skin_mid);
     }
@@ -1258,38 +1369,146 @@ fn build_xenomorph_unified() -> MeshData {
 
     // Part 0: Torso (pelvis -> ribcage), slim and ribbed
     b.set_part(0);
-    b.add_tapered_segment(Vec3::new(0.0, 0.70, -0.04), Vec3::new(0.0, 1.00, 0.0), 0.13, 0.11, 6, chitin_dark, chitin_mid, true, false);
-    b.add_tapered_segment(Vec3::new(0.0, 0.98, 0.0), Vec3::new(0.0, 1.40, 0.04), 0.15, 0.22, 7, chitin_mid, chitin, false, true);
+    b.add_tapered_segment(
+        Vec3::new(0.0, 0.70, -0.04),
+        Vec3::new(0.0, 1.00, 0.0),
+        0.13,
+        0.11,
+        6,
+        chitin_dark,
+        chitin_mid,
+        true,
+        false,
+    );
+    b.add_tapered_segment(
+        Vec3::new(0.0, 0.98, 0.0),
+        Vec3::new(0.0, 1.40, 0.04),
+        0.15,
+        0.22,
+        7,
+        chitin_mid,
+        chitin,
+        false,
+        true,
+    );
     for (k, ry) in [1.06_f32, 1.16, 1.26].iter().enumerate() {
         let w = 0.17 + k as f32 * 0.025;
         b.add_beveled_bag(Vec3::new(0.0, *ry, 0.05), Vec3::new(w * 2.0, 0.05, 0.22), Quat::IDENTITY, rib);
     }
     // Shoulder yoke
-    b.add_beveled_bag(Vec3::new(0.0, 1.36, 0.03), Vec3::new(0.62, 0.10, 0.24), Quat::IDENTITY, chitin);
-    // Iconic dorsal tubes sweeping up and back from the shoulder blades
-    for (sx, tilt) in [(-0.13_f32, -0.12_f32), (0.13, 0.12), (-0.07, -0.05), (0.07, 0.05)] {
-        let root = Vec3::new(sx, 1.30, -0.12);
-        let tip = root + Vec3::new(tilt * 2.0, 0.34, -0.36);
-        b.add_tapered_segment(root, tip, 0.045, 0.028, 5, chitin_mid, chitin, false, true);
+    b.add_beveled_bag(
+        Vec3::new(0.0, 1.36, 0.03),
+        Vec3::new(0.62, 0.10, 0.24),
+        Quat::IDENTITY,
+        chitin,
+    );
+    // Fan of layered lateral fins. The upper vane is split down the center.
+    for s in [-1., 1.] {
+        for i in 0..3 {
+            let t = i as f32;
+            let root = Vec3::new(0.137 * s, 1.33 - 0.098 * t, -0.099);
+            let bend = root + Vec3::new(0.20 * s, 0.103, -0.17);
+            b.add_tapered_segment(root, bend, 0.082, 0.058, 5, chitin_dark, [0.11, 0.76, 0.69], false, false);
+            b.add_tapered_segment(
+                bend,
+                bend + Vec3::new(s * (0.17 - 0.04 * t), 0.18 - 0.075 * t, -0.17),
+                0.058,
+                0.004,
+                5,
+                [0.11, 0.76, 0.69],
+                chitin,
+                false,
+                true,
+            );
+            b.add_tapered_segment(
+                Vec3::new(0.165 * s, 1.33 - 0.1 * t, 0.09),
+                Vec3::new(0.012 * s, 1.22 - 0.1 * t, 0.218),
+                0.044,
+                0.018,
+                5,
+                chitin,
+                [0.22, 0.94, 0.75],
+                false,
+                true,
+            );
+        }
     }
-    // Spine ridge
-    for ry in [0.86_f32, 0.98, 1.10, 1.22] {
-        b.add_box(Vec3::new(0.0, ry, -0.13), Vec3::new(0.05, 0.06, 0.07), chitin_dark);
-    }
-
-    // Part 1: Head - elongated banana dome sweeping backwards
     b.set_part(1);
-    b.add_tapered_segment(Vec3::new(0.0, 1.36, 0.02), Vec3::new(0.0, 1.52, 0.10), 0.075, 0.07, 6, chitin_dark, chitin_mid, false, false);
-    // Snout / jaw (forward)
-    b.add_tapered_segment(Vec3::new(0.0, 1.55, 0.06), Vec3::new(0.0, 1.52, 0.42), 0.12, 0.065, 7, chitin_mid, chitin, true, true);
-    // Long smooth cranial dome (backward & up)
-    b.add_tapered_segment(Vec3::new(0.0, 1.57, 0.10), Vec3::new(0.0, 1.70, -0.18), 0.13, 0.12, 7, chitin, chitin, false, false);
-    b.add_tapered_segment(Vec3::new(0.0, 1.70, -0.18), Vec3::new(0.0, 1.80, -0.58), 0.12, 0.03, 7, chitin, chitin_mid, false, false);
-    // Lower jaw
-    b.add_tapered_segment(Vec3::new(0.0, 1.47, 0.08), Vec3::new(0.0, 1.45, 0.36), 0.06, 0.04, 5, chitin_dark, chitin_mid, false, true);
-    // Teeth
-    b.add_box(Vec3::new(0.0, 1.495, 0.38), Vec3::new(0.10, 0.035, 0.05), teeth);
-
+    b.add_tapered_segment(
+        Vec3::new(0., 1.33, 0.02),
+        Vec3::new(0., 1.581, 0.174),
+        0.079,
+        0.151,
+        7,
+        chitin_dark,
+        chitin_mid,
+        true,
+        true,
+    );
+    for s in [-1., 1.] {
+        let crest = Vec3::new(s * 0.191, 1.751, 0.096);
+        let cheek = Vec3::new(s * 0.108, 1.562, 0.236);
+        b.add_tapered_segment(cheek, crest, 0.114, 0.093, 6, chitin_mid, chitin, true, false);
+        b.add_tapered_segment(
+            crest,
+            Vec3::new(0.298 * s, 1.86, -0.186),
+            0.093,
+            0.008,
+            6,
+            chitin,
+            [0.16, 0.89, 0.79],
+            false,
+            true,
+        );
+        b.add_tapered_segment(
+            cheek,
+            Vec3::new(0.14 * s, 1.454, 0.38),
+            0.064,
+            0.042,
+            5,
+            chitin_mid,
+            chitin,
+            false,
+            true,
+        );
+        b.add_tapered_segment(
+            Vec3::new(0.14 * s, 1.454, 0.38),
+            Vec3::new(0.032 * s, 1.405, 0.455),
+            0.043,
+            0.004,
+            5,
+            chitin,
+            teeth,
+            false,
+            true,
+        );
+        for i in 0..3 {
+            let t = i as f32;
+            let eye = Vec3::new(s * (0.071 + 0.036 * t), 1.593 + 0.03 * t, 0.342 - 0.021 * t);
+            b.add_tapered_segment(
+                eye - Vec3::Z * 0.052,
+                eye,
+                0.026,
+                0.02,
+                6,
+                [0.02; 3],
+                [0.054, 1., 0.38],
+                false,
+                true,
+            );
+        }
+    }
+    b.add_tapered_segment(
+        Vec3::new(0., 1.566, 0.186),
+        Vec3::new(0., 1.497, 0.39),
+        0.093,
+        0.016,
+        5,
+        chitin_dark,
+        [0.46, 0.79, 0.57],
+        false,
+        true,
+    );
     // Parts 2/3: Arms - long skeletal limbs with three-finger claws
     for (part_id, sx) in [(2_i8, -0.30_f32), (3_i8, 0.30_f32)] {
         b.set_part(part_id);
@@ -1297,11 +1516,31 @@ fn build_xenomorph_unified() -> MeshData {
         let shoulder = Vec3::new(sx, 1.32, 0.04);
         let elbow = Vec3::new(sx + sgn * 0.06, 1.00, -0.02);
         let wrist = Vec3::new(sx + sgn * 0.04, 0.70, 0.04);
-        b.add_tapered_segment(shoulder + Vec3::Y * 0.05, elbow, 0.065, 0.045, 5, chitin, chitin_mid, true, false);
+        b.add_tapered_segment(
+            shoulder + Vec3::Y * 0.05,
+            elbow,
+            0.065,
+            0.045,
+            5,
+            chitin,
+            chitin_mid,
+            true,
+            false,
+        );
         b.add_tapered_segment(elbow, wrist, 0.045, 0.035, 5, chitin_mid, chitin_dark, false, false);
         for (fx, fz) in [(-0.035_f32, 0.03_f32), (0.0, 0.05), (0.035, 0.03)] {
             let base = wrist + Vec3::new(fx, 0.0, 0.0);
-            b.add_tapered_segment(base, base + Vec3::new(fx * 0.8, -0.18, fz + 0.05), 0.018, 0.004, 4, chitin_mid, rib, false, false);
+            b.add_tapered_segment(
+                base,
+                base + Vec3::new(fx * 0.8, -0.18, fz + 0.05),
+                0.018,
+                0.004,
+                4,
+                chitin_mid,
+                rib,
+                false,
+                false,
+            );
         }
     }
 
@@ -1317,7 +1556,17 @@ fn build_xenomorph_unified() -> MeshData {
         b.add_tapered_segment(knee, ankle, 0.055, 0.04, 5, chitin, chitin_mid, true, false);
         b.add_tapered_segment(ankle, toe, 0.045, 0.02, 5, chitin_mid, chitin_dark, true, false);
         // Heel spur
-        b.add_tapered_segment(ankle, ankle + Vec3::new(0.0, 0.05, -0.12), 0.03, 0.005, 4, chitin_dark, chitin_dark, false, false);
+        b.add_tapered_segment(
+            ankle,
+            ankle + Vec3::new(0.0, 0.05, -0.12),
+            0.03,
+            0.005,
+            4,
+            chitin_dark,
+            chitin_dark,
+            false,
+            false,
+        );
     }
 
     // Part 6: Tail root segment (vertebral, tapering)
@@ -1330,7 +1579,11 @@ fn build_xenomorph_unified() -> MeshData {
     ];
     for w in tail_pts.windows(2) {
         b.add_tapered_segment(w[0].0, w[1].0, w[0].1, w[1].1, 6, chitin_mid, chitin, false, false);
-        b.add_box(w[0].0 + Vec3::new(0.0, w[0].1 * 0.9, 0.0), Vec3::new(0.03, 0.05, 0.08), chitin_dark);
+        b.add_box(
+            w[0].0 + Vec3::new(0.0, w[0].1 * 0.9, 0.0),
+            Vec3::new(0.03, 0.05, 0.08),
+            chitin_dark,
+        );
     }
 
     // Part 7: Tail tip segment + blade spike
@@ -1346,7 +1599,17 @@ fn build_xenomorph_unified() -> MeshData {
     }
     // Flat blade
     let blade_root = Vec3::new(0.0, 1.08, -2.10);
-    b.add_tapered_segment(blade_root, blade_root + Vec3::new(0.0, 0.10, -0.32), 0.06, 0.0, 4, rib, rib, true, false);
+    b.add_tapered_segment(
+        blade_root,
+        blade_root + Vec3::new(0.0, 0.10, -0.32),
+        0.06,
+        0.0,
+        4,
+        rib,
+        rib,
+        true,
+        false,
+    );
 
     b.finish()
 }

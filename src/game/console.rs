@@ -42,6 +42,7 @@ commands (one per line, '#' comments):
   tp X Z                       teleport the player
   gold N | weapon 1-5          economy / unlock + equip weapon
   allies N                     hire N allied soldiers next to the player
+  lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
   select all|none | order X Z | follow   RTS squad commands
   menu open|close | restart | quit";
@@ -355,6 +356,7 @@ impl DebugConsole {
                     game.allies.spawn_near(game.player.position, &game.world);
                 }
             }
+            "lineup" => game.zombies.lineup(game.player.position),
             "spawn" => {
                 let n = num(1).unwrap_or(5.0) as u32;
                 game.zombies.debug_spawn(n, &game.world, game.player.position);

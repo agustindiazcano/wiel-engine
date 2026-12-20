@@ -250,8 +250,10 @@ impl ZombieManager {
         let fwd = Vec3::new(sin, 0.0, cos);
         let right = Vec3::new(cos, 0.0, -sin);
         let scale = self.scale[i];
-        let target = Vec3::new(x, terrain_height(x, z) + scale, z);
-        Some((target + (fwd * 1.75 + right * 1.45 + Vec3::Y * 0.38) * scale, target))
+        let runner = self.map_id == MapId::AlienHive && self.kind[i] == ZombieKind::Runner;
+        let height = if runner { 0.61 } else { 1.04 };
+        let target = Vec3::new(x, terrain_height(x, z) + height * scale, z);
+        Some((target + (fwd * 2.05 + right * 1.16 + Vec3::Y * 0.38) * scale, target))
     }
 
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
@@ -343,6 +345,20 @@ impl ZombieManager {
             },
         };
 
+        self.spawn_kind(pos, player_pos, kind, &mut rng);
+    }
+
+    /// Sandbox lineup on the open approach to the player. Use the normal instance path.
+    pub fn lineup(&mut self, player: Vec2) {
+        use rand::{SeedableRng, rngs::StdRng};
+        let mut rng = StdRng::seed_from_u64(426);
+        for (i, kind) in [ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior].into_iter().enumerate() {
+            let pos = player + Vec2::new(i as f32 * 3.0 - 4.5, 5.0);
+            self.spawn_kind(pos, player, kind, &mut rng);
+        }
+    }
+
+    fn spawn_kind(&mut self, pos: Vec2, player_pos: Vec2, kind: ZombieKind, rng: &mut impl Rng) {
         let hp_scale = 1.0 + (self.wave.saturating_sub(1) as f32) * 0.08;
         let (hp, speed, radius, damage, scale) = match (self.map_id, kind) {
             (MapId::AlienHive, ZombieKind::Shambler) => (

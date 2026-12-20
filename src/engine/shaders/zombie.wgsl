@@ -259,6 +259,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         + flash_color * (hit_flash * 0.45);
 
     // Atmospheric distance fog
+    // Saturated vertex accents mark bioluminescent tissue.
+    lit = lit + vec3<f32>(1.4, 0.21, 0.018) * max(in.vert_color.r - in.vert_color.b - 0.73, 0.0);
     lit = mix(lit, scene.fog_color.rgb, fog_t);
 
     // Subtle filmic tone mapping

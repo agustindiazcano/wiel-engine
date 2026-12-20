@@ -7,11 +7,15 @@ cam pose 1.1 1.55 1.95 0 1.05 0
 screenshot sandbox/out/marine.png
 cam pose -1.45 1.41 1.45 0 1.22 0.22
 screenshot sandbox/out/patrol.png
-spawn 6
+lineup
 cam hostile 0
 screenshot sandbox/out/infected.png
 cam hostile 1
 screenshot sandbox/out/infected2.png
+cam hostile 2
+screenshot sandbox/out/infected3.png
+cam hostile 3
+screenshot sandbox/out/infected4.png
 cam pose 4 3 13 8 1 8
 screenshot sandbox/out/bunker.png
 map lv426
@@ -22,13 +26,17 @@ stats
 freeze on
 cam pose 2 2 -4 0 1 -8.7
 screenshot sandbox/out/landing.png
-spawn 8
+cam pose 1.45 1.54 -7.2 0.48 1.15 -8.88
+screenshot sandbox/out/ally.png
+lineup
 cam hostile 0
 screenshot sandbox/out/hunter.png
 cam hostile 1
 screenshot sandbox/out/hunter2.png
 cam hostile 2
 screenshot sandbox/out/hunter3.png
+cam hostile 3
+screenshot sandbox/out/hunter4.png
 cam pose 0 5 2 0 1 14
 screenshot sandbox/out/hive.png
 cam free
