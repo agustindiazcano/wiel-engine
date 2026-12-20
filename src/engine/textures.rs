@@ -1,16 +1,16 @@
 use crate::engine::types::{MAT_CLOTH, MAT_STONE, MAT_TERRAIN, MAT_WOOD};
 
 const TEX_SIZE: usize = 256;
-const LAYER_COUNT: usize = 4;
+const LAYER_COUNT: usize = 5;
 /// Full mip chain 256 -> 1 (9 levels). Without mips, minified samples alias into moire/noise.
 const MIP_LEVELS: u32 = 9;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 ///
-/// - `albedo_roughness_view`: `Rgba8Unorm` D2Array (4 layers):
+/// - `albedo_roughness_view`: `Rgba8Unorm` D2Array (5 layers):
 ///   `rgb` = albedo detail modulation encoded around `0.5` (`mod = tex.rgb * 2.0`),
 ///   `a`   = linear roughness (`0.0..1.0`).
-/// - `normal_height_view`: `Rgba8Unorm` D2Array (4 layers):
+/// - `normal_height_view`: `Rgba8Unorm` D2Array (5 layers):
 ///   `rg`  = tangent-space normal XY (`* 0.5 + 0.5`),
 ///   `b`   = cavity ambient occlusion (`0.0..1.0`),
 ///   `a`   = tileable relief height map (`0.0..1.0`) used for Parallax Occlusion Mapping.
@@ -47,7 +47,11 @@ impl ProceduralTextures {
                 }
                 MAT_CLOTH => {
                     build_cloth(&mut height, &mut ar_layer);
-                    2.2
+                    0.82
+                }
+                4 => {
+                    build_chitin(&mut height, &mut ar_layer);
+                    1.12
                 }
                 _ => {
                     build_stone(&mut height, &mut ar_layer);
@@ -293,7 +297,9 @@ fn build_terrain(height: &mut [f32], ar: &mut [[f32; 4]]) {
             b += pebbles * 0.06;
 
             // Darken damp mud puddles slightly for wet-soil contrast.
-            let wet_dark = lerp(1.0, 0.74, puddle);
+            let fracture = 1.0 - smoothstep(0.0, 0.026, (micro_n + macro_n * 0.25 - 0.53).abs());
+            h = (h - 0.098 * fracture).max(0.0);
+            let wet_dark = lerp(1.0, 0.74, puddle) * (1.0 - 0.32 * fracture);
             r = (r * wet_dark).clamp(0.60, 1.15);
             g = (g * wet_dark).clamp(0.60, 1.15);
             b = (b * wet_dark).clamp(0.60, 1.15);
@@ -449,15 +455,17 @@ fn build_cloth(height: &mut [f32], ar: &mut [[f32; 4]]) {
             // Subtle ripstop reinforcement grid every 8 threads.
             let rip_x = ((cell_x & 7) == 0) as u32 as f32;
             let rip_y = ((cell_y & 7) == 0) as u32 as f32;
-            let ripstop = rip_x.max(rip_y) * 0.14;
+            let ripstop = rip_x.max(rip_y) * 0.046;
 
             let organic = tile_fbm(u, v, 8, 3, 409);
             let fiber = tile_noise(u, v, 64, 431);
 
-            let h = (0.36 + weave * 0.34 + ripstop + (organic - 0.5) * 0.16 + (fiber - 0.5) * 0.08)
+            let h = (0.48 + weave * 0.094 + ripstop + (organic - 0.5) * 0.16 + (fiber - 0.5) * 0.08)
                 .clamp(0.0, 1.0);
 
-            let tone = lerp(0.84, 1.08, organic) * lerp(0.90, 1.07, weave + ripstop * 0.4);
+            // Broken digital dye over a subdued ripstop weave.
+            let dye = tile_noise((u * 32.0).floor() / 32.0, (v * 32.0).floor() / 32.0, 8, 711);
+            let tone = lerp(0.76, 1.04, smoothstep(0.39, 0.53, dye)) * lerp(0.96, 1.03, weave + ripstop);
             let r = (tone * 1.00).clamp(0.70, 1.14);
             let g = (tone * 1.00).clamp(0.70, 1.14);
             let b = (tone * 0.98).clamp(0.68, 1.12);
@@ -518,5 +526,19 @@ fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, level0: Vec<u8>) {
         }
         data = next;
         size = half;
+    }
+}
+
+/// Tileable lacquer plates with thin mineral seams for the hunter shader.
+fn build_chitin(height: &mut [f32], ar: &mut [[f32; 4]]) {
+    for (i, h) in height.iter_mut().enumerate() {
+        let u = (i % TEX_SIZE) as f32 / TEX_SIZE as f32;
+        let v = (i / TEX_SIZE) as f32 / TEX_SIZE as f32;
+        let grain = tile_noise(u, v, 32, 123);
+        let flow = tile_noise(u, v, 4, 97);
+        let band = (std::f32::consts::TAU * (9.0 * v + 2.0 * u + flow * 1.3)).cos();
+        let seam = smoothstep(0.63, 0.99, band);
+        *h = 0.51 + grain * 0.08 - seam * 0.105;
+        ar[i] = [0.79 - seam * 0.38, 0.92 - seam * 0.25, 0.95 - seam * 0.16, 0.21 + seam * 0.47];
     }
 }

@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 use glam::{Vec2, Vec3};
 
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, MapId, RenderStats, TimeOfDay};
+use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
 use crate::game::Game;
 
@@ -25,6 +25,7 @@ commands (one per line, '#' comments):
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
+  cam prop crate|spire|egg|tree N   frame map prop N (zero-based)
   cam hostile N                frame live hostile N (zero-based)
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
@@ -260,6 +261,25 @@ impl DebugConsole {
                 Some("fps") => {
                     if !game.camera.is_fps() {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
+                    }
+                }
+                Some("prop") => {
+                    let kind = match parts.get(2).copied() {
+                        Some("crate") => MeshId::Crate,
+                        Some("spire") => MeshId::AlienHiveSpire,
+                        Some("egg") => MeshId::AlienEgg,
+                        Some("tree") => MeshId::Tree,
+                        _ => {
+                            println!("[console] unknown prop");
+                            return false;
+                        }
+                    };
+                    let index = parts.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if let Some(p) = game.world.props.iter().filter(|p| p.mesh == kind).nth(index) {
+                        let eye = p.center + Vec3::new(0.87, 0.40, 1.43) * p.radius;
+                        game.camera.cinematic = Some((eye, p.center));
+                    } else {
+                        println!("[console] no such prop");
                     }
                 }
                 Some("hostile") => {

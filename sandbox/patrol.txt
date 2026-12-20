@@ -18,6 +18,10 @@ cam hostile 3
 screenshot sandbox/out/infected4.png
 cam pose 4 3 13 8 1 8
 screenshot sandbox/out/bunker.png
+cam prop crate 0
+screenshot sandbox/out/cargo.png
+cam prop tree 0
+screenshot sandbox/out/ash.png
 map lv426
 skip
 freeze off
@@ -39,6 +43,10 @@ cam hostile 3
 screenshot sandbox/out/hunter4.png
 cam pose 0 5 2 0 1 14
 screenshot sandbox/out/hive.png
+cam prop egg 0
+screenshot sandbox/out/egg.png
+cam prop spire 0
+screenshot sandbox/out/spire.png
 cam free
 cam tactical
 freeze off

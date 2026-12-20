@@ -436,7 +436,7 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_cylinder(), MAT_PLAIN),        // 2 painted metal barrels
         tag_material(build_tree(), MAT_WOOD),             // 3
         tag_material(build_sandbag(), MAT_CLOTH),         // 4 burlap
-        tag_material(build_crate(), MAT_WOOD),            // 5
+        tag_material(build_crate(), MAT_PLAIN),            // 5
         tag_material(build_ruin_wall(), MAT_STONE),       // 6
         tag_material(patrol::body(), MAT_PLAIN),   // 7
         tag_material(patrol::helmet(), MAT_PLAIN),   // 8 helmet shell
@@ -469,11 +469,11 @@ type TerrainPalette = [[f32; 3]; 5];
 
 fn build_terrain() -> MeshData {
     build_terrain_palette([
-        srgb(0.32, 0.36, 0.21),
-        srgb(0.42, 0.40, 0.24),
+        srgb(0.22, 0.256, 0.26),
+        srgb(0.38, 0.32, 0.26),
         srgb(0.41, 0.34, 0.23),
         srgb(0.26, 0.22, 0.16),
-        srgb(0.25, 0.30, 0.17),
+        srgb(0.21, 0.22, 0.23),
     ])
 }
 
@@ -593,29 +593,22 @@ fn build_cylinder() -> MeshData {
     b.finish()
 }
 
-/// 3: Low-poly stylized pine/tactical tree (origin at base y=0, total height ~5.5m).
+/// 3: Burnt windbreak, reusing the tree collider.
 fn build_tree() -> MeshData {
     let mut b = MeshBuilder::new();
-    let bark_dark = srgb(0.24, 0.16, 0.10);
-    let bark_mid = srgb(0.35, 0.24, 0.14);
-
-    // Root flare
-    b.add_frustum((0.0, 0.0), 0.0, 0.42, 0.36, 0.24, 7, 0.2, bark_dark, bark_mid, false, false);
-    // Main tapered trunk
-    b.add_frustum((0.0, 0.0), 0.38, 2.25, 0.24, 0.11, 7, 0.2, bark_mid, bark_dark, false, true);
-
-    // 3 stacked dark-olive foliage tiers
-    let f1_bot = srgb(0.16, 0.24, 0.12);
-    let f1_top = srgb(0.26, 0.36, 0.18);
-    let f2_bot = srgb(0.18, 0.27, 0.13);
-    let f2_top = srgb(0.30, 0.40, 0.20);
-    let f3_bot = srgb(0.22, 0.31, 0.15);
-    let f3_top = srgb(0.36, 0.46, 0.23);
-
-    b.add_frustum((0.0, 0.0), 1.45, 3.30, 1.65, 0.0, 9, 0.0, f1_bot, f1_top, true, false);
-    b.add_frustum((0.0, 0.0), 2.55, 4.40, 1.32, 0.0, 8, 0.39, f2_bot, f2_top, true, false);
-    b.add_frustum((0.0, 0.0), 3.60, 5.50, 0.90, 0.0, 7, 0.18, f3_bot, f3_top, true, false);
-
+    let bark = [0.068, 0.049, 0.041];
+    let ash = [0.21, 0.18, 0.15];
+    b.add_frustum((0., 0.), 0., 0.48, 0.36, 0.221, 7, 0., bark, ash, true, false);
+    b.add_frustum((0., 0.), 0.48, 5.43, 0.221, 0.037, 7, 0., ash, bark, false, true);
+    for i in 0..9 {
+        let t = i as f32;
+        let a = t * 2.4;
+        let d = Vec3::new(a.sin(), 0., a.cos());
+        let root = Vec3::Y * (1.33 + t * 0.363);
+        let bend = root + d * (0.84 - 0.054 * t) + Vec3::Y * 0.34;
+        b.add_tapered_segment(root, bend, 0.116 - 0.007 * t, 0.052, 5, bark, ash, false, false);
+        b.add_tapered_segment(bend, bend + d * 0.268 + Vec3::Y * 0.54, 0.054, 0.018, 5, ash, bark, false, true);
+    }
     b.finish()
 }
 
@@ -665,60 +658,77 @@ fn build_sandbag() -> MeshData {
     b.finish()
 }
 
-/// 5: Military supply crate (1.4m x 1.2m x 1.4m, origin at base y=0).
+/// 5: Quarantine cargo module. Latches face all four approaches.
 fn build_crate() -> MeshData {
     let mut b = MeshBuilder::new();
-    let wood_base = srgb(0.45, 0.34, 0.20);
-    let wood_alt = srgb(0.39, 0.29, 0.17);
-    let wood_brace = srgb(0.51, 0.39, 0.23);
-    let iron = srgb(0.20, 0.21, 0.22);
-
-    // Inner recessed wood core
-    b.add_box_ao(Vec3::new(0.0, 0.60, 0.0), Vec3::new(1.26, 1.06, 1.26), wood_base, 1.05, 0.76);
-
-    // Horizontal wood slat accents on top/sides for crisp plank look
-    for i in 0..3 {
-        let y = 0.32 + i as f32 * 0.28;
-        b.add_box(Vec3::new(0.0, y, 0.0), Vec3::new(1.28, 0.06, 1.28), wood_alt);
+    let metal = [0.102, 0.154, 0.17];
+    let rubber = [0.028, 0.037, 0.043];
+    let amber = [0.98, 0.349, 0.049];
+    b.add_tapered_box((0., 0.), 0.03, 1.18, 1.19, 1.19, 1.24, 1.24, rubber, metal);
+    for y in [0.107, 1.073] {
+        b.add_box(Vec3::new(0., y, 0.), Vec3::new(1.359, 0.156, 1.359), rubber);
     }
-
-    // Diagonal bracing slats on all 4 vertical faces
-    let diag_rot = Quat::from_rotation_z(0.66);
-    let diag_len = 1.32;
-    let face_off = 0.645;
-    for side in 0..4 {
-        let yaw = side as f32 * std::f32::consts::FRAC_PI_2;
-        let q = Quat::from_rotation_y(yaw);
-        let pos = q * Vec3::new(0.0, 0.60, face_off);
-        b.add_box_transformed(pos, Vec3::new(diag_len, 0.12, 0.05), q * diag_rot, wood_brace, 1.06, 0.85);
-    }
-
-    // Top recessed lid slats
-    for z in [-0.36_f32, 0.0, 0.36] {
-        b.add_box(Vec3::new(0.0, 1.15, z), Vec3::new(1.24, 0.05, 0.28), wood_alt);
-    }
-
-    // Dark iron edge framing: 4 vertical corner posts
-    let post = 0.12;
-    let px = 0.70 - post * 0.5;
-    let pz = 0.70 - post * 0.5;
-    for &sx in &[-1.0_f32, 1.0] {
-        for &sz in &[-1.0_f32, 1.0] {
-            b.add_box(Vec3::new(sx * px, 0.60, sz * pz), Vec3::new(post, 1.20, post), iron);
+    for i in 0..4 {
+        let q = Quat::from_rotation_y(i as f32 * std::f32::consts::FRAC_PI_2);
+        let mut panel = |x, y, z, w, h, d, c| b.add_box_transformed(q * Vec3::new(x, y, z), Vec3::new(w, h, d), q, c, 1., 0.82);
+        panel(0., 0.583, 0.61, 0.902, 0.68, 0.052, metal);
+        panel(0., 0.728, 0.644, 0.69, 0.149, 0.024, amber);
+        for x in [-0.514, 0.514] {
+            panel(x, 0.591, 0.63, 0.124, 1.18, 0.124, metal);
+            panel(x, 0.948, 0.653, 0.134, 0.219, 0.078, amber);
+        }
+        for y in [0.356, 0.448, 0.54] {
+            panel(0., y, 0.642, 0.544, 0.04, 0.021, rubber);
         }
     }
-
-    // Iron top and bottom perimeter rails
-    for &ry in &[0.06_f32, 1.14] {
-        for &sz in &[-1.0_f32, 1.0] {
-            b.add_box(Vec3::new(0.0, ry, sz * pz), Vec3::new(1.40, 0.12, post), iron);
-        }
-        for &sx in &[-1.0_f32, 1.0] {
-            b.add_box(Vec3::new(sx * px, ry, 0.0), Vec3::new(post, 0.12, 1.40), iron);
-        }
+    for x in [-0.51, 0.51] {
+        b.add_box(Vec3::new(x, 1.158, 0.), Vec3::new(0.129, 0.08, 1.315), amber);
     }
-
     b.finish()
+}
+fn bay(b: &mut MeshBuilder) {
+    let graphite = [0.039, 0.065, 0.082];
+    b.add_box(Vec3::new(0., 2.603, -5.018), Vec3::new(3.41, 2.34, 0.06), graphite);
+    for i in 0..8 {
+        let t = i as f32;
+        b.add_box(
+            Vec3::new(0., 1.57 + t * 0.28, -5.066),
+            Vec3::new(3.113, 0.238, 0.068),
+            [0.11, 0.16, 0.18],
+        );
+        b.add_box(
+            Vec3::new(0., 0.11 + t * 0.178, -7.46 + t * 0.33),
+            Vec3::new(3.25, 0.043, 0.071),
+            graphite,
+        );
+    }
+    for x in [-1.62, 1.62] {
+        b.add_box(Vec3::new(x, 2.59, -5.16), Vec3::new(0.216, 2.51, 0.29), [0.24, 0.32, 0.36]);
+        for y in [1.77, 2.25, 3.35] {
+            b.add_box(Vec3::new(x, y, -5.32), Vec3::new(0.159, 0.234, 0.05), [1., 0.26, 0.018]);
+        }
+    }
+    b.add_box(Vec3::new(0., 3.67, -5.157), Vec3::new(2.54, 0.113, 0.1), [0.29, 0.91, 1.]);
+}
+fn fan(b: &mut MeshBuilder) {
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.;
+        let dir = Vec3::new(a.cos(), 0., a.sin());
+        let knee = dir * 1.46 + Vec3::Y * 4.08;
+        let tip = dir * 2.05 + Vec3::Y * 5.56;
+        b.add_tapered_segment(
+            dir * 0.39 + Vec3::Y * 2.48,
+            knee,
+            0.316,
+            0.162,
+            6,
+            [0.07, 0.178, 0.212],
+            [0.122, 0.88, 0.729],
+            false,
+            false,
+        );
+        b.add_tapered_segment(knee, tip, 0.162, 0.014, 6, [0.122, 0.88, 0.729], [0.08, 0.129, 0.157], false, true);
+    }
 }
 
 /// 6: Broken concrete/brick tactical cover wall (~4.0m wide, ~2.4m tall, ~0.6m deep, origin y=0).
@@ -1119,9 +1129,9 @@ fn build_zombie_unified() -> MeshData {
 /// Rear loading ramp opens at -Z. Neutral grey palette so instance tint drives the livery.
 fn build_dropship() -> MeshData {
     let mut b = MeshBuilder::new();
-    let hull = [0.62, 0.64, 0.60];
-    let hull_dark = [0.40, 0.42, 0.40];
-    let hull_hi = [0.78, 0.80, 0.76];
+    let hull = [0.155, 0.203, 0.218];
+    let hull_dark = [0.078, 0.104, 0.109];
+    let hull_hi = [0.282, 0.319, 0.337];
     let glass = [0.10, 0.16, 0.20];
     let engine = [0.30, 0.31, 0.32];
     let glow = [1.0, 0.62, 0.25];
@@ -1244,8 +1254,7 @@ fn build_dropship() -> MeshData {
         Vec3::new(0.0, 0.88, -0.47),
     );
     b.add_box(Vec3::new(0.0, 0.7, -6.3), Vec3::new(3.4, 0.1, 0.1), stripe);
-    // Interior bay lighting visible through the open ramp
-    b.add_box(Vec3::new(0.0, 3.6, -4.9), Vec3::new(2.6, 0.12, 0.2), [1.0, 0.95, 0.80]);
+    bay(&mut b);
 
     // Landing gear struts + pads
     for (gx, gz) in [(-1.6_f32, 3.0_f32), (1.6, 3.0), (-1.7, -3.6), (1.7, -3.6)] {
@@ -1294,6 +1303,7 @@ fn build_hive_spire() -> MeshData {
         r_prev = r;
     }
 
+    fan(&mut b);
     // Buttress roots flaring into the ground
     for k in 0..5 {
         let a = k as f32 / 5.0 * std::f32::consts::TAU + 0.3;
@@ -1317,9 +1327,9 @@ fn build_hive_spire() -> MeshData {
 /// 16: Leathery alien egg (~1m tall) with a four-petal crown.
 fn build_alien_egg() -> MeshData {
     let mut b = MeshBuilder::new();
-    let shell = [0.62, 0.56, 0.42];
+    let shell = [0.19, 0.26, 0.31];
     let shell_dark = [0.40, 0.34, 0.26];
-    let vein = [0.30, 0.40, 0.22];
+    let vein = [0.12, 0.96, 0.72];
     let inner = [0.55, 0.85, 0.30];
 
     // Ovoid body via stacked frustums
@@ -1345,8 +1355,8 @@ fn build_alien_egg() -> MeshData {
         b.add_tapered_segment(d * 0.16 + Vec3::Y * 0.94, d * 0.05 + Vec3::Y * 1.07, 0.09, 0.02, 4, shell, shell, false, false);
     }
     // Surface veins
-    for k in 0..3 {
-        let a = k as f32 / 3.0 * std::f32::consts::TAU;
+    for k in 0..6 {
+        let a = k as f32 / 6.0 * std::f32::consts::TAU;
         let d = Vec3::new(a.cos(), 0.0, a.sin());
         b.add_tapered_segment(d * 0.40 + Vec3::Y * 0.30, d * 0.36 + Vec3::Y * 0.78, 0.035, 0.03, 4, vein, vein, false, false);
     }
@@ -1612,4 +1622,31 @@ fn build_xenomorph_unified() -> MeshData {
     );
 
     b.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn procedural_meshes_fit_renderer_and_rigs() {
+        let meshes = build_all_meshes();
+        assert_eq!(meshes.len(), MeshId::ALL_COUNT);
+        for mesh in &meshes {
+            assert!(!mesh.indices.is_empty());
+            assert_eq!(mesh.indices.len() % 3, 0);
+            assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
+            for v in &mesh.vertices {
+                assert!(v.position.iter().all(|x| x.is_finite()));
+                assert!(v.color[3] <= MAT_PLAIN);
+            }
+        }
+        for (id, parts) in [(MeshId::ZombieUnified, 6), (MeshId::XenomorphUnified, 8)] {
+            let verts = &meshes[id as usize].vertices;
+            assert!(verts.iter().all(|v| (0..parts).contains(&v.normal[3])));
+            for part in 0..parts {
+                assert!(verts.iter().any(|v| v.normal[3] == part));
+            }
+        }
+    }
 }
