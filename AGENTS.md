@@ -1,5 +1,9 @@
 # AGENTS.md — Toaster Engine 3D
 
+## Protocolo Obligatorio de Inicio y Cierre de Sesión
+1. **Al iniciar CUALQUIER sesión**: leer obligatoriamente [PENDING.md](PENDING.md) y [LASTCONTEXT.md](LASTCONTEXT.md) antes de planificar o tocar código, para retomar el contexto exacto y las tareas pendientes.
+2. **Al cerrar un hito o sesión**: actualizar [PENDING.md](PENDING.md) (tildando lo completado y agregando nuevos pendientes) y [LASTCONTEXT.md](LASTCONTEXT.md) (resumiendo el último estado, commits y siguiente paso inmediato).
+
 ## Contexto del Proyecto
 **Toaster Engine 3D** (`toaster_engine`) es un motor gráfico 3D construido **desde cero en Rust + WGSL (`wgpu`)**, diseñado con una premisa clara:
 - **Velocidad Top 1% en PCs de bajos recursos ("tostadoras")** aprovechando el hardware al límite (Data-Oriented Design, cache locality, SIMD, mínimo bandwidth PCIe/VRAM y compilación agresiva a código máquina nativo).
