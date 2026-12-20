@@ -1,6 +1,8 @@
 use glam::{Quat, Vec3};
 
-use crate::engine::types::{MeshData, MeshId, Vertex};
+use crate::engine::types::{
+    MeshData, MeshId, Vertex, MAT_CLOTH, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
+};
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
 /// Nearly flat (`~0.0`) inside radius 16m around the origin so the central combat
@@ -417,22 +419,29 @@ impl MeshBuilder {
 }
 
 /// Builds all 14 built-in procedural meshes in exact `MeshId` enum order.
+fn tag_material(mut mesh: MeshData, mat_id: u8) -> MeshData {
+    for v in &mut mesh.vertices {
+        v.color[3] = mat_id;
+    }
+    mesh
+}
+
 pub fn build_all_meshes() -> Vec<MeshData> {
     let meshes = vec![
-        build_terrain(),        // 0
-        build_box(),            // 1
-        build_cylinder(),       // 2
-        build_tree(),           // 3
-        build_sandbag(),        // 4
-        build_crate(),          // 5
-        build_ruin_wall(),      // 6
-        build_humanoid_body(),  // 7
-        build_humanoid_head(),  // 8
-        build_humanoid_limb(),  // 9
-        build_weapon_rifle(),   // 10
-        build_tracer(),         // 11
-        build_particle(),       // 12
-        build_zombie_unified(), // 13
+        tag_material(build_terrain(), MAT_TERRAIN),       // 0
+        tag_material(build_box(), MAT_STONE),             // 1
+        tag_material(build_cylinder(), MAT_STONE),        // 2
+        tag_material(build_tree(), MAT_WOOD),             // 3
+        tag_material(build_sandbag(), MAT_STONE),         // 4
+        tag_material(build_crate(), MAT_WOOD),            // 5
+        tag_material(build_ruin_wall(), MAT_STONE),       // 6
+        tag_material(build_humanoid_body(), MAT_CLOTH),   // 7
+        tag_material(build_humanoid_head(), MAT_CLOTH),   // 8
+        tag_material(build_humanoid_limb(), MAT_CLOTH),   // 9
+        tag_material(build_weapon_rifle(), MAT_WOOD),     // 10
+        tag_material(build_tracer(), MAT_CLOTH),          // 11
+        tag_material(build_particle(), MAT_STONE),        // 12
+        tag_material(build_zombie_unified(), MAT_CLOTH),  // 13
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes

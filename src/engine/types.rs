@@ -1,5 +1,74 @@
 use bytemuck::{Pod, Zeroable};
 
+/// Rendering quality preset switchable live from the Escape menu.
+/// `Toaster` is the default ultra-fast bare-metal path; `Photoreal` enables
+/// procedural PBR textures, Parallax Occlusion Mapping (POM), GGX lighting, and HDR Bloom.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum GraphicsMode {
+    #[default]
+    Toaster = 0,
+    Photoreal = 1,
+}
+
+impl GraphicsMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Toaster => Self::Photoreal,
+            Self::Photoreal => Self::Toaster,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Toaster => "TOASTER (OPTIMAL)",
+            Self::Photoreal => "PHOTOREAL (EXPERIMENTAL)",
+        }
+    }
+}
+
+/// Time-of-day atmospheric lighting preset switchable live from the Escape menu.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum TimeOfDay {
+    #[default]
+    Day = 0,
+    Sunset = 1,
+    Night = 2,
+}
+
+impl TimeOfDay {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Day => Self::Sunset,
+            Self::Sunset => Self::Night,
+            Self::Night => Self::Day,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Day => Self::Night,
+            Self::Sunset => Self::Day,
+            Self::Night => Self::Sunset,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Day => "DAY",
+            Self::Sunset => "SUNSET",
+            Self::Night => "NIGHT",
+        }
+    }
+}
+
+/// Procedural PBR material layer index encoded in `Vertex.color[3]`.
+pub const MAT_TERRAIN: u8 = 0;
+pub const MAT_STONE: u8 = 1;
+pub const MAT_WOOD: u8 = 2;
+pub const MAT_CLOTH: u8 = 3;
+
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
 #[repr(C)]
@@ -7,7 +76,7 @@ use bytemuck::{Pod, Zeroable};
 pub struct Vertex {
     pub position: [f32; 3], // 12 bytes -> @location(0) Float32x3
     pub normal: [i8; 4],    // 4 bytes  -> @location(1) Snorm8x4 (xyz = normal, w = part_id)
-    pub color: [u8; 4],     // 4 bytes  -> @location(2) Unorm8x4 (rgb = linear color, a = 255)
+    pub color: [u8; 4],     // 4 bytes  -> @location(2) Unorm8x4 (rgb = linear color, a = material_id / 255)
 }
 
 const _: () = assert!(std::mem::size_of::<Vertex>() == 20);
@@ -21,11 +90,22 @@ impl Vertex {
 
     #[inline]
     pub fn pack(pos: [f32; 3], normal: [f32; 3], color: [f32; 3]) -> Self {
-        Self::pack_with_part(pos, normal, color, 0)
+        Self::pack_full(pos, normal, color, 0, MAT_STONE)
     }
 
     #[inline]
     pub fn pack_with_part(pos: [f32; 3], normal: [f32; 3], color: [f32; 3], part_id: i8) -> Self {
+        Self::pack_full(pos, normal, color, part_id, MAT_CLOTH)
+    }
+
+    #[inline]
+    pub fn pack_full(
+        pos: [f32; 3],
+        normal: [f32; 3],
+        color: [f32; 3],
+        part_id: i8,
+        material_id: u8,
+    ) -> Self {
         let pack_snorm = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
         let pack_unorm = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Self {
@@ -40,7 +120,7 @@ impl Vertex {
                 pack_unorm(color[0]),
                 pack_unorm(color[1]),
                 pack_unorm(color[2]),
-                255,
+                material_id,
             ],
         }
     }
@@ -81,14 +161,13 @@ impl InstanceRaw {
     }
 }
 
-/// Per-instance GPU data for unified GPU-animated zombies.
-/// Compact 32 bytes per zombie.
+/// Compact 32-byte GPU-animated zombie instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ZombieInstanceRaw {
-    pub pos_scale: [f32; 4],   // @location(3) Float32x4: xyz = world base pos (y = terrain height), w = uniform scale
-    pub anim_params: [f32; 3], // @location(4) Float32x3: x = yaw (rad), y = walk_phase (rad), z = death_t (0.0 = alive, 0..1 = collapsing)
-    pub color: [u8; 4],        // @location(5) Unorm8x4: rgb = linear zombie tint, a = hit_flash (0..255 -> 0..1)
+    pub pos_scale: [f32; 4],   // @location(3) Float32x4: xyz = world base pos, w = uniform scale
+    pub anim_params: [f32; 3], // @location(4) Float32x3: x = yaw (rad), y = walk_phase (rad), z = death_t (0..1)
+    pub color: [u8; 4],        // @location(5) Unorm8x4: rgb = linear tint, a = hit_flash (0..255 -> 0..1)
 }
 
 const _: () = assert!(std::mem::size_of::<ZombieInstanceRaw>() == 32);
@@ -109,16 +188,20 @@ impl ZombieInstanceRaw {
     }
 }
 
-/// Camera & scene lighting uniform sent once per frame.
+/// Camera, atmosphere, time-of-day, and dynamic tactical lighting uniform sent once per frame.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct SceneUniform {
     pub view_proj: [[f32; 4]; 4],
     pub light_view_proj: [[f32; 4]; 4],
-    pub camera_pos: [f32; 4],
-    pub sun_dir: [f32; 4],      // xyz normalized direction TO sun, w = ambient strength
-    pub sun_color: [f32; 4],    // rgb sun color, w = fog start
-    pub fog_color: [f32; 4],    // rgb fog color, w = fog end
+    pub camera_pos: [f32; 4],     // xyz = camera world pos, w = elapsed time
+    pub sun_dir: [f32; 4],        // xyz = normalized direction TO sun/moon, w = ambient strength
+    pub sun_color: [f32; 4],      // rgb = sun/moon color, w = fog start
+    pub fog_color: [f32; 4],      // rgb = fog color, w = fog end
+    pub sky_color: [f32; 4],      // rgb = sky hemisphere ambient, w = graphics_mode (0.0 Toaster, 1.0 Photoreal)
+    pub ground_color: [f32; 4],   // rgb = ground bounce ambient, w = time_of_day (0 Day, 1 Sunset, 2 Night)
+    pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
+    pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, RGBA color).
