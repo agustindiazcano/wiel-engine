@@ -6,10 +6,10 @@ use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::engine::mesh::build_all_meshes;
 use crate::engine::renderer::Renderer;
@@ -25,6 +25,7 @@ struct AppState {
     frame_count: u32,
     frame_time_acc: f32,
     last_stats: RenderStats,
+    cursor_locked: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +63,24 @@ impl ApplicationHandler for App {
             frame_count: 0,
             frame_time_acc: 0.0,
             last_stats: RenderStats::default(),
+            cursor_locked: false,
         });
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if let Some(state) = self.state.as_mut() {
+            if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+                state
+                    .game
+                    .input
+                    .handle_raw_mouse_motion(dx as f32, dy as f32);
+            }
+        }
     }
 
     fn window_event(
@@ -125,6 +143,22 @@ impl ApplicationHandler for App {
                     event_loop.exit();
                     return;
                 }
+
+                // Sync cursor lock/visibility for First-Person mode vs menus/3rd-person
+                let want_lock = state.game.wants_cursor_lock();
+                if want_lock != state.cursor_locked {
+                    if want_lock {
+                        let _ = state
+                            .window
+                            .set_cursor_grab(CursorGrabMode::Locked)
+                            .or_else(|_| state.window.set_cursor_grab(CursorGrabMode::Confined));
+                        state.window.set_cursor_visible(false);
+                    } else {
+                        let _ = state.window.set_cursor_grab(CursorGrabMode::None);
+                        state.window.set_cursor_visible(true);
+                    }
+                    state.cursor_locked = want_lock;
+                }
                 match state.game.render(&mut state.renderer) {
                     Ok(stats) => state.last_stats = stats,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -152,16 +186,23 @@ impl ApplicationHandler for App {
                         crate::engine::types::GraphicsMode::Photoreal => "PHOTOREAL",
                     };
                     let tod_tag = state.game.time_of_day().label();
+                    let cam_tag = if state.game.camera.is_fps() {
+                        "FPS"
+                    } else {
+                        "3RD"
+                    };
                     let title = format!(
-                        "Toaster Engine 3D [{mode_tag} | {tod_tag}] | FPS: {fps} ({ms:.1}ms) | DC: {} | Inst: {} (Culled: {}) | Wave {} | Zombies: {} | Kills: {} | HP: {} | Ammo: {} | ESC: Menu",
+                        "Toaster Engine 3D [{mode_tag} | {tod_tag} | {cam_tag}] | FPS: {fps} ({ms:.1}ms) | DC: {} | W{} Z:{} K:{} | {}G LV{} | Squad:{} | {} {}/{} | C:Cam B:Shop ESC:Menu",
                         s.draw_calls,
-                        s.total_instances,
-                        s.culled_instances,
                         state.game.wave(),
                         state.game.alive_zombies(),
                         state.game.kills(),
-                        state.game.player_hp(),
+                        state.game.player.gold,
+                        state.game.player.level,
+                        state.game.allies.count(),
+                        state.game.player.inventory.active_stats().name,
                         state.game.player_ammo(),
+                        state.game.player.max_ammo,
                     );
                     state.window.set_title(&title);
 
