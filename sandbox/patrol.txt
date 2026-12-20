@@ -20,6 +20,8 @@ freeze off
 frames 3
 stats
 freeze on
+cam pose 2 2 -4 0 1 -8.7
+screenshot sandbox/out/landing.png
 spawn 8
 cam hostile 0
 screenshot sandbox/out/hunter.png

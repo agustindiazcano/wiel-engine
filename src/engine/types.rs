@@ -284,7 +284,8 @@ pub enum MeshId {
     HumanoidArm = 23,
     HumanoidLeg = 24,
     HumanoidFace = 25,
-    COUNT = 26,
+    SealedMask = 26,
+    COUNT = 27,
 }
 
 impl MeshId {

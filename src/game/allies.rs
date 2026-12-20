@@ -548,15 +548,15 @@ impl AllyManager {
             // Arms aiming rifle forward along +Z
             let recoil = (ally.muzzle_timer / ALLY_MUZZLE_FLASH_DUR).clamp(0.0, 1.0);
             let kick = recoil * 0.08;
-            let arm_scale = Vec3::new(0.75, 0.87, 0.75);
+            let arm_scale = Vec3::new(0.94, 1.04, 0.94);
             let right_arm = root
-                * Mat4::from_translation(Vec3::new(0.28, 1.22, 0.02 - kick))
-                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.12)
-                * Mat4::from_scale(arm_scale);
+                * Mat4::from_translation(Vec3::new(0.247, 1.22, 0.02 - kick))
+                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.46)
+                * Mat4::from_scale(Vec3::new(0.94, 0.59, 0.94));
             let left_arm = root
                 * Mat4::from_translation(Vec3::new(-0.24, 1.20, 0.04 - kick * 0.7))
-                * Mat4::from_rotation_y(0.56)
-                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
+                * Mat4::from_rotation_y(0.84)
+                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.21)
                 * Mat4::from_scale(arm_scale);
             submit_part(renderer, MeshId::HumanoidArm, right_arm, arm_col, center);
             submit_part(renderer, MeshId::HumanoidArm, left_arm, arm_col, center);

@@ -554,8 +554,8 @@ impl Player {
             }
         };
 
-        let uniform_col = tint([0.30, 0.39, 0.23, 1.0]);
-        let helmet_col = tint([0.21, 0.27, 0.17, 1.0]);
+        let uniform_col = tint([0.47, 0.44, 0.32, 1.0]);
+        let helmet_col = tint([0.52, 0.47, 0.34, 1.0]);
         let trousers_col = tint([0.22, 0.24, 0.19, 1.0]);
         let skin_arm_col = tint([0.28, 0.36, 0.21, 1.0]);
         let rifle_col = tint(stats.visual_color);
@@ -574,7 +574,7 @@ impl Player {
             * Mat4::from_translation(Vec3::new(0.0, 1.50, lean * 0.22))
             * Mat4::from_rotation_x(lean * 0.3)
             * Mat4::from_scale(Vec3::splat(1.02));
-        submit_part(renderer, MeshId::HumanoidFace, head_mat, tint(SKIN_COL), center);
+        submit_part(renderer, MeshId::SealedMask, head_mat, tint([1.0; 4]), center);
         submit_part(renderer, MeshId::HumanoidHead, head_mat, helmet_col, center);
 
         // Left & right legs (mesh pivot is at top y=0, extends down to -0.65)
@@ -592,15 +592,15 @@ impl Player {
 
         // Arms raised from shoulders aiming the weapon forward along +Z
         let kick = self.recoil * 0.09;
-        let arm_scale = Vec3::new(0.76, 0.88, 0.76);
+        let arm_scale = Vec3::new(0.94, 1.04, 0.94);
         let right_arm = root
-            * Mat4::from_translation(Vec3::new(0.28, 1.22, 0.02 - kick))
-            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.12)
-            * Mat4::from_scale(arm_scale);
+            * Mat4::from_translation(Vec3::new(0.247, 1.22, 0.02 - kick))
+            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.46)
+            * Mat4::from_scale(Vec3::new(0.94, 0.59, 0.94));
         let left_arm = root
             * Mat4::from_translation(Vec3::new(-0.24, 1.20, 0.04 - kick * 0.7))
-            * Mat4::from_rotation_y(0.56)
-            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
+            * Mat4::from_rotation_y(0.84)
+            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.21)
             * Mat4::from_scale(arm_scale);
         submit_part(renderer, MeshId::HumanoidArm, right_arm, skin_arm_col, center);
         submit_part(renderer, MeshId::HumanoidArm, left_arm, skin_arm_col, center);
