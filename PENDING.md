@@ -3,6 +3,7 @@
 > **Regla**: Leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas.
 
 ## Completado
+- [x] Patrulla sellada y aliados con visor, cinco emisores visuales, infectados y cazadores de cresta, bosque quemado, carga, rampa, colmena y texturas. Recorrido reproducible en `sandbox/patrol.txt`.
 - [x] **Plan de Optimización Top 1% (Fases 1, 2, 3.1 y 3.2)**: early-out PCF, pase opaco, índices `u16`, `Vertex` 20B, shadow culling, grid CSR, `ZombieManager` SoA, animación en GPU, build nativo con `lto = "fat"`.
 - [x] **Menú de Pausa + Modo Gráfico Dual + Hora del Día** (`TOASTER` / `PHOTOREAL`, `DAY` / `SUNSET` / `NIGHT`).
 - [x] **FPS (`C`), 5 armas, economía, escuadrón aliado y tienda (`B` / `Tab`)**.
@@ -19,6 +20,7 @@
 - [x] **Repositorio remoto** conectado: `https://github.com/agustindiazcano/wiel-engine`.
 
 ## Pendiente (Siguiente Iteración)
+- [ ] Comprobar la renovación visual en una GPU integrada con ventana interactiva y medir el coste de los detalles de las hordas.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos (posible `tracers.remove(0)`, `particles.retain`, recreación de buffers).
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).

@@ -42,3 +42,13 @@ La barra de título muestra telemetría en vivo: **FPS, frametime (ms), Draw Cal
 ## Documentación
 - [AGENTS.md](AGENTS.md) — Contexto del proyecto, estándares de ingeniería y reglas de commits atómicos.
 - [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) — Plan maestro de optimización a nivel máquina (GPU, CPU/SoA, SIMD, compilador).
+
+## Recorrido visual de la patrulla
+
+```sh
+cargo run --release -- --headless --script sandbox/patrol.txt
+```
+
+El recorrido ejecuta el juego sin ventana a 1280×720 y guarda los PNG en `sandbox/out/`. Requiere un adaptador wgpu, por ejemplo Vulkan con Mesa lavapipe. Sin `--headless` abre la ventana normal. Para ver los cinco modelos ficticios en primera persona usá `sandbox/models_tour.txt`.
+
+La patrulla lleva un respirador sellado y el escuadrón usa visores azules. El comando de consola `lineup` agrega cuatro variantes con semilla fija delante del punto inicial. Con la simulación congelada, `cam hostile 0` encuadra la primera. `cam prop crate 0`, `cam prop tree 0`, `cam prop spire 0` y `cam prop egg 0` permiten inspeccionar el escenario según el mapa. `cam free` devuelve el control.
