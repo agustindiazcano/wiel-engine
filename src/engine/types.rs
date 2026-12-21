@@ -71,6 +71,7 @@ pub enum MapId {
     EarthOutpost = 0,
     AlienHive = 1,
     NeonCity = 2,
+    Blackstorm = 3,
 }
 
 impl MapId {
@@ -79,7 +80,8 @@ impl MapId {
         match self {
             Self::EarthOutpost => Self::AlienHive,
             Self::AlienHive => Self::NeonCity,
-            Self::NeonCity => Self::EarthOutpost,
+            Self::NeonCity => Self::Blackstorm,
+            Self::Blackstorm => Self::EarthOutpost,
         }
     }
 
@@ -88,6 +90,7 @@ impl MapId {
             Self::EarthOutpost => "EARTH OUTPOST",
             Self::AlienHive => "LV-426 ALIEN HIVE",
             Self::NeonCity => "NEON SQUARE",
+            Self::Blackstorm => "BLACKSTORM FRONT",
         }
     }
 }

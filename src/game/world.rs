@@ -8,7 +8,10 @@ use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
+mod blackstorm;
 mod city;
+
+pub use blackstorm::MACHINE_CITY_Z;
 
 #[derive(Clone, Debug)]
 pub struct StaticProp {
@@ -85,6 +88,7 @@ impl World {
             MapId::EarthOutpost => Self::generate_earth(),
             MapId::AlienHive => Self::generate_alien_hive(),
             MapId::NeonCity => city::generate(),
+            MapId::Blackstorm => blackstorm::generate(),
         }
     }
 
@@ -653,6 +657,7 @@ impl World {
             MapId::EarthOutpost => MeshId::Terrain,
             MapId::AlienHive => MeshId::TerrainAlien,
             MapId::NeonCity => MeshId::TerrainCity,
+            MapId::Blackstorm => MeshId::TerrainWaste,
         };
         renderer.submit_uncullable(terrain, identity);
 
@@ -670,7 +675,7 @@ impl World {
             let k = w * w * (3.0 - 2.0 * w);
             let [a, b] = sign.colors;
             let mut inst = prop.instance;
-            inst.color = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, 1.0];
+            inst.color = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, prop.instance.color[3]];
             renderer.submit(prop.mesh, inst, prop.center, prop.radius);
         }
 

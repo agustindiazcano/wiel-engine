@@ -110,7 +110,8 @@ impl PauseMenu {
             3 => match self.map_id {
                 MapId::EarthOutpost => "MAP: EARTH OUTPOST  (NEXT: LV-426)",
                 MapId::AlienHive => "MAP: LV-426 ALIEN HIVE  (NEXT: NEON SQUARE)",
-                MapId::NeonCity => "MAP: NEON SQUARE  (NEXT: EARTH)",
+                MapId::NeonCity => "MAP: NEON SQUARE  (NEXT: BLACKSTORM)",
+                MapId::Blackstorm => "MAP: BLACKSTORM FRONT  (NEXT: EARTH)",
             },
             4 => "RESTART BATTLE",
             5 => "EXIT GAME",

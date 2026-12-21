@@ -118,6 +118,18 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 flashlight: 1.0,
             },
         },
+        // Clear pre-strike sky; `Renderer::storm` blends toward `storm_preset()`.
+        MapId::Blackstorm => LightingPreset {
+            sun_dir: Vec3::new(0.30, 0.80, 0.52).normalize(),
+            sun_color: [1.12, 1.04, 0.92],
+            ambient: 0.46,
+            sky_color: [0.62, 0.68, 0.78],
+            ground_color: [0.25, 0.22, 0.18],
+            fog_color: [0.60, 0.67, 0.78],
+            fog_start: 70.0,
+            fog_end: 215.0,
+            flashlight: 0.0,
+        },
         MapId::AlienHive => match time_of_day {
             TimeOfDay::Day => LightingPreset {
                 sun_dir: Vec3::new(0.45, 0.72, 0.38).normalize(),
@@ -153,6 +165,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 flashlight: 1.0,
             },
         },
+    }
+}
+
+/// Sky scorched by the nanite cloud: almost no sun, fires bounce red light off the ground.
+fn storm_preset() -> LightingPreset {
+    LightingPreset {
+        sun_dir: Vec3::new(0.20, 0.90, 0.36).normalize(),
+        sun_color: [0.12, 0.12, 0.15],
+        ambient: 0.40,
+        sky_color: [0.16, 0.15, 0.19],
+        ground_color: [0.16, 0.06, 0.04],
+        fog_color: [0.035, 0.034, 0.042],
+        fog_start: 24.0,
+        fog_end: 125.0,
+        flashlight: 1.0,
+    }
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// Blends `a` toward `b` by `t`, then adds a lightning flash to the sky terms.
+fn blend_preset(a: LightingPreset, b: LightingPreset, t: f32, flash: f32) -> LightingPreset {
+    let bolt = [0.85 * flash, 0.90 * flash, 1.15 * flash];
+    let add = |c: [f32; 3]| [c[0] + bolt[0], c[1] + bolt[1], c[2] + bolt[2]];
+    LightingPreset {
+        sun_dir: a.sun_dir.lerp(b.sun_dir, t).normalize(),
+        sun_color: add(mix3(a.sun_color, b.sun_color, t)),
+        ambient: a.ambient + (b.ambient - a.ambient) * t + 0.25 * flash,
+        sky_color: add(mix3(a.sky_color, b.sky_color, t)),
+        ground_color: mix3(a.ground_color, b.ground_color, t),
+        fog_color: { let f = mix3(a.fog_color, b.fog_color, t); [f[0] + 0.25 * bolt[0], f[1] + 0.25 * bolt[1], f[2] + 0.25 * bolt[2]] },
+        fog_start: a.fog_start + (b.fog_start - a.fog_start) * t,
+        fog_end: a.fog_end + (b.fog_end - a.fog_end) * t,
+        flashlight: a.flashlight + (b.flashlight - a.flashlight) * t,
     }
 }
 
@@ -268,6 +316,9 @@ pub struct Renderer {
     culled_count: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
+    /// BLACKSTORM sky darkening (0 = clear, 1 = scorched) and lightning flash (0..1).
+    pub storm: f32,
+    pub lightning: f32,
     // Scene uniform is assembled in `begin_frame` and uploaded in `render` once lights are known.
     scene_uniform: SceneUniform,
     lights: [[f32; 8]; MAX_POINT_LIGHTS],
@@ -1355,6 +1406,8 @@ impl Renderer {
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
             clear_color: default_preset.fog_color,
+            storm: 0.0,
+            lightning: 0.0,
             scene_uniform: initial_uniform,
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
             light_dist2: [0.0; MAX_POINT_LIGHTS],
@@ -1419,7 +1472,10 @@ impl Renderer {
         self.shadow_center = camera_target;
         self.graphics_mode = graphics_mode;
 
-        let preset = lighting_preset(time_of_day, map_id);
+        let mut preset = lighting_preset(time_of_day, map_id);
+        if map_id == MapId::Blackstorm {
+            preset = blend_preset(preset, storm_preset(), self.storm.clamp(0.0, 1.0), self.lightning.clamp(0.0, 1.5));
+        }
         self.clear_color = preset.fog_color;
 
         let light_view_proj = compute_snapped_light_view_proj(camera_target, preset.sun_dir);

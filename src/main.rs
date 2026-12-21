@@ -55,9 +55,9 @@ impl ApplicationHandler for App {
         let meshes = build_all_meshes();
         let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &meshes));
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
-        // `--map lv426` starts directly on the alien hive (dropship insertion cinematic).
-        if std::env::args().any(|a| a.eq_ignore_ascii_case("lv426")) {
-            game.switch_map(crate::engine::types::MapId::AlienHive);
+        // `--map lv426|city|blackstorm` starts directly on that map (with its cinematic).
+        if let Some(map) = map_from_args() {
+            game.switch_map(map);
         }
 
         self.state = Some(AppState {
@@ -251,8 +251,8 @@ fn run_headless() {
     let mut renderer = pollster::block_on(Renderer::new(None, &build_all_meshes()));
     let (w, h) = renderer.size();
     let mut game = Game::new(w as f32, h as f32);
-    if std::env::args().any(|a| a.eq_ignore_ascii_case("lv426")) {
-        game.switch_map(crate::engine::types::MapId::AlienHive);
+    if let Some(map) = map_from_args() {
+        game.switch_map(map);
     }
     let mut stats = RenderStats::default();
     let mut last = Instant::now();
@@ -282,4 +282,15 @@ fn main() {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();
     event_loop.run_app(&mut app).expect("event loop error");
+}
+
+/// Optional start map from the command line (`lv426`, `city`, `blackstorm`).
+fn map_from_args() -> Option<crate::engine::types::MapId> {
+    use crate::engine::types::MapId;
+    std::env::args().find_map(|a| match a.to_ascii_lowercase().as_str() {
+        "lv426" => Some(MapId::AlienHive),
+        "city" | "neon" => Some(MapId::NeonCity),
+        "blackstorm" => Some(MapId::Blackstorm),
+        _ => None,
+    })
 }
