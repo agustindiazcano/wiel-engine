@@ -370,10 +370,7 @@ impl World {
                     scale: Vec3::ONE,
                 },
                 color: [0.78, 0.82, 0.80, 1.0],
-                instance: InstanceRaw {
-                    model: model.to_cols_array_2d(),
-                    color: [0.78, 0.82, 0.80, 1.0],
-                },
+                instance: InstanceRaw::new(model, [0.78, 0.82, 0.80, 1.0]),
                 center: pos + Vec3::new(0.0, 2.5, -1.3),
                 radius: 9.5,
                 collider: Some(collider),
@@ -602,10 +599,7 @@ impl World {
 
     /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed matrices.
     pub fn render(&self, renderer: &mut Renderer) {
-        let identity = InstanceRaw {
-            model: glam::Mat4::IDENTITY.to_cols_array_2d(),
-            color: self.terrain_tint,
-        };
+        let identity = InstanceRaw::new(glam::Mat4::IDENTITY, self.terrain_tint);
         let terrain = match self.map_id {
             MapId::EarthOutpost => MeshId::Terrain,
             MapId::AlienHive => MeshId::TerrainAlien,
@@ -630,16 +624,14 @@ impl World {
 
         // Grass shrinks into the ground over the last 30% of its radius instead of popping.
         for g in &self.grass {
-            let c = Vec3::new(g.model[3][0], g.model[3][1], g.model[3][2]);
+            let c = g.translation();
             let d2 = c.distance_squared(eye);
             if d2 > grass_dist * grass_dist {
                 continue;
             }
             let k = ((1.0 - d2.sqrt() / grass_dist) / 0.3).min(1.0);
             let mut inst = *g;
-            for v in &mut inst.model[1] {
-                *v *= k;
-            }
+            inst.scale_local_y(k);
             renderer.submit(MeshId::GrassPatch, inst, c, 1.9);
         }
     }
@@ -669,10 +661,7 @@ fn push_prop(
         scale,
     };
     let model = glam::Mat4::from_scale_rotation_translation(scale, rotation, pos);
-    let instance = InstanceRaw {
-        model: model.to_cols_array_2d(),
-        color,
-    };
+    let instance = InstanceRaw::new(model, color);
 
     let (center, radius, collider) = match mesh {
         MeshId::Tree | MeshId::DeadTree | MeshId::AlienHiveSpire => {
@@ -723,10 +712,7 @@ fn push_visual(props: &mut Vec<StaticProp>, mesh: MeshId, pos: Vec3, rotation: Q
             scale,
         },
         color,
-        instance: InstanceRaw {
-            model: model.to_cols_array_2d(),
-            color,
-        },
+        instance: InstanceRaw::new(model, color),
         center: pos,
         radius: scale.max_element() * 0.9 + 0.3,
         collider: None,
@@ -860,7 +846,7 @@ fn scatter_grass(props: &[StaticProp]) -> Vec<InstanceRaw> {
             }
             let (pos, rot) = on_slope(p, yaw);
             let model = glam::Mat4::from_scale_rotation_translation(Vec3::new(s, s * (0.55 + 0.6 * cover), s), rot, pos);
-            out.push(InstanceRaw { model: model.to_cols_array_2d(), color: [dry * 1.03, dry, dry * 0.92, 1.0] });
+            out.push(InstanceRaw::new(model, [dry * 1.03, dry, dry * 0.92, 1.0]));
         }
     }
     out

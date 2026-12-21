@@ -707,10 +707,7 @@ impl Game {
         );
         renderer.submit(
             MeshId::Cylinder,
-            InstanceRaw {
-                model: m.to_cols_array_2d(),
-                color: [0.2, 1.2, 0.35, 1.0 + 1.2 * k],
-            },
+            InstanceRaw::new(m, [0.2, 1.2, 0.35, 1.0 + 1.2 * k]),
             self.order_marker,
             r + 0.5,
         );

@@ -366,10 +366,7 @@ impl Effects {
             let emissive_alpha = 1.15 + (t.color[3] - 1.0) * frac;
             renderer.submit(
                 MeshId::Tracer,
-                InstanceRaw {
-                    model: model.to_cols_array_2d(),
-                    color: [t.color[0], t.color[1], t.color[2], emissive_alpha],
-                },
+                InstanceRaw::new(model, [t.color[0], t.color[1], t.color[2], emissive_alpha]),
                 mid,
                 len * 0.5 + 0.5,
             );
@@ -392,10 +389,7 @@ impl Effects {
             };
             renderer.submit(
                 MeshId::Particle,
-                InstanceRaw {
-                    model: model.to_cols_array_2d(),
-                    color: col,
-                },
+                InstanceRaw::new(model, col),
                 p.pos,
                 s + 0.25,
             );

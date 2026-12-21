@@ -49,10 +49,7 @@ impl Transform {
     }
 
     pub fn to_instance(&self, color: [f32; 4]) -> InstanceRaw {
-        InstanceRaw {
-            model: self.to_matrix().to_cols_array_2d(),
-            color,
-        }
+        InstanceRaw::new(self.to_matrix(), color)
     }
 }
 

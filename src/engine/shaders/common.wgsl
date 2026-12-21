@@ -133,21 +133,6 @@ fn surface_uv(p: vec3<f32>, n: vec3<f32>, scale: f32) -> SurfaceUv {
     return s;
 }
 
-fn normal_matrix_3x3(m: mat4x4<f32>) -> mat3x3<f32> {
-    let c0 = m[0].xyz;
-    let c1 = m[1].xyz;
-    let c2 = m[2].xyz;
-    let r0 = cross(c1, c2);
-    let r1 = cross(c2, c0);
-    let r2 = cross(c0, c1);
-    let det = dot(c0, r0);
-    if (abs(det) < 1e-6) {
-        return mat3x3<f32>(c0, c1, c2);
-    }
-    let inv_det = 1.0 / det;
-    return mat3x3<f32>(r0 * inv_det, r1 * inv_det, r2 * inv_det);
-}
-
 fn rot_x(v: vec3<f32>, angle: f32) -> vec3<f32> {
     let c = cos(angle);
     let s = sin(angle);
