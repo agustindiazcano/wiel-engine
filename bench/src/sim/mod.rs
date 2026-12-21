@@ -68,6 +68,8 @@ pub fn make_scene(name: &str, n: u32, seed: u32) -> Option<Box<dyn Scene>> {
         "ragdolls" => Some(Box::new(phys::PhysScene::ragdolls(n, seed))),
         "water" => Some(Box::new(water::WaterScene::new(n.max(32), seed))),
         "sea" => Some(Box::new(sea::SeaScene::new(n, seed))),
+        "ref" => Some(Box::new(crate::scenes::RefScene::new(n, seed))),
+        "game" => Some(Box::new(crate::scenes::GameScene::new(if n == 0 { 60 } else { n }, seed))),
         _ => None,
     }
 }

@@ -1,0 +1,227 @@
+[
+ {
+  "tag": "balls_500_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_balls_500_day.png",
+   "b": "results/shots/web/three_webgpu_balls_500_day.png",
+   "mae": 0.289,
+   "rmse": 4.222,
+   "psnr_db": 35.62,
+   "pct_diff_gt8": 0.68,
+   "pct_diff_gt24": 0.48,
+   "mean_luma_a": 113.68,
+   "mean_luma_b": 113.4
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_balls_500_day.png",
+   "b": "results/shots/native/wiel_native_balls_500_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 113.68,
+   "mean_luma_b": 113.68
+  }
+ },
+ {
+  "tag": "boxes_200_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_boxes_200_day.png",
+   "b": "results/shots/web/three_webgpu_boxes_200_day.png",
+   "mae": 3.759,
+   "rmse": 8.296,
+   "psnr_db": 29.75,
+   "pct_diff_gt8": 12.72,
+   "pct_diff_gt24": 3.36,
+   "mean_luma_a": 145.74,
+   "mean_luma_b": 149.75
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_boxes_200_day.png",
+   "b": "results/shots/native/wiel_native_boxes_200_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 145.74,
+   "mean_luma_b": 145.74
+  }
+ },
+ {
+  "tag": "game_60_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_game_60_day.png",
+   "b": "results/shots/web/three_webgpu_game_60_day.png",
+   "mae": 0.874,
+   "rmse": 4.599,
+   "psnr_db": 34.88,
+   "pct_diff_gt8": 2.69,
+   "pct_diff_gt24": 0.67,
+   "mean_luma_a": 167.2,
+   "mean_luma_b": 167.59
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_game_60_day.png",
+   "b": "results/shots/native/wiel_native_game_60_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 167.2,
+   "mean_luma_b": 167.2
+  }
+ },
+ {
+  "tag": "ragdolls_12_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_ragdolls_12_day.png",
+   "b": "results/shots/web/three_webgpu_ragdolls_12_day.png",
+   "mae": 2.25,
+   "rmse": 5.45,
+   "psnr_db": 33.4,
+   "pct_diff_gt8": 6.98,
+   "pct_diff_gt24": 1.02,
+   "mean_luma_a": 153.03,
+   "mean_luma_b": 155.45
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_ragdolls_12_day.png",
+   "b": "results/shots/native/wiel_native_ragdolls_12_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 153.03,
+   "mean_luma_b": 153.03
+  }
+ },
+ {
+  "tag": "ref_192_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_ref_192_day.png",
+   "b": "results/shots/web/three_webgpu_ref_192_day.png",
+   "mae": 0.526,
+   "rmse": 5.888,
+   "psnr_db": 32.73,
+   "pct_diff_gt8": 0.95,
+   "pct_diff_gt24": 0.62,
+   "mean_luma_a": 124.0,
+   "mean_luma_b": 123.71
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_ref_192_day.png",
+   "b": "results/shots/native/wiel_native_ref_192_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 124.0,
+   "mean_luma_b": 124.0
+  }
+ },
+ {
+  "tag": "sea_128_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_sea_128_day.png",
+   "b": "results/shots/web/three_webgpu_sea_128_day.png",
+   "mae": 3.468,
+   "rmse": 5.651,
+   "psnr_db": 33.09,
+   "pct_diff_gt8": 17.49,
+   "pct_diff_gt24": 1.13,
+   "mean_luma_a": 167.78,
+   "mean_luma_b": 170.71
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_sea_128_day.png",
+   "b": "results/shots/native/wiel_native_sea_128_day.png",
+   "mae": 3.931,
+   "rmse": 6.536,
+   "psnr_db": 31.82,
+   "pct_diff_gt8": 44.71,
+   "pct_diff_gt24": 2.21,
+   "mean_luma_a": 167.78,
+   "mean_luma_b": 164.57
+  }
+ },
+ {
+  "tag": "sea_128_night",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_sea_128_night.png",
+   "b": "results/shots/web/three_webgpu_sea_128_night.png",
+   "mae": 9.376,
+   "rmse": 12.239,
+   "psnr_db": 26.38,
+   "pct_diff_gt8": 47.78,
+   "pct_diff_gt24": 7.56,
+   "mean_luma_a": 88.85,
+   "mean_luma_b": 98.41
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_sea_128_night.png",
+   "b": "results/shots/native/wiel_native_sea_128_night.png",
+   "mae": 40.34,
+   "rmse": 52.385,
+   "psnr_db": 13.75,
+   "pct_diff_gt8": 72.99,
+   "pct_diff_gt24": 71.33,
+   "mean_luma_a": 88.85,
+   "mean_luma_b": 48.09
+  }
+ },
+ {
+  "tag": "sea_128_sunset",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_sea_128_sunset.png",
+   "b": "results/shots/web/three_webgpu_sea_128_sunset.png",
+   "mae": 2.668,
+   "rmse": 4.138,
+   "psnr_db": 35.8,
+   "pct_diff_gt8": 8.14,
+   "pct_diff_gt24": 0.39,
+   "mean_luma_a": 172.73,
+   "mean_luma_b": 175.0
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_sea_128_sunset.png",
+   "b": "results/shots/native/wiel_native_sea_128_sunset.png",
+   "mae": 12.344,
+   "rmse": 17.238,
+   "psnr_db": 23.4,
+   "pct_diff_gt8": 67.5,
+   "pct_diff_gt24": 23.11,
+   "mean_luma_a": 172.73,
+   "mean_luma_b": 162.19
+  }
+ },
+ {
+  "tag": "water_128_day",
+  "wiel_web_vs_three_webgpu": {
+   "a": "results/shots/web/wiel_web_water_128_day.png",
+   "b": "results/shots/web/three_webgpu_water_128_day.png",
+   "mae": 5.402,
+   "rmse": 8.179,
+   "psnr_db": 29.88,
+   "pct_diff_gt8": 23.83,
+   "pct_diff_gt24": 4.24,
+   "mean_luma_a": 138.16,
+   "mean_luma_b": 143.5
+  },
+  "wiel_web_vs_wiel_native": {
+   "a": "results/shots/web/wiel_web_water_128_day.png",
+   "b": "results/shots/native/wiel_native_water_128_day.png",
+   "mae": 0.0,
+   "rmse": 0.0,
+   "psnr_db": null,
+   "pct_diff_gt8": 0.0,
+   "pct_diff_gt24": 0.0,
+   "mean_luma_a": 138.16,
+   "mean_luma_b": 138.16
+  }
+ }
+]

@@ -105,14 +105,27 @@ impl PhysScene {
     }
 
     fn arena(&mut self, half: f32, wall_h: f32) {
+        // Physical walls are `wall_h` tall; only the lowest 0.7 m is drawn so the camera sees the interior.
+        let vis = 0.35f32;
         let all = InteractionGroups::new(Group_::GROUND, Group_::ALL);
-        self.add_static_box([0.0, -0.5, 0.0], [half + 0.5, 0.5, half + 0.5], [0.34, 0.35, 0.37], true, all);
+        self.add_static_box([0.0, -0.5, 0.0], [half + 0.5, 0.5, half + 0.5], [0.20, 0.21, 0.23], true, all);
         let t = 0.25;
-        let wc = [0.22, 0.23, 0.26];
-        self.add_static_box([0.0, wall_h * 0.5, half + t], [half + t * 2.0, wall_h * 0.5, t], wc, true, all);
-        self.add_static_box([0.0, wall_h * 0.5, -half - t], [half + t * 2.0, wall_h * 0.5, t], wc, true, all);
-        self.add_static_box([half + t, wall_h * 0.5, 0.0], [t, wall_h * 0.5, half], wc, true, all);
-        self.add_static_box([-half - t, wall_h * 0.5, 0.0], [t, wall_h * 0.5, half], wc, true, all);
+        let wc = [0.13, 0.14, 0.16];
+        for (c, h) in [
+            ([0.0, wall_h * 0.5, half + t], [half + t * 2.0, wall_h * 0.5, t]),
+            ([0.0, wall_h * 0.5, -half - t], [half + t * 2.0, wall_h * 0.5, t]),
+            ([half + t, wall_h * 0.5, 0.0], [t, wall_h * 0.5, half]),
+            ([-half - t, wall_h * 0.5, 0.0], [t, wall_h * 0.5, half]),
+        ] {
+            self.add_static_box(c, h, wc, false, all);
+            // visible low rim: same footprint, height 2*vis
+            let rim_c = [c[0], vis, c[2]];
+            let rim_h = [h[0], vis, h[2]];
+            let g = &mut self.groups[1];
+            g.mats.extend_from_slice(&compose(rim_c, [0.0, 0.0, 0.0, 1.0], rim_h));
+            g.colors.extend_from_slice(&[wc[0], wc[1], wc[2], 1.0]);
+            g.n_static += 1;
+        }
     }
 
     pub fn balls(n: u32, seed: u32) -> Self {

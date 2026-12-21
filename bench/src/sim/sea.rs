@@ -147,9 +147,9 @@ impl SeaScene {
                 n[2] -= (rd - ru) / (2.0 * dx);
                 let il = 1.0 / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 let depth = (p[1] - self.floor_h[idx]).max(0.0);
-                let crest = ((p[1] - 0.12) * 3.0).clamp(0.0, 1.0) * 0.6;
+                let crest = ((p[1] - 0.22) * 4.0).clamp(0.0, 1.0) * 0.6;
                 let shore = ((0.35 - depth) * 2.5).clamp(0.0, 1.0) * 0.7;
-                let foam = (crest + shore + rh.abs() * 2.0).clamp(0.0, 1.0);
+                let foam = (crest + shore + (rh.abs() - 0.02).max(0.0) * 6.0).clamp(0.0, 1.0);
                 let o = idx * 9;
                 self.verts[o..o + 9].copy_from_slice(&[p[0], p[1], p[2], n[0] * il, n[1] * il, n[2] * il, depth, foam, 0.0]);
             }
@@ -170,7 +170,7 @@ impl SeaScene {
         }
         for c in 0..w * w {
             self.rip_h[c] += self.rip_v[c];
-            self.rip_h[c] *= 0.9995;
+            self.rip_h[c] *= 0.998;
         }
         // absorbing border
         for i in 0..w {
@@ -194,7 +194,7 @@ impl Scene for SeaScene {
             let (p, _) = self.eval(x, z, t);
             let y = p[1] + 0.42 + 0.08 * (t * 2.0 + i as f32).sin();
             self.orb_pos[i] = [x, y, z];
-            self.groups[0].mats[i * 16..i * 16 + 16].copy_from_slice(&compose([x, y, z], [0.0, 0.0, 0.0, 1.0], [0.22, 0.22, 0.22]));
+            self.groups[0].mats[i * 16..i * 16 + 16].copy_from_slice(&compose([x, y, z], [0.0, 0.0, 0.0, 1.0], [0.3, 0.3, 0.3]));
             // excite ripples where the orb passes over the surface
             let gi = ((x + DOMAIN * 0.5) / self.dx) as isize;
             let gj = ((z + DOMAIN * 0.5) / self.dx) as isize;
@@ -204,7 +204,8 @@ impl Scene for SeaScene {
                     let (ii, jj) = (gi + di, gj + dj);
                     if ii > 1 && jj > 1 && (ii as usize) < self.m - 1 && (jj as usize) < self.m - 1 {
                         let d2 = (di * di + dj * dj) as f32;
-                        self.rip_v[jj as usize * w + ii as usize] += 0.004 * (-d2 / 2.0).exp();
+                        // zero-mean (Mexican hat) kernel: a monopole source would pump the mean level up
+                        self.rip_v[jj as usize * w + ii as usize] += 0.006 * (1.0 - d2 / 2.0) * (-d2 / 2.0).exp();
                     }
                 }
             }

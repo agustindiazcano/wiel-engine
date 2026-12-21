@@ -1,3 +1,9 @@
 pub mod engine;
 pub mod geom;
+pub mod meshes;
+pub mod scenes;
 pub mod sim;
+pub mod spec;
+#[cfg(feature = "render")]
+pub mod render;
+pub mod api;
