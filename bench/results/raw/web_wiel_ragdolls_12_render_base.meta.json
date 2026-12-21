@@ -1,0 +1,53 @@
+{
+ "engine": "wiel",
+ "scene": "ragdolls",
+ "n": "12",
+ "mode": "render",
+ "opts": "bloom,shadows",
+ "cam": "0",
+ "preset": "day",
+ "runs": 3,
+ "wall_s": 29.348,
+ "ttff_ms": 697.419921875,
+ "create_ms": 401.1550000011921,
+ "adapter": "AdapterInfo { name: \"\", vendor: 0, device: 0, device_type: Other, driver: \"\", driver_info: \"\", backend: BrowserWebGpu }",
+ "browser": "158.0.8127.88",
+ "resources": [
+  {
+   "url": "/bench.html",
+   "bytes": 1597,
+   "gzip": 745,
+   "brotli": 604
+  },
+  {
+   "url": "/harness.js",
+   "bytes": 3024,
+   "gzip": 1215,
+   "brotli": 1055
+  },
+  {
+   "url": "/wiel_engine.js",
+   "bytes": 1275,
+   "gzip": 515,
+   "brotli": 435
+  },
+  {
+   "url": "/pkg/wiel_bench.js",
+   "bytes": 67551,
+   "gzip": 12451,
+   "brotli": 10700
+  },
+  {
+   "url": "/fence.js",
+   "bytes": 1321,
+   "gzip": 666,
+   "brotli": 543
+  },
+  {
+   "url": "/pkg/wiel_bench_bg.wasm",
+   "bytes": 1281898,
+   "gzip": 439356,
+   "brotli": 330971
+  }
+ ]
+}
