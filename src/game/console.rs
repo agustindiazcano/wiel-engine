@@ -25,7 +25,7 @@ commands (one per line, '#' comments):
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
-  cam prop crate|spire|egg|tree N   frame map prop N (zero-based)
+  cam prop crate|spire|egg|tree|sandbag|barrel|ruinwall N   frame map prop N (zero-based)
   cam hostile N                frame live hostile N (zero-based)
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
@@ -264,12 +264,9 @@ impl DebugConsole {
                     }
                 }
                 Some("prop") => {
-                    let kind = match parts.get(2).copied() {
-                        Some("crate") => MeshId::Crate,
-                        Some("spire") => MeshId::AlienHiveSpire,
-                        Some("egg") => MeshId::AlienEgg,
-                        Some("tree") => MeshId::Tree,
-                        _ => {
+                    let kind = match parts.get(2).copied().and_then(prop_mesh) {
+                        Some(kind) => kind,
+                        None => {
                             println!("[console] unknown prop");
                             return false;
                         }
@@ -397,5 +394,36 @@ impl DebugConsole {
             other => println!("[console] unknown command '{other}' (try 'help')"),
         }
         false
+    }
+}
+
+/// Console name of a map prop (`cam prop NAME N`) to its mesh. A barrel is the Cylinder prop.
+fn prop_mesh(name: &str) -> Option<MeshId> {
+    Some(match name {
+        "crate" => MeshId::Crate,
+        "spire" => MeshId::AlienHiveSpire,
+        "egg" => MeshId::AlienEgg,
+        "tree" => MeshId::Tree,
+        "sandbag" => MeshId::Sandbag,
+        "barrel" => MeshId::Cylinder,
+        "ruinwall" => MeshId::RuinWall,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cam_prop_names_resolve_to_meshes() {
+        assert_eq!(prop_mesh("crate"), Some(MeshId::Crate));
+        assert_eq!(prop_mesh("tree"), Some(MeshId::Tree));
+        assert_eq!(prop_mesh("spire"), Some(MeshId::AlienHiveSpire));
+        assert_eq!(prop_mesh("egg"), Some(MeshId::AlienEgg));
+        assert_eq!(prop_mesh("sandbag"), Some(MeshId::Sandbag));
+        assert_eq!(prop_mesh("barrel"), Some(MeshId::Cylinder));
+        assert_eq!(prop_mesh("ruinwall"), Some(MeshId::RuinWall));
+        assert_eq!(prop_mesh("nope"), None);
     }
 }
