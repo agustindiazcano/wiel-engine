@@ -32,6 +32,7 @@ fn main() {
         r.opt.dirty_upload = has("dirty_upload");
         r.opt.tight_shadow_cull = has("tight_shadow_cull");
         r.opt.shadow_cache = has("shadow_cache");
+        r.opt.skip_water = has("nowater");
         setup_renderer_geometry(&mut r, &b);
         if run == 0 {
             eprintln!("adapter: {:?}", r.adapter_info);

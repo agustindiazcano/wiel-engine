@@ -71,3 +71,19 @@ three-webgpu game 60 full: 180 rows in 62.4s, ttff 6912 ms
 wiel game 60 render: 180 rows in 26.5s, ttff 533 ms
 three-webgpu game 60 render: 180 rows in 49.2s, ttff 6061 ms
 three-webgpu game 60 render: 180 rows in 24.5s, ttff 6473 ms
+wiel game 60 full: 180 rows in 26.1s, ttff 464 ms
+three-webgpu game 60 full: 180 rows in 45.1s, ttff 6710 ms
+three-webgpu game 60 full: 180 rows in 24.2s, ttff 6326 ms
+wiel sea 128 render: 180 rows in 47.7s, ttff 2960 ms
+three-webgpu sea 128 render: 180 rows in 59.3s, ttff 8353 ms
+wiel sea 128 full: 180 rows in 49.6s, ttff 659 ms
+three-webgpu sea 128 full: 180 rows in 65.2s, ttff 6616 ms
+wiel sea 128 render: 180 rows in 55.1s, ttff 3229 ms
+three-webgpu sea 128 render: 180 rows in 69.6s, ttff 9420 ms
+wiel sea 128 full: 180 rows in 52.8s, ttff 767 ms
+three-webgpu sea 128 full: 180 rows in 68.8s, ttff 6246 ms
+wiel sea 128 render: 180 rows in 51.4s, ttff 3211 ms
+three-webgpu sea 128 render: 180 rows in 60.6s, ttff 8701 ms
+wiel sea 128 full: 180 rows in 53.1s, ttff 823 ms
+three-webgpu sea 128 full: 180 rows in 66.1s, ttff 7060 ms
+matrix done

@@ -280,7 +280,7 @@ pub mod web {
     #[cfg(feature = "render")]
     #[wasm_bindgen]
     impl WielApp {
-        /// `opts`: bit0 bloom, bit1 shadows, bit2 dirty_upload, bit3 tight_shadow_cull, bit4 shadow_cache
+        /// `opts`: bit0 bloom, bit1 shadows, bit2 dirty_upload, bit3 tight_shadow_cull, bit4 shadow_cache, bit5 nowater
         pub async fn create(canvas: web_sys::HtmlCanvasElement, name: String, preset: String, n: u32, seed: u32, opts: u32) -> Result<WielApp, JsValue> {
             console_error_panic_hook::set_once();
             let b = Bench::new(&name, &preset, n, seed).ok_or_else(|| JsValue::from_str("unknown scene"))?;
@@ -288,6 +288,7 @@ pub mod web {
             r.opt.dirty_upload = opts & 4 != 0;
             r.opt.tight_shadow_cull = opts & 8 != 0;
             r.opt.shadow_cache = opts & 16 != 0;
+            r.opt.skip_water = opts & 32 != 0;
             setup_renderer_geometry(&mut r, &b);
             Ok(WielApp { r, b, shadows: opts & 2 != 0 })
         }

@@ -80,6 +80,8 @@ pub struct Opt {
     /// Skip the whole shadow pass when the shadow casters (and light) are byte-identical to the frame
     /// whose shadow map is still resident (sleeping bodies, static props, paused replay).
     pub shadow_cache: bool,
+    /// Measurement aid (not an optimisation): do not draw the transparent water pass, to isolate its cost.
+    pub skip_water: bool,
     /// Do not draw instances into the shadow pass that cannot reach the shadow volume
     /// (tighter test than the engine's square extent: sphere vs. light-space ortho box).
     pub tight_shadow_cull: bool,
@@ -598,7 +600,7 @@ impl Renderer {
 
         let cc = &self.spec.look.clear;
         let clear = wgpu::Color { r: cc[0] as f64, g: cc[1] as f64, b: cc[2] as f64, a: 1.0 };
-        let sea = self.sea_pipe.is_some();
+        let sea = self.sea_pipe.is_some() && !self.opt.skip_water;
         // main pass (A): opaque. For the sea, resolve into scene_view so the water pass can sample it.
         {
             let resolve = if sea { &self.scene_view } else { &self.hdr_view };
@@ -628,7 +630,7 @@ impl Renderer {
                 p.draw_indexed(0..m.index_count, 0, b.start..b.end);
                 st.draw_calls += 1;
             }
-            if !sea && self.has_dyn {
+            if !sea && self.has_dyn && self.spec.sea.is_none() {
                 if let (Some(vb), Some((ib, ic))) = (&self.dyn_vb, &self.grid_ib) {
                     p.set_pipeline(&self.dyn_pipe);
                     p.set_vertex_buffer(0, vb.slice(..));
