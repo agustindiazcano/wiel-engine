@@ -1,18 +1,3 @@
-struct SceneUniform {
-    view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
-    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
-    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
-    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
-    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
-    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day
-    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
-    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
-};
-
-@group(0) @binding(0)
-var<uniform> scene: SceneUniform;
 @group(0) @binding(1)
 var shadow_map: texture_depth_2d;
 @group(0) @binding(2)
@@ -353,6 +338,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient_strength = max(scene.sun_dir.w, 0.04);
     let irrad = mix(scene.ground_color.rgb, scene.sky_color.rgb, hemi_t) * ambient_strength;
     color = color + albedo * irrad * ao;
+    color = color + albedo * eval_point_lights(in.world_pos, n) * (2.4 * ao);
 
     // Tactical flashlight spotlight
     if (scene.flash_dir.w > 0.01) {

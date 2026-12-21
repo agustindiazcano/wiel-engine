@@ -8,7 +8,7 @@ use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::types::{
     GraphicsMode, HudVertex, InstanceRaw, MapId, MeshData, MeshId, RenderStats, SceneUniform,
-    TimeOfDay, Vertex, ZombieInstanceRaw,
+    TimeOfDay, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -213,6 +213,11 @@ pub struct Renderer {
     culled_count: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
+    // Scene uniform is assembled in `begin_frame` and uploaded in `render` once lights are known.
+    scene_uniform: SceneUniform,
+    lights: [[f32; 8]; MAX_POINT_LIGHTS],
+    light_dist2: [f32; MAX_POINT_LIGHTS],
+    light_len: usize,
 }
 
 impl Renderer {
@@ -357,6 +362,8 @@ impl Renderer {
             ],
             flash_pos: [0.0, 0.0, 0.0, 0.0],
             flash_dir: [0.0, 0.0, -1.0, default_preset.flashlight],
+            light_count: [0.0; 4],
+            point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
         let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_uniform_buffer"),
@@ -571,11 +578,11 @@ impl Renderer {
         });
         let main_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("main_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/main.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/main.wgsl")).into()),
         });
         let photoreal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("photoreal_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/photoreal.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/photoreal.wgsl")).into()),
         });
         let zombie_shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zombie_shadow_shader"),
@@ -583,11 +590,11 @@ impl Renderer {
         });
         let zombie_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zombie_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/zombie.wgsl")).into()),
         });
         let zombie_photoreal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zombie_photoreal_shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/zombie_photoreal.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/zombie_photoreal.wgsl")).into()),
         });
         let xeno_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("xeno_shader"),
@@ -1152,6 +1159,10 @@ impl Renderer {
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
             clear_color: default_preset.fog_color,
+            scene_uniform: initial_uniform,
+            lights: [[0.0; 8]; MAX_POINT_LIGHTS],
+            light_dist2: [0.0; MAX_POINT_LIGHTS],
+            light_len: 0,
         }
     }
 
@@ -1259,9 +1270,37 @@ impl Renderer {
                 norm_flash_dir.z,
                 preset.flashlight,
             ],
+            light_count: [0.0; 4],
+            point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
-        self.queue
-            .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.scene_uniform = uniform;
+        self.light_len = 0;
+    }
+
+    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
+    /// the budget is full the light farthest from the camera target is replaced.
+    pub fn push_point_light(&mut self, pos: Vec3, radius: f32, color: [f32; 3], intensity: f32) {
+        if intensity <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
+            return;
+        }
+        let d2 = pos.distance_squared(self.shadow_center);
+        let slot = if self.light_len < MAX_POINT_LIGHTS {
+            self.light_len += 1;
+            self.light_len - 1
+        } else {
+            let (far, far_d2) = self
+                .light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 >= far_d2 {
+                return;
+            }
+            far
+        };
+        self.light_dist2[slot] = d2;
+        self.lights[slot] = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
     }
 
     pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
@@ -1451,6 +1490,14 @@ impl Renderer {
                 bytemuck::cast_slice(&self.hud_vertices),
             );
         }
+
+        self.scene_uniform.light_count[0] = self.light_len as f32;
+        for (i, l) in self.lights[..self.light_len].iter().enumerate() {
+            self.scene_uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
+            self.scene_uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+        }
+        self.queue
+            .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&self.scene_uniform));
 
         let t_acquire = std::time::Instant::now();
         let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;

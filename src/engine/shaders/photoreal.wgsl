@@ -1,18 +1,3 @@
-struct SceneUniform {
-    view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
-    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
-    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
-    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
-    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
-    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day
-    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
-    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
-};
-
-@group(0) @binding(0)
-var<uniform> scene: SceneUniform;
 @group(0) @binding(1)
 var shadow_map: texture_depth_2d;
 @group(0) @binding(2)
@@ -125,7 +110,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.vert_color = vert.color.rgb;
     out.inst_color = inst.inst_color;
     out.light_pos = scene.light_view_proj * world_pos4;
-    out.mat_id = u32(clamp(round(vert.color.a * 255.0), 0.0, 4.0));
+    out.mat_id = u32(clamp(round(vert.color.a * 255.0), 0.0, 5.0));
     let obj_scale = vec3<f32>(length(inst.model_0.xyz), length(inst.model_1.xyz), length(inst.model_2.xyz));
     out.uv_pos = vert.pos * obj_scale;
     out.uv_n = vert.normal.xyz;
@@ -320,6 +305,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let emissive = in.vert_color * in.inst_color.rgb * (in.inst_color.a * 2.2);
         return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
     }
+    if (in.mat_id == MAT_GLOW_ID) {
+        let glow = in.vert_color * in.inst_color.rgb * 3.2;
+        return vec4<f32>(mix(glow, fog_col, fog_t * 0.35), 1.0);
+    }
 
     // Christian Schuler cotangent frame from screen-space derivatives.
     let dp2perp = cross(dp2, geo_n);
@@ -424,6 +413,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let muz_rad = vec3<f32>(6.5, 3.6, 1.25) * (scene.flash_pos.w * atten);
         color = color + eval_ggx_light(n, v, -dir, muz_rad, albedo, roughness, f0, n_dot_v);
     }
+
+    // Dynamic siren / neon spill (diffuse, scaled to the photoreal radiance range)
+    color = color + albedo * eval_point_lights(in.world_pos, n) * (2.4 * ao);
 
     // Subtle rim silhouette separation
     let rim = pow(1.0 - n_dot_v, 3.2) * (0.28 + 0.72 * n_dot_l);

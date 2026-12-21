@@ -1638,7 +1638,7 @@ mod tests {
             assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()));
             for v in &mesh.vertices {
                 assert!(v.position.iter().all(|x| x.is_finite()));
-                assert!(v.color[3] <= MAT_PLAIN);
+                assert!(v.color[3] <= crate::engine::types::MAT_GLOW);
             }
         }
         for (id, parts) in [(MeshId::ZombieUnified, 6), (MeshId::XenomorphUnified, 8)] {

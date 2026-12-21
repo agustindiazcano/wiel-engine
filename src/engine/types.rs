@@ -95,6 +95,11 @@ pub const MAT_WOOD: u8 = 2;
 pub const MAT_CLOTH: u8 = 3;
 /// Untextured painted metal / plastic (photoreal shader skips texture fetches).
 pub const MAT_PLAIN: u8 = 4;
+/// Self-lit surface (neon, lit windows, lamp heads, machine eyes): skips lighting, blooms in PHOTOREAL.
+pub const MAT_GLOW: u8 = 5;
+
+/// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
+pub const MAX_POINT_LIGHTS: usize = 12;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -229,6 +234,9 @@ pub struct SceneUniform {
     pub ground_color: [f32; 4],   // rgb = ground bounce ambient, w = time_of_day (0 Day, 1 Sunset, 2 Night)
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
+    pub light_count: [f32; 4],    // x = active point lights, yzw = reserved
+    /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
+    pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, RGBA color).

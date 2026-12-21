@@ -1,18 +1,3 @@
-struct SceneUniform {
-    view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
-    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
-    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
-    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
-    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
-    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day
-    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
-    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
-};
-
-@group(0) @binding(0)
-var<uniform> scene: SceneUniform;
 @group(0) @binding(1)
 var shadow_map: texture_depth_2d;
 @group(0) @binding(2)
@@ -245,7 +230,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, hemi_t) * ambient_strength;
 
     // Dynamic tactical flashlight & muzzle flash
-    let dyn_light = eval_tactical_lights(in.world_pos, n);
+    let dyn_light = eval_tactical_lights(in.world_pos, n) + eval_point_lights(in.world_pos, n);
 
     // Subtle rim light for strong tactical figure-ground separation
     let n_dot_v = max(dot(n, v), 0.0);

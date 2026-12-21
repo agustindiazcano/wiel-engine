@@ -1,18 +1,3 @@
-struct SceneUniform {
-    view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
-    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
-    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
-    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
-    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
-    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day
-    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
-    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
-};
-
-@group(0) @binding(0)
-var<uniform> scene: SceneUniform;
 @group(0) @binding(1)
 var shadow_map: texture_depth_2d;
 @group(0) @binding(2)
@@ -39,6 +24,7 @@ struct VertexOutput {
     @location(2) vert_color: vec3<f32>,
     @location(3) inst_color: vec4<f32>,
     @location(4) light_pos: vec4<f32>,
+    @location(5) @interpolate(flat) mat_id: u32,
 };
 
 fn normal_matrix_3x3(m: mat4x4<f32>) -> mat3x3<f32> {
@@ -74,6 +60,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.vert_color = vert.color.rgb;
     out.inst_color = inst.inst_color;
     out.light_pos = scene.light_view_proj * world_pos4;
+    out.mat_id = u32(round(vert.color.a * 255.0));
     return out;
 }
 
@@ -175,6 +162,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(tonemap_aces(fogged), 1.0);
     }
 
+    // Self-lit vertex material (neon, lit windows, lamp heads): tinted by the instance colour.
+    if (in.mat_id == MAT_GLOW_ID) {
+        let glow = in.vert_color * in.inst_color.rgb * 1.7;
+        return vec4<f32>(tonemap_aces(mix(glow, scene.fog_color.rgb, fog_t * 0.45)), 1.0);
+    }
+
     let n = normalize(in.world_normal);
     let l = normalize(scene.sun_dir.xyz);
     let v = normalize(scene.camera_pos.xyz - in.world_pos);
@@ -200,7 +193,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, hemi_t) * ambient_strength;
 
     // Dynamic tactical flashlight & muzzle flash
-    let dyn_light = eval_tactical_lights(in.world_pos, n);
+    let dyn_light = eval_tactical_lights(in.world_pos, n) + eval_point_lights(in.world_pos, n);
 
     // Subtle rim light for strong tactical figure-ground separation
     let n_dot_v = max(dot(n, v), 0.0);
