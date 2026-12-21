@@ -126,6 +126,7 @@ export class ThreeEngine {
       mesh.castShadow = !isSea && r.shadowMap.enabled; mesh.receiveShadow = !isSea;
       mesh.frustumCulled = false;
       if (isSea) mesh.renderOrder = 10;
+      if (isSea && cfg.opts.includes('nowater')) mesh.visible = false;
       scene.add(mesh);
       this.dyn = { mesh, ib };
       const svv = this.sim.static_vertices();

@@ -6,7 +6,7 @@ export class WielEngine {
     this.canvas = document.createElement('canvas');
     this.canvas.width = cfg.width; this.canvas.height = cfg.height;
     document.body.appendChild(this.canvas);
-    const opts = (cfg.opts.includes('bloom') ? 1 : 0) | (cfg.opts.includes('shadows') ? 2 : 0) | (cfg.opts.includes('dirty_upload') ? 4 : 0) | (cfg.opts.includes('tight_shadow_cull') ? 8 : 0) | (cfg.opts.includes('shadow_cache') ? 16 : 0);
+    const opts = (cfg.opts.includes('bloom') ? 1 : 0) | (cfg.opts.includes('shadows') ? 2 : 0) | (cfg.opts.includes('dirty_upload') ? 4 : 0) | (cfg.opts.includes('tight_shadow_cull') ? 8 : 0) | (cfg.opts.includes('shadow_cache') ? 16 : 0) | (cfg.opts.includes('nowater') ? 32 : 0);
     this.app = await WielApp.create(this.canvas, cfg.scene, cfg.preset, cfg.n, 1, opts);
     this.adapter = this.app.adapter();
   }

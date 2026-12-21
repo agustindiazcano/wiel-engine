@@ -7,7 +7,7 @@ export VK_ICD_FILENAMES=/opt/pw-browsers/chromium-1243/chrome-linux64/vk_swiftsh
 export NODE_PATH=$(npm root -g)
 R=results/raw; mkdir -p $R
 RUNS=${RUNS:-3}
-GROUPS_SEL=${*:-sim render game sea control ablation webgl2}
+GROUPS_SEL=${*:-sim render game sea control ablation webgl2 seacost}
 web() { # engine scene n mode opts cam preset tag
   local out="$R/web_${1}_${2}_${3}_${4}_${8}"
   [ -f "$out.csv" ] && return 0
@@ -63,6 +63,14 @@ if has ablation; then  # Wiel before/after, one optimisation at a time (web)
   for c in boxes:200 ragdolls:12 game:60 ref:768; do IFS=: read sc n <<<"$c"
     for o in dirty_upload shadow_cache tight_shadow_cull; do web wiel $sc $n full $BS+$o 0 day opt_$o; done
     web wiel $sc $n full $BS+dirty_upload+shadow_cache+tight_shadow_cull 0 day opt_all
+  done
+fi
+if has seacost; then   # sea cost split: full / no bloom / no water surface / neither
+  for e in wiel three-webgpu; do
+    web $e sea 128 full shadows 0 day c_nobloom
+    web $e sea 128 full bloom+shadows+nowater 0 day c_nowater
+    web $e sea 128 full shadows+nowater 0 day c_none
+    web $e sea 128 sim $BS 0 day c_simonly
   done
 fi
 echo "matrix done"
