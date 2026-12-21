@@ -1,4 +1,5 @@
 use crate::engine::mesh::terrain_height;
+use crate::game::effects::TERRAIN_MAX_HEIGHT;
 
 /// `terrain_height` without its flat-center early-out.
 fn full_formula(x: f32, z: f32) -> f32 {
@@ -27,4 +28,15 @@ fn early_out_matches_the_full_formula() {
             assert!(got == want, "({x}, {z}): {got} != {want}");
         }
     }
+}
+
+#[test]
+fn height_never_exceeds_the_particle_bound() {
+    let mut max = f32::MIN;
+    for i in -1200..=1200 {
+        for j in -1200..=1200 {
+            max = max.max(terrain_height(i as f32 * 0.25, j as f32 * 0.25));
+        }
+    }
+    assert!(max <= TERRAIN_MAX_HEIGHT, "{max}");
 }

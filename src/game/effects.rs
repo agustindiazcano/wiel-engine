@@ -46,6 +46,9 @@ impl<const N: usize> std::fmt::Write for StackText<N> {
     }
 }
 
+/// Upper bound of `terrain_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
+pub(crate) const TERRAIN_MAX_HEIGHT: f32 = 1.63;
+
 #[derive(Clone, Debug)]
 pub struct Tracer {
     pub start: Vec3,
@@ -118,21 +121,24 @@ impl Effects {
     }
 
     pub fn spawn_tracer(&mut self, start: Vec3, end: Vec3, hot_hit: bool) {
-        if self.tracers.len() >= Self::MAX_TRACERS {
-            self.tracers.remove(0);
-        }
         let color = if hot_hit {
             [1.0, 0.72, 0.22, 2.6]
         } else {
             [1.0, 0.88, 0.42, 2.1]
         };
-        self.tracers.push(Tracer {
+        let tracer = Tracer {
             start,
             end,
             life: 0.075,
             max_life: 0.075,
             color,
-        });
+        };
+        if self.tracers.len() < Self::MAX_TRACERS {
+            self.tracers.push(tracer);
+        } else if let Some(oldest) = self.tracers.iter_mut().min_by(|a, b| a.life.total_cmp(&b.life)) {
+            // All tracers live equally long, so the least life left is the oldest.
+            *oldest = tracer;
+        }
     }
 
     pub fn spawn_muzzle_flash(&mut self, muzzle_pos: Vec3, dir_xz: Vec2) {
@@ -294,17 +300,36 @@ impl Effects {
         self.hit_marker = (self.hit_marker - dt * 7.0).max(0.0);
         self.kill_marker = (self.kill_marker - dt * 4.5).max(0.0);
 
-        for t in &mut self.tracers {
-            t.life -= dt;
+        // Draw order does not matter, so the dead are swap-removed. The element moved
+        // into slot `i` has not been stepped yet and is handled next.
+        let mut i = 0;
+        while i < self.tracers.len() {
+            self.tracers[i].life -= dt;
+            if self.tracers[i].life > 0.0 {
+                i += 1;
+            } else {
+                self.tracers.swap_remove(i);
+            }
         }
-        self.tracers.retain(|t| t.life > 0.0);
 
-        for p in &mut self.particles {
+        let mut i = 0;
+        while i < self.particles.len() {
+            let p = &mut self.particles[i];
             p.life -= dt;
+            if p.life <= 0.0 {
+                self.particles.swap_remove(i);
+                continue;
+            }
+            i += 1;
             p.vel.y -= p.gravity * dt;
             p.pos += p.vel * dt;
 
-            let ground = terrain_height(p.pos.x, p.pos.z) + p.size * 0.4;
+            let rest = p.size * 0.4;
+            // Nothing this high can touch the ground.
+            if p.pos.y >= TERRAIN_MAX_HEIGHT + rest {
+                continue;
+            }
+            let ground = terrain_height(p.pos.x, p.pos.z) + rest;
             if p.pos.y < ground {
                 p.pos.y = ground;
                 if p.bounce > 0.0 && p.vel.y.abs() > 0.8 {
@@ -316,7 +341,6 @@ impl Effects {
                 }
             }
         }
-        self.particles.retain(|p| p.life > 0.0);
     }
 
     pub fn render(&self, renderer: &mut Renderer) {
