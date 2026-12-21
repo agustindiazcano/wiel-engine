@@ -13,7 +13,7 @@ MATERIALS = {
 }
 # Colors the engine applies per instance. Viewers need them here; the engine ignores the factor and
 # everything after the dot in a material name.
-BASE_COLOR = {"chitin": [0.11, 0.115, 0.13, 1.0], "paint.drum": [0.16, 0.22, 0.14, 1.0], "rock.gray": [0.33, 0.32, 0.30, 1.0]}
+BASE_COLOR = {"chitin": [0.11, 0.115, 0.13, 1.0], "paint.drum": [0.16, 0.22, 0.14, 1.0], "rock.gray": [0.95, 0.92, 0.86, 1.0]}
 
 
 def _quaternion(m):

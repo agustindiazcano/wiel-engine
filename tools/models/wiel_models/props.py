@@ -266,22 +266,22 @@ def _rock():
     dirs = rng.normal(size=(15, 3))
     dirs = (dirs / np.linalg.norm(dirs, axis=1, keepdims=True)).astype(np.float32)
     dist = 0.36 + 0.11 * rng.random(15)
-    base = ellipsoid((0, 0.24, 0), (0.60, 0.42, 0.50))
+    base = ellipsoid((0, 0.12, 0), (0.60, 0.50, 0.52))
 
     def f(p):
         d = base(p)
-        q = p - np.array([0, 0.22, 0], np.float32)
+        q = p - np.array([0, 0.14, 0], np.float32)
         for n, r in zip(dirs, dist):
             stretch = n * np.array([1.18, 0.80, 1.0], np.float32)
             d = smax(d, q @ stretch - r, 0.020)
-        strata = 0.012 * smoothstep(0.3, 0.7, np.sin(p[:, 1] * 52 + 4 * noise(p, 4, 2.0)))
-        return np.maximum(d - 0.022 * fbm(p, 9, 4, 1.0) + strata, -p[:, 1])
+        strata = 0.004 * smoothstep(0.3, 0.7, np.sin(p[:, 1] * 24 + 5 * noise(p, 3, 2.0)))
+        return np.maximum(d - 0.018 * fbm(p, 5, 3, 1.0) + strata, -p[:, 1])
 
     def color(p, n):
-        c = np.full((len(p), 3), 0.72, np.float32) * (1 + 0.25 * fbm(p, 5, 3, 1.0))[:, None]
-        return _mix(c, np.array([0.55, 0.58, 0.36], np.float32), 0.6 * smoothstep(0.35, 0.85, n[:, 1]) * smoothstep(-0.05, 0.35, fbm(p, 6, 3, 9.0)))
+        c = np.full((len(p), 3), 0.36, np.float32) * (1 + 0.25 * fbm(p, 5, 3, 1.0))[:, None]
+        return _mix(c, np.array([0.30, 0.33, 0.19], np.float32), 0.6 * smoothstep(0.35, 0.85, n[:, 1]) * smoothstep(-0.05, 0.35, fbm(p, 6, 3, 9.0)))
 
-    return [Layer(f, (-0.62, 0.0, -0.54), (0.62, 0.68, 0.54), "rock.gray", color, 1200, 0.0080)]
+    return [Layer(f, (-0.62, 0.0, -0.54), (0.62, 0.68, 0.54), "rock.gray", color, 1500, 0.0080)]
 
 
 MODELS = {

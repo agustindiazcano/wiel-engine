@@ -196,6 +196,15 @@ mod tests {
         }
     }
 
+    /// Weathered stone reflects 20 to 45 % of the light. Brighter vertex colors read as metal foil.
+    #[test]
+    fn rock_albedo_is_stone_like() {
+        let all = load();
+        let v = &get(&all, MeshId::Rock).vertices;
+        let mean = v.iter().map(|v| v.color[..3].iter().map(|&c| c as f32 / 255.0).sum::<f32>() / 3.0).sum::<f32>() / v.len() as f32;
+        assert!((0.20..0.45).contains(&mean), "mean albedo {mean}");
+    }
+
     #[test]
     fn triangle_budgets() {
         let all = load();
