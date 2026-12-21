@@ -57,18 +57,22 @@ struct VertexInput {
     @location(2) color: vec4<f32>,  // rgb = linear albedo, a = material id / 255
 };
 
+// Scalars share the w components. Material constants, fog, tint and shadow coordinates are
+// evaluated per vertex.
 struct VertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
-    @location(0) world_pos: vec3<f32>,
-    @location(1) world_normal: vec3<f32>,
-    @location(2) vert_color: vec3<f32>,
-    @location(3) inst_color: vec4<f32>, // a > 1 = emissive
-    @location(4) light_pos: vec4<f32>,
-    @location(5) @interpolate(flat) mat_id: u32,
-    // Object-space position + normal for texture mapping: textures stick to moving parts.
-    // uv_pos.w = hit flash (0..1).
-    @location(6) uv_pos: vec4<f32>,
-    @location(7) uv_n: vec3<f32>,
+    // w = fx: > 0 is the emissive strength, < 0 is minus the hit flash.
+    @location(0) world_pos: vec4<f32>,
+    // w = fog factor.
+    @location(1) world_normal: vec4<f32>,
+    // rgb = vertex albedo * instance tint, w = shadow map u.
+    @location(2) tint: vec4<f32>,
+    // Object-space position and normal for texture mapping, so textures stick to moving parts.
+    // w = shadow map v and depth.
+    @location(3) obj_pos: vec4<f32>,
+    @location(4) obj_n: vec4<f32>,
+    @location(5) @interpolate(flat) mat_params: vec4<f32>,
+    @location(6) @interpolate(flat) mat_id: u32,
 };
 
 fn unpack_mat(a: f32) -> u32 {
@@ -103,11 +107,11 @@ struct SurfaceUv {
     lod: f32,
 };
 
-// Box-projected UV. Derivatives come from the continuous object-space position, so the axis
-// switch on smooth surfaces never produces a mip seam. Must be called in uniform control flow.
-fn surface_uv(p: vec3<f32>, n: vec3<f32>, scale: f32) -> SurfaceUv {
-    let dx = dpdx(p) * scale;
-    let dy = dpdy(p) * scale;
+// Box-projected UV. `dpx` / `dpy` are the derivatives of the continuous object-space position
+// `p`, so the axis switch on smooth surfaces never produces a mip seam.
+fn surface_uv(p: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, n: vec3<f32>, scale: f32) -> SurfaceUv {
+    let dx = dpx * scale;
+    let dy = dpy * scale;
     let a = abs(n);
     var s: SurfaceUv;
     if (a.y >= a.x && a.y >= a.z) {
@@ -159,6 +163,26 @@ fn fog_factor(dist: f32) -> f32 {
     let fog_end = max(scene.fog_color.w, fog_start + 0.001);
     let t = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// Per-vertex half of VertexOutput, shared by the static and creature vertex stages.
+fn surface_output(world: vec3<f32>, n: vec3<f32>, obj_pos: vec3<f32>, vert: VertexInput, inst_tint: vec3<f32>, fx: f32) -> VertexOutput {
+    let world4 = vec4<f32>(world, 1.0);
+    // The light projection is orthographic (w = 1): map straight to shadow map uv + depth.
+    let light = (scene.light_view_proj * world4).xyz;
+    let shadow = vec3<f32>(light.x * 0.5 + 0.5, light.y * -0.5 + 0.5, light.z);
+    let mat_id = unpack_mat(vert.color.a);
+
+    var out: VertexOutput;
+    out.clip_pos = scene.view_proj * world4;
+    out.world_pos = vec4<f32>(world, fx);
+    out.world_normal = vec4<f32>(n, fog_factor(length(scene.camera_pos.xyz - world)));
+    out.tint = vec4<f32>(vert.color.rgb * inst_tint, shadow.x);
+    out.obj_pos = vec4<f32>(obj_pos, shadow.y);
+    out.obj_n = vec4<f32>(vert.normal.xyz, shadow.z);
+    out.mat_params = material_params(mat_id);
+    out.mat_id = mat_id;
+    return out;
 }
 
 // Zenith color derived from the hemisphere ambient; the horizon always equals the fog color.

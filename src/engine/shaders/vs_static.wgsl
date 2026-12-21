@@ -39,19 +39,11 @@ fn static_normal(n: vec3<f32>, inst: InstanceInput) -> vec3<f32> {
 fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     let world = apply_wind(static_world(vert.pos, inst), vert.normal.w);
 
-    var out: VertexOutput;
-    out.clip_pos = scene.view_proj * vec4<f32>(world, 1.0);
-    out.world_pos = world;
-    out.world_normal = static_normal(vert.normal.xyz, inst);
-    out.vert_color = vert.color.rgb;
-    out.inst_color = inst.inst_color;
-    out.light_pos = scene.light_view_proj * vec4<f32>(world, 1.0);
-    out.mat_id = unpack_mat(vert.color.a);
     // Object scale = length of each matrix column.
     let obj_scale = sqrt(inst.row_0.xyz * inst.row_0.xyz + inst.row_1.xyz * inst.row_1.xyz + inst.row_2.xyz * inst.row_2.xyz);
-    out.uv_pos = vec4<f32>(vert.pos * obj_scale, 0.0);
-    out.uv_n = vert.normal.xyz;
-    return out;
+    // Alpha above 1 marks emissive instances.
+    let glow = select(0.0, inst.inst_color.a, inst.inst_color.a > 1.0);
+    return surface_output(world, static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
 }
 
 @vertex

@@ -1,14 +1,14 @@
 // TOASTER fragment stage: one albedo/roughness fetch, Lambert + Blinn-Phong, PCF 3x3 with
 // early-out, hemisphere ambient, fog and ACES. Shared by static meshes, zombies and xenomorphs.
 
-fn sample_shadow_pcf(light_pos: vec4<f32>, n_dot_l: f32) -> f32 {
-    let proj = light_pos.xyz / max(light_pos.w, 1e-6);
-    let uv = vec2<f32>(proj.x * 0.5 + 0.5, proj.y * -0.5 + 0.5);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) {
+// `coord` is shadow map uv + depth.
+fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
+    let uv = coord.xy;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || coord.z < 0.0 || coord.z > 1.0) {
         return 1.0;
     }
 
-    let depth_ref = proj.z - max(0.0014 * (1.0 - n_dot_l), 0.0003);
+    let depth_ref = coord.z - max(0.0014 * (1.0 - n_dot_l), 0.0003);
     let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
     // Early-out: the 4 corner taps first. If they agree (fully lit / fully shadowed, i.e. most
     // pixels) the 3x3 average equals them; only penumbra pixels pay for the remaining 5 taps.
@@ -57,31 +57,30 @@ fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let mp = material_params(in.mat_id);
-    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
-
-    let to_cam = scene.camera_pos.xyz - in.world_pos;
-    let dist = length(to_cam);
-    let fog_t = fog_factor(dist);
+    let mp = in.mat_params;
+    let suv = surface_uv(in.obj_pos.xyz, dpdx(in.obj_pos.xyz), dpdy(in.obj_pos.xyz), in.obj_n.xyz, mp.x);
+    let world_pos = in.world_pos.xyz;
+    let fx = in.world_pos.w;
+    let fog_t = in.world_normal.w;
 
     // Emissive fast-path (tracers, muzzle flashes, sparks)
-    if (in.inst_color.a > 1.0) {
-        let emissive = in.vert_color * in.inst_color.rgb * in.inst_color.a;
+    if (fx > 0.5) {
+        let emissive = in.tint.rgb * fx;
         return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
     }
 
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
-    let flash = in.uv_pos.w;
-    let base_color = in.vert_color * in.inst_color.rgb * ar.rgb * 2.0;
+    let flash = max(-fx, 0.0);
+    let base_color = in.tint.rgb * ar.rgb * 2.0;
 
-    let n = normalize(in.world_normal);
+    let n = normalize(in.world_normal.xyz);
     let l = scene.sun_dir.xyz;
-    let v = to_cam / max(dist, 1e-4);
+    let v = normalize(scene.camera_pos.xyz - world_pos);
     let n_dot_l = max(dot(n, l), 0.0);
 
     var shadow = 0.0;
     if (n_dot_l > 0.001) {
-        shadow = sample_shadow_pcf(in.light_pos, n_dot_l);
+        shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l);
     }
     let direct = scene.sun_color.rgb * (n_dot_l * shadow);
 
@@ -91,7 +90,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ambient_strength = max(scene.sun_dir.w, 0.04);
     let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, n.y * 0.5 + 0.5) * ambient_strength;
-    let dyn_light = eval_tactical_lights(in.world_pos, n);
+    let dyn_light = eval_tactical_lights(world_pos, n);
 
     let n_dot_v = max(dot(n, v), 0.0);
     let f2 = (1.0 - n_dot_v) * (1.0 - n_dot_v);

@@ -8,19 +8,9 @@ fn creature_world(p: vec3<f32>, inst: CreatureInstance) -> vec4<f32> {
 @vertex
 fn vs_main(vert: VertexInput, inst: CreatureInstance) -> VertexOutput {
     let posed = animate(vert, inst);
-    let world_pos4 = creature_world(posed.p, inst);
-
-    var out: VertexOutput;
-    out.clip_pos = scene.view_proj * world_pos4;
-    out.world_pos = world_pos4.xyz;
-    out.world_normal = normalize(rot_y(posed.n, inst.anim_params.x));
-    out.vert_color = vert.color.rgb;
-    out.inst_color = vec4<f32>(inst.inst_color.rgb, 1.0);
-    out.light_pos = scene.light_view_proj * world_pos4;
-    out.mat_id = unpack_mat(vert.color.a);
-    out.uv_pos = vec4<f32>(vert.pos, inst.inst_color.a);
-    out.uv_n = vert.normal.xyz;
-    return out;
+    let world = creature_world(posed.p, inst).xyz;
+    let n = rot_y(posed.n, inst.anim_params.x);
+    return surface_output(world, n, vert.pos, vert, inst.inst_color.rgb, -inst.inst_color.a);
 }
 
 @vertex

@@ -42,12 +42,11 @@ fn interleaved_gradient_noise(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-fn sample_shadow_poisson_pcf(light_pos: vec4<f32>, n_dot_l: f32, frag_xy: vec2<f32>) -> f32 {
-    let inv_w = 1.0 / max(light_pos.w, 1e-6);
-    let proj = light_pos.xyz * inv_w;
-    let uv = vec2<f32>(proj.x * 0.5 + 0.5, proj.y * -0.5 + 0.5);
+// `coord` is shadow map uv + depth.
+fn sample_shadow_poisson_pcf(coord: vec3<f32>, n_dot_l: f32, frag_xy: vec2<f32>) -> f32 {
+    let uv = coord.xy;
 
-    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && proj.z >= 0.0 && proj.z <= 1.0;
+    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && coord.z >= 0.0 && coord.z <= 1.0;
     if (!in_bounds) {
         return 1.0;
     }
@@ -66,7 +65,7 @@ fn sample_shadow_poisson_pcf(light_pos: vec4<f32>, n_dot_l: f32, frag_xy: vec2<f
     var outer = 0.0;
     for (var k = 0; k < 8; k = k + 1) {
         let off = (rot * POISSON_25[POISSON_OUTER[k]]) * spread;
-        outer = outer + textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), proj.z - bias);
+        outer = outer + textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), coord.z - bias);
     }
     if (outer <= 0.0 || outer >= 8.0) {
         return outer * 0.125;
@@ -81,7 +80,7 @@ fn sample_shadow_poisson_pcf(light_pos: vec4<f32>, n_dot_l: f32, frag_xy: vec2<f
             shadow_map,
             shadow_sampler,
             clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)),
-            proj.z - bias,
+            coord.z - bias,
         );
     }
     return sum * (1.0 / 25.0);
@@ -176,24 +175,26 @@ fn eval_ggx_light(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let geo_n = normalize(in.world_normal);
-    let mp = material_params(in.mat_id);
-    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
-    let dp1 = dpdx(in.world_pos);
-    let dp2 = dpdy(in.world_pos);
+    let geo_n = normalize(in.world_normal.xyz);
+    let mp = in.mat_params;
+    let suv = surface_uv(in.obj_pos.xyz, dpdx(in.obj_pos.xyz), dpdy(in.obj_pos.xyz), in.obj_n.xyz, mp.x);
+    let world_pos = in.world_pos.xyz;
+    let fx = in.world_pos.w;
+    let dp1 = dpdx(world_pos);
+    let dp2 = dpdy(world_pos);
     let layer = i32(in.mat_id);
 
-    let to_cam = scene.camera_pos.xyz - in.world_pos;
+    let to_cam = scene.camera_pos.xyz - world_pos;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
     let l = scene.sun_dir.xyz;
-    let fog_t = fog_factor(dist);
+    let fog_t = in.world_normal.w;
     let sun_glare = pow(max(dot(-v, l), 0.0), 8.0) * 0.32 * scene.sun_color.rgb;
     let fog_col = scene.fog_color.rgb + sun_glare;
 
     // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
-    if (in.inst_color.a > 1.0) {
-        let emissive = in.vert_color * in.inst_color.rgb * (in.inst_color.a * 2.2);
+    if (fx > 0.5) {
+        let emissive = in.tint.rgb * (fx * 2.2);
         return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
     }
 
@@ -227,7 +228,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ao = nh.b;
     let roughness = clamp(ar.a, 0.10, 0.98);
-    let base = clamp(in.vert_color * in.inst_color.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
+    let base = clamp(in.tint.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
     let metallic = mp.z;
     let albedo = base * (1.0 - metallic);
     let f0 = mix(vec3<f32>(mp.w), base * 2.2 + vec3<f32>(0.06), metallic);
@@ -237,7 +238,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var shadow = 0.0;
     if (n_dot_l > 0.001 && dot(geo_n, l) > 0.0) {
-        shadow = sample_shadow_poisson_pcf(in.light_pos, n_dot_l, in.clip_pos.xy);
+        shadow = sample_shadow_poisson_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l, in.clip_pos.xy);
     }
 
     var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
@@ -263,7 +264,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Tactical flashlight + warm muzzle flash share the same origin.
     if (scene.flash_dir.w > 0.01 || scene.flash_pos.w > 0.01) {
-        let to_frag = in.world_pos - scene.flash_pos.xyz;
+        let to_frag = world_pos - scene.flash_pos.xyz;
         let d = length(to_frag);
         let dir = to_frag / max(d, 1e-4);
         if (scene.flash_dir.w > 0.01) {
@@ -285,7 +286,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let rim = pow(1.0 - n_dot_v, 3.2) * (0.28 + 0.72 * n_dot_l);
     color = color + mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45) * (rim * 0.12 * ao);
     let flash_col = select(vec3<f32>(2.0, 0.85, 0.55), vec3<f32>(0.35, 2.0, 0.25), in.mat_id == MAT_CHITIN);
-    color = color + flash_col * (in.uv_pos.w * (0.08 + 0.30 * rim));
+    color = color + flash_col * (max(-fx, 0.0) * (0.08 + 0.30 * rim));
 
     return vec4<f32>(mix(color, fog_col, fog_t), 1.0);
 }
