@@ -1,0 +1,189 @@
+// Shared scene contract, material table, noise and shadow filtering.
+// Concatenated (Rust `concat!`) in front of every lit / shadow / sky shader module.
+
+struct SceneUniform {
+    view_proj: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
+    camera_pos: vec4<f32>,   // xyz = camera world pos, w = elapsed time
+    sun_dir: vec4<f32>,      // xyz = normalized direction TO sun/moon, w = ambient strength
+    sun_color: vec4<f32>,    // rgb = sun/moon color, w = fog start
+    fog_color: vec4<f32>,    // rgb = fog color, w = fog end
+    sky_color: vec4<f32>,    // rgb = sky hemisphere ambient, w = graphics_mode
+    ground_color: vec4<f32>, // rgb = ground bounce ambient, w = time_of_day (0 day, 1 sunset, 2 night)
+    flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
+    flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
+    inv_view_proj: mat4x4<f32>,
+    map_params: vec4<f32>,   // x = map id (0 Earth, 1 LV-426)
+};
+
+@group(0) @binding(0)
+var<uniform> scene: SceneUniform;
+@group(0) @binding(1)
+var shadow_map: texture_depth_2d;
+@group(0) @binding(2)
+var shadow_sampler: sampler_comparison;
+@group(0) @binding(3)
+var mat_albedo_rough: texture_2d_array<f32>;
+@group(0) @binding(4)
+var mat_normal_height: texture_2d_array<f32>;
+@group(0) @binding(5)
+var mat_sampler: sampler;
+
+const PI: f32 = 3.14159265359;
+const LOG2_TEX_SIZE: f32 = 9.0;
+const TEX_SIZE: f32 = 512.0;
+
+// Material ids: must match MAT_* in types.rs (id == texture array layer).
+const MAT_TERRAIN: u32 = 0u;
+const MAT_STONE: u32 = 1u;
+const MAT_WOOD: u32 = 2u;
+const MAT_CLOTH: u32 = 3u;
+const MAT_PLAIN: u32 = 4u;
+const MAT_PAINT: u32 = 5u;
+const MAT_CONCRETE: u32 = 6u;
+const MAT_FOLIAGE: u32 = 7u;
+const MAT_RESIN: u32 = 8u;
+const MAT_SKIN: u32 = 9u;
+const MAT_GUNMETAL: u32 = 10u;
+const MAT_BARK: u32 = 11u;
+const MAT_ROCK: u32 = 12u;
+const MAT_CAMO: u32 = 13u;
+const MAT_CHITIN: u32 = 14u;
+const MAT_LAST: f32 = 14.0;
+
+struct VertexInput {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec4<f32>, // xyz = normal, w = part_id / 127 (static meshes: wind weight)
+    @location(2) color: vec4<f32>,  // rgb = linear albedo, a = material id / 255
+};
+
+struct VertexOutput {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) vert_color: vec3<f32>,
+    @location(3) inst_color: vec4<f32>, // a > 1 = emissive
+    @location(4) light_pos: vec4<f32>,
+    @location(5) @interpolate(flat) mat_id: u32,
+    // Object-space position + normal for texture mapping: textures stick to moving parts.
+    // uv_pos.w = hit flash (0..1).
+    @location(6) uv_pos: vec4<f32>,
+    @location(7) uv_n: vec3<f32>,
+};
+
+fn unpack_mat(a: f32) -> u32 {
+    return u32(clamp(round(a * 255.0), 0.0, MAT_LAST));
+}
+
+// x = tiles per meter, y = POM depth (0 = no parallax), z = metallic, w = dielectric F0.
+fn material_params(id: u32) -> vec4<f32> {
+    switch id {
+        case 0u: { return vec4<f32>(0.34, 0.030, 0.0, 0.04); }
+        case 1u: { return vec4<f32>(0.70, 0.030, 0.0, 0.04); }
+        case 2u: { return vec4<f32>(0.85, 0.030, 0.0, 0.04); }
+        case 3u: { return vec4<f32>(4.50, 0.0, 0.0, 0.03); }
+        case 4u: { return vec4<f32>(4.00, 0.0, 0.0, 0.045); }
+        case 5u: { return vec4<f32>(0.55, 0.0, 0.10, 0.05); }
+        case 6u: { return vec4<f32>(0.45, 0.022, 0.0, 0.04); }
+        case 7u: { return vec4<f32>(2.60, 0.0, 0.0, 0.04); }
+        case 8u: { return vec4<f32>(0.42, 0.055, 0.0, 0.07); }
+        case 9u: { return vec4<f32>(3.60, 0.0, 0.0, 0.035); }
+        case 10u: { return vec4<f32>(3.20, 0.0, 0.75, 0.05); }
+        case 11u: { return vec4<f32>(0.80, 0.030, 0.0, 0.04); }
+        case 12u: { return vec4<f32>(0.26, 0.026, 0.0, 0.05); }
+        case 13u: { return vec4<f32>(1.70, 0.0, 0.0, 0.03); }
+        default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
+    }
+}
+
+struct SurfaceUv {
+    uv: vec2<f32>,
+    ddx_uv: vec2<f32>,
+    ddy_uv: vec2<f32>,
+    lod: f32,
+};
+
+// Box-projected UV. Derivatives come from the continuous object-space position, so the axis
+// switch on smooth surfaces never produces a mip seam. Must be called in uniform control flow.
+fn surface_uv(p: vec3<f32>, n: vec3<f32>, scale: f32) -> SurfaceUv {
+    let dx = dpdx(p) * scale;
+    let dy = dpdy(p) * scale;
+    let a = abs(n);
+    var s: SurfaceUv;
+    if (a.y >= a.x && a.y >= a.z) {
+        s.uv = p.xz * scale;
+        // Slow domain warp hides the tile grid on ground planes (the only materials this coarse).
+        if (scale < 0.40) {
+            s.uv = s.uv + (1.3 * scale) * sin(p.zx * 0.23 + vec2<f32>(0.0, 1.7));
+        }
+        s.ddx_uv = dx.xz;
+        s.ddy_uv = dy.xz;
+    } else if (a.x >= a.z) {
+        s.uv = p.zy * scale;
+        s.ddx_uv = dx.zy;
+        s.ddy_uv = dy.zy;
+    } else {
+        s.uv = p.xy * scale;
+        s.ddx_uv = dx.xy;
+        s.ddy_uv = dy.xy;
+    }
+    // Geometric mean of both footprint axes: sharper than max() at grazing angles, no shimmer.
+    let area2 = max(dot(s.ddx_uv, s.ddx_uv) * dot(s.ddy_uv, s.ddy_uv), 1e-24);
+    s.lod = clamp(0.25 * log2(area2) + LOG2_TEX_SIZE, 0.0, 9.0);
+    return s;
+}
+
+fn normal_matrix_3x3(m: mat4x4<f32>) -> mat3x3<f32> {
+    let c0 = m[0].xyz;
+    let c1 = m[1].xyz;
+    let c2 = m[2].xyz;
+    let r0 = cross(c1, c2);
+    let r1 = cross(c2, c0);
+    let r2 = cross(c0, c1);
+    let det = dot(c0, r0);
+    if (abs(det) < 1e-6) {
+        return mat3x3<f32>(c0, c1, c2);
+    }
+    let inv_det = 1.0 / det;
+    return mat3x3<f32>(r0 * inv_det, r1 * inv_det, r2 * inv_det);
+}
+
+fn rot_x(v: vec3<f32>, angle: f32) -> vec3<f32> {
+    let c = cos(angle);
+    let s = sin(angle);
+    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+fn rot_y(v: vec3<f32>, angle: f32) -> vec3<f32> {
+    let c = cos(angle);
+    let s = sin(angle);
+    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn fog_factor(dist: f32) -> f32 {
+    let fog_start = scene.sun_color.w;
+    let fog_end = max(scene.fog_color.w, fog_start + 0.001);
+    let t = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Zenith color derived from the hemisphere ambient; the horizon always equals the fog color.
+fn sky_zenith() -> vec3<f32> {
+    return scene.sky_color.rgb * mix(vec3<f32>(0.36, 0.55, 0.92), vec3<f32>(0.45, 0.60, 0.66), scene.map_params.x);
+}
+
+// Cheap analytic environment used for reflections.
+fn sky_env(dir: vec3<f32>) -> vec3<f32> {
+    let up = clamp(dir.y, 0.0, 1.0);
+    let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
+    return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}

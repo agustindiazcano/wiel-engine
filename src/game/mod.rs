@@ -5,6 +5,7 @@ pub mod effects;
 pub mod menu;
 pub mod player;
 pub mod shop;
+pub mod soldier;
 pub mod weapons;
 pub mod world;
 pub mod zombie;

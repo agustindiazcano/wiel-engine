@@ -93,8 +93,25 @@ pub const MAT_TERRAIN: u8 = 0;
 pub const MAT_STONE: u8 = 1;
 pub const MAT_WOOD: u8 = 2;
 pub const MAT_CLOTH: u8 = 3;
-/// Untextured painted metal / plastic (photoreal shader skips texture fetches).
+/// Fine-grained polymer / rubber / glass.
 pub const MAT_PLAIN: u8 = 4;
+/// Painted sheet metal: chipped edges, streaks, grime.
+pub const MAT_PAINT: u8 = 5;
+pub const MAT_CONCRETE: u8 = 6;
+pub const MAT_FOLIAGE: u8 = 7;
+/// Biomechanical hive resin.
+pub const MAT_RESIN: u8 = 8;
+pub const MAT_SKIN: u8 = 9;
+pub const MAT_GUNMETAL: u8 = 10;
+pub const MAT_BARK: u8 = 11;
+/// Volcanic basalt.
+pub const MAT_ROCK: u8 = 12;
+/// Camouflage ripstop.
+pub const MAT_CAMO: u8 = 13;
+/// Wet xenomorph exoskeleton.
+pub const MAT_CHITIN: u8 = 14;
+/// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
+pub const MAT_COUNT: usize = 15;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -229,6 +246,8 @@ pub struct SceneUniform {
     pub ground_color: [f32; 4],   // rgb = ground bounce ambient, w = time_of_day (0 Day, 1 Sunset, 2 Night)
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
+    pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
+    pub map_params: [f32; 4],     // x = map id
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, RGBA color).
@@ -267,7 +286,7 @@ pub enum MeshId {
     RuinWall = 6,
     HumanoidBody = 7,
     HumanoidHead = 8,
-    HumanoidLimb = 9,
+    HumanoidUpperArm = 9,
     WeaponRifle = 10,
     Tracer = 11,
     Particle = 12,
@@ -281,10 +300,28 @@ pub enum MeshId {
     WeaponSmg = 20,
     WeaponFlamer = 21,
     WeaponM249 = 22,
-    HumanoidArm = 23,
-    HumanoidLeg = 24,
+    HumanoidForearm = 23,
+    HumanoidThigh = 24,
     HumanoidFace = 25,
-    COUNT = 26,
+    HumanoidShin = 26,
+    ZombieLod = 27,
+    XenomorphLod = 28,
+    TreeLod = 29,
+    Barrel = 30,
+    Truck = 31,
+    Watchtower = 32,
+    GrassPatch = 33,
+    Rock = 34,
+    HiveArch = 35,
+    BarbedWire = 36,
+    ResinWall = 37,
+    Rubble = 38,
+    DeadTree = 39,
+    HouseWall = 40,
+    HiveTendrils = 41,
+    /// Mirrored forearm with the thumb on the other side (right hand).
+    HumanoidForearmR = 42,
+    COUNT = 43,
 }
 
 impl MeshId {
@@ -304,4 +341,6 @@ pub struct RenderStats {
     pub draw_calls: u32,
     pub total_instances: u32,
     pub culled_instances: u32,
+    /// Triangles submitted in the main and shadow passes.
+    pub triangles: u32,
 }

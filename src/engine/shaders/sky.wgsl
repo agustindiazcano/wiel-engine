@@ -1,0 +1,138 @@
+// Procedural sky drawn at the far plane after all opaque geometry (only uncovered pixels shade).
+
+fn hash21(p: vec2<f32>) -> f32 {
+    var q = fract(vec3<f32>(p.xyx) * 0.1031);
+    q = q + dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash21(i), hash21(i + vec2<f32>(1.0, 0.0)), u.x),
+        mix(hash21(i + vec2<f32>(0.0, 1.0)), hash21(i + vec2<f32>(1.0, 1.0)), u.x),
+        u.y,
+    );
+}
+
+fn is_toaster() -> bool {
+    return scene.sky_color.w < 0.5;
+}
+
+// Two octaves, rescaled to the mean and spread of the 5-octave version.
+fn fbm2(p: vec2<f32>) -> f32 {
+    return 0.60 * vnoise(p) + 0.36 * vnoise(vec2<f32>(p.x * 2.4 - p.y * 1.8, p.x * 1.8 + p.y * 2.4) + vec2<f32>(3.1, 7.7));
+}
+
+fn fbm(p0: vec2<f32>) -> f32 {
+    if (is_toaster()) {
+        return fbm2(p0);
+    }
+    var p = p0;
+    var a = 0.5;
+    var s = 0.0;
+    for (var i = 0; i < 5; i = i + 1) {
+        s = s + a * vnoise(p);
+        p = vec2<f32>(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + vec2<f32>(3.1, 7.7);
+        a = a * 0.5;
+    }
+    return s;
+}
+
+struct SkyOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) far_pos: vec4<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
+    let xy = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u)) * 2.0 - vec2<f32>(1.0);
+    var out: SkyOut;
+    out.clip_pos = vec4<f32>(xy, 1.0, 1.0);
+    out.far_pos = scene.inv_view_proj * vec4<f32>(xy, 1.0, 1.0);
+    return out;
+}
+
+fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32) -> vec3<f32> {
+    let l = scene.sun_dir.xyz;
+    let sun = max(dot(dir, l), 0.0);
+    let night = step(1.5, scene.ground_color.w);
+    var col = base;
+
+    if (night > 0.5) {
+        let g = dir.xz / (abs(dir.y) + 0.35) * 90.0;
+        let star = step(0.9965, hash21(floor(g))) * smoothstep(0.5, 0.1, length(fract(g) - 0.5));
+        col = col + vec3<f32>(0.75, 0.82, 1.0) * star * up;
+    }
+    col = col + scene.sun_color.rgb * (pow(sun, 10.0) * 0.16 + pow(sun, 900.0) * 5.0);
+
+    // Two sun-shaded cloud samples on a plane; density difference toward the sun fakes thickness.
+    let drift = scene.camera_pos.w * 0.006;
+    let p = dir.xz / (dir.y + 0.16) * 1.15 + vec2<f32>(drift, drift * 0.4);
+    let d0 = fbm(p * 1.35);
+    let cover = smoothstep(0.46, 0.74, d0);
+    if (cover <= 0.0) {
+        return col;
+    }
+    var light = 1.05 - cover * 0.35;
+    if (!is_toaster()) {
+        light = clamp(0.62 + (d0 - fbm(p * 1.35 + l.xz * 0.22)) * 2.6, 0.25, 1.15);
+    }
+    let cloud = mix(scene.sky_color.rgb * 0.55, scene.sun_color.rgb * 0.95 + scene.sky_color.rgb * 0.15, light);
+    return mix(col, cloud, cover * smoothstep(0.015, 0.22, dir.y) * 0.85);
+}
+
+fn alien_sky(dir: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
+    var col = base;
+    // Ringed gas giant (Calpamos) low over the hive.
+    let c = normalize(vec3<f32>(0.42, 0.34, 0.84));
+    let u = normalize(cross(vec3<f32>(0.25, 1.0, 0.0), c));
+    let w = cross(c, u);
+    let q = vec2<f32>(dot(dir, u), dot(dir, w)) / 0.26;
+    let facing = step(0.0, dot(dir, c));
+    let r2 = dot(q, q);
+    if (r2 < 1.0) {
+        let n = u * q.x + w * q.y - c * sqrt(1.0 - r2);
+        let lit = clamp(dot(n, normalize(scene.sun_dir.xyz - c * 0.6)) * 0.9 + 0.12, 0.02, 1.0);
+        let band = fbm(vec2<f32>(q.y * 7.0 + vnoise(q * 3.0) * 0.7, 2.0));
+        let body = mix(vec3<f32>(0.30, 0.36, 0.36), vec3<f32>(0.62, 0.58, 0.46), band);
+        col = mix(col, body * lit * 0.9 + base * 0.35, facing * smoothstep(1.0, 0.96, r2) * 0.85);
+    }
+    let ring = length(vec2<f32>(q.x, q.y * 4.2 + q.x * 0.5));
+    let ring_mask = smoothstep(1.35, 1.42, ring) * smoothstep(2.15, 2.05, ring) * (0.55 + 0.45 * sin(ring * 42.0));
+    let behind = step(1.0, r2) + step(q.y + q.x * 0.12, 0.0);
+    col = col + vec3<f32>(0.30, 0.32, 0.28) * ring_mask * facing * min(behind, 1.0) * 0.35;
+
+    // Fast storm deck with distant lightning.
+    let t = scene.camera_pos.w;
+    let p = dir.xz / (max(dir.y, 0.0) + 0.14) * 0.9 + vec2<f32>(t * 0.03, t * 0.012);
+    let d = fbm(p * 1.6);
+    let cover = smoothstep(0.34, 0.72, d);
+    var strike = step(0.985, hash21(vec2<f32>(floor(t * 7.0), 3.0)));
+    if (strike > 0.0) {
+        strike = smoothstep(0.5, 0.8, fbm(p * 0.7));
+    }
+    let cloud = mix(scene.fog_color.rgb * 0.35, scene.sky_color.rgb * 0.95, d * d) + vec3<f32>(0.5, 0.65, 0.8) * strike;
+    return mix(col, cloud, cover * smoothstep(0.0, 0.18, dir.y) * 0.8);
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let dir = normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz);
+    let up = clamp(dir.y, 0.0, 1.0);
+    let base = mix(scene.fog_color.rgb, sky_zenith(), smoothstep(0.0, 0.62, up));
+    var col = base;
+    if (dir.y > 0.0) {
+        if (scene.map_params.x > 0.5) {
+            col = alien_sky(dir, base);
+        } else {
+            col = earth_sky(dir, base, up);
+        }
+    }
+    if (is_toaster()) {
+        col = tonemap_aces(col);
+    }
+    return vec4<f32>(col, 1.0);
+}
