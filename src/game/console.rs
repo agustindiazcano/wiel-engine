@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 use glam::{Vec2, Vec3};
 
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, MapId, RenderStats, TimeOfDay};
+use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
 use crate::game::Game;
 
@@ -25,6 +25,7 @@ commands (one per line, '#' comments):
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
+  cam prop crate|spire|egg|tree|sandbag|barrel|ruinwall N   frame map prop N (zero-based)
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
   cam free                     release a locked pose
@@ -259,6 +260,22 @@ impl DebugConsole {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
                     }
                 }
+                Some("prop") => {
+                    let kind = match parts.get(2).copied().and_then(prop_mesh) {
+                        Some(kind) => kind,
+                        None => {
+                            println!("[console] unknown prop");
+                            return false;
+                        }
+                    };
+                    let index = parts.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if let Some(p) = game.world.props.iter().filter(|p| p.mesh == kind).nth(index) {
+                        let eye = p.center + Vec3::new(0.87, 0.40, 1.43) * p.radius;
+                        game.camera.cinematic = Some((eye, p.center));
+                    } else {
+                        println!("[console] no such prop");
+                    }
+                }
                 Some("pose") => match (num(2), num(3), num(4), num(5), num(6), num(7)) {
                     (Some(ex), Some(ey), Some(ez), Some(tx), Some(ty), Some(tz)) => {
                         game.camera.cinematic =
@@ -367,5 +384,36 @@ impl DebugConsole {
             other => println!("[console] unknown command '{other}' (try 'help')"),
         }
         false
+    }
+}
+
+/// Console name of a map prop (`cam prop NAME N`) to its mesh. A barrel is the Cylinder prop.
+fn prop_mesh(name: &str) -> Option<MeshId> {
+    Some(match name {
+        "crate" => MeshId::Crate,
+        "spire" => MeshId::AlienHiveSpire,
+        "egg" => MeshId::AlienEgg,
+        "tree" => MeshId::Tree,
+        "sandbag" => MeshId::Sandbag,
+        "barrel" => MeshId::Cylinder,
+        "ruinwall" => MeshId::RuinWall,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cam_prop_names_resolve_to_meshes() {
+        assert_eq!(prop_mesh("crate"), Some(MeshId::Crate));
+        assert_eq!(prop_mesh("tree"), Some(MeshId::Tree));
+        assert_eq!(prop_mesh("spire"), Some(MeshId::AlienHiveSpire));
+        assert_eq!(prop_mesh("egg"), Some(MeshId::AlienEgg));
+        assert_eq!(prop_mesh("sandbag"), Some(MeshId::Sandbag));
+        assert_eq!(prop_mesh("barrel"), Some(MeshId::Cylinder));
+        assert_eq!(prop_mesh("ruinwall"), Some(MeshId::RuinWall));
+        assert_eq!(prop_mesh("nope"), None);
     }
 }
