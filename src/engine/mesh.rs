@@ -1,10 +1,12 @@
+mod beasts;
+mod city;
 mod emitters;
 mod patrol;
 
 use glam::{Quat, Vec3};
 
 use crate::engine::types::{
-    MeshData, MeshId, Vertex, MAT_CLOTH, MAT_PLAIN, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
+    MeshData, MeshId, Vertex, MAT_CLOTH, MAT_GLOW, MAT_PLAIN, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
 };
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
@@ -62,6 +64,8 @@ struct MeshBuilder {
     vertices: Vec<Vertex>,
     indices: Vec<u16>,
     part_id: i8,
+    /// When true, new vertices are tagged MAT_GLOW (kept by `tag_material`).
+    glow: bool,
 }
 
 impl MeshBuilder {
@@ -71,6 +75,10 @@ impl MeshBuilder {
 
     fn set_part(&mut self, part_id: i8) {
         self.part_id = part_id;
+    }
+
+    fn set_glow(&mut self, glow: bool) {
+        self.glow = glow;
     }
 
     fn finish(self) -> MeshData {
@@ -98,12 +106,11 @@ impl MeshBuilder {
         } else {
             Vec3::Y
         };
-        self.vertices.push(Vertex::pack_with_part(
-            pos.to_array(),
-            n.to_array(),
-            color,
-            self.part_id,
-        ));
+        let mut v = Vertex::pack_with_part(pos.to_array(), n.to_array(), color, self.part_id);
+        if self.glow {
+            v.color[3] = MAT_GLOW;
+        }
+        self.vertices.push(v);
         idx
     }
 
@@ -424,7 +431,9 @@ impl MeshBuilder {
 /// Builds all 18 built-in procedural meshes in exact `MeshId` enum order.
 fn tag_material(mut mesh: MeshData, mat_id: u8) -> MeshData {
     for v in &mut mesh.vertices {
-        v.color[3] = mat_id;
+        if v.color[3] != MAT_GLOW {
+            v.color[3] = mat_id;
+        }
     }
     mesh
 }
@@ -458,6 +467,31 @@ pub fn build_all_meshes() -> Vec<MeshData> {
         tag_material(build_humanoid_leg(), MAT_CLOTH),    // 24
         tag_material(build_humanoid_face(), MAT_PLAIN),   // 25
         tag_material(patrol::mask(), MAT_PLAIN), // 26
+        tag_material(city::terrain_city(), MAT_STONE), // 27
+        tag_material(city::tower_tall(), MAT_STONE),  // 28
+        tag_material(city::tower_block(), MAT_STONE), // 29
+        tag_material(city::billboard(), MAT_PLAIN),   // 30
+        tag_material(city::billboard_tall(), MAT_PLAIN), // 31
+        tag_material(city::sedan_civilian(), MAT_PLAIN), // 32
+        tag_material(city::sedan_taxi(), MAT_PLAIN),  // 33
+        tag_material(city::sedan_police(), MAT_PLAIN), // 34
+        tag_material(city::ambulance(), MAT_PLAIN),   // 35
+        tag_material(city::street_lamp(), MAT_PLAIN), // 36
+        tag_material(city::traffic_light(), MAT_PLAIN), // 37
+        tag_material(city::city_stairs(), MAT_PLAIN), // 38
+        tag_material(city::barrier(), MAT_PLAIN),     // 39
+        tag_material(city::terrain_waste(), MAT_TERRAIN), // 40
+        tag_material(city::tank_wreck(), MAT_PLAIN),  // 41
+        tag_material(city::bomber(), MAT_PLAIN),      // 42
+        tag_material(city::machine_spire(), MAT_STONE), // 43
+        tag_material(city::storm_cloud(), MAT_PLAIN), // 44
+        tag_material(beasts::raptor(), MAT_CLOTH),    // 45
+        tag_material(beasts::rex(), MAT_CLOTH),       // 46
+        tag_material(beasts::squid(), MAT_CLOTH),     // 47
+        tag_material(beasts::android(), MAT_PLAIN),   // 48
+        tag_material(beasts::juggernaut(), MAT_PLAIN), // 49
+        tag_material(beasts::sentinel(), MAT_PLAIN),  // 50
+        tag_material(beasts::walker(), MAT_PLAIN),    // 51
     ];
     debug_assert_eq!(meshes.len(), MeshId::ALL_COUNT);
     meshes
@@ -1641,6 +1675,22 @@ mod tests {
                 assert!(v.color[3] <= crate::engine::types::MAT_GLOW);
             }
         }
+        // Beast rigs: the part id range selects the species animation in beast_anim.wgsl.
+        for (id, lo, hi) in [
+            (MeshId::Raptor, 0, 6),
+            (MeshId::Rex, 0, 6),
+            (MeshId::Squid, 16, 27),
+            (MeshId::Android, 32, 37),
+            (MeshId::Juggernaut, 32, 37),
+            (MeshId::Sentinel, 48, 57),
+            (MeshId::Walker, 64, 70),
+        ] {
+            let verts = &meshes[id as usize].vertices;
+            assert!(verts.iter().all(|v| (lo..=hi).contains(&v.normal[3])), "{id:?} part out of range");
+            assert!(verts.iter().any(|v| v.color[3] == crate::engine::types::MAT_GLOW), "{id:?} has no glow");
+        }
+        // Ground meshes stay at y >= 0 on the flat city.
+        assert!(meshes[MeshId::TerrainCity as usize].vertices.iter().all(|v| v.position[1] >= 0.0));
         for (id, parts) in [(MeshId::ZombieUnified, 6), (MeshId::XenomorphUnified, 8)] {
             let verts = &meshes[id as usize].vertices;
             assert!(verts.iter().all(|v| (0..parts).contains(&v.normal[3])));
