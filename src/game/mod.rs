@@ -6,6 +6,8 @@ pub mod menu;
 pub mod player;
 pub mod shop;
 pub mod soldier;
+#[cfg(test)]
+mod terrain_tests;
 pub mod weapons;
 pub mod world;
 pub mod zombie;
