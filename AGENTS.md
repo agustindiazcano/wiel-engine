@@ -22,7 +22,7 @@ src/
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
-│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
+│   ├── mesh/                # assets (glTF embebidos de assets/models), builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
 │   │                        #   soldier, weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── textures.rs          # 15 materiales PBR procedurales 512x512 (capa del array == id de material)
@@ -47,6 +47,8 @@ src/
     ├── player.rs            # Movimiento WASD, apuntado, disparo, dash
     ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
     └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
+assets/models/               # .glb generados (embebidos con include_bytes!), stl/, REFERENCES.md
+tools/models/                # Generador Python de modelos (SDF -> glTF + STL), con tests
 docs/
 └── OPTIMIZATION_PLAN.md     # Plan de optimización Top 1% a nivel máquina (CPU + GPU + compilador)
 ```
@@ -67,6 +69,9 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 ## Reglas para Modelos y Materiales
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl`; `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
+- Marine, infected, stalker, barrel, crate, sandbags, brood pod and rock come from `assets/models/*.glb`. Edit them in
+  `tools/models` (see its README), never by hand; `mesh/assets.rs` tests pivots, colliders and budgets.
+  `--procedural-models` starts with the previous Rust builders for A/B captures and benchmarks.
 - Una malla nueva recibe LOD lejano y de sombra automáticos (`mesh/lod.rs`). Si es muy fina, agregarla a `keeps_full_detail`.
 
 ## Principios de Ingeniería y Performance ("Lenguaje Máquina")
