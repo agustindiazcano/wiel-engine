@@ -17,8 +17,10 @@
 - [x] **Sandbox para agentes** (`console.rs`): scripts, stdin, capturas PNG por GPU, `stats`, `bench`, `--novsync`.
 - [x] **perf(gpu)**: terreno al final (early-Z) + PCF con early-out en todos los shaders. UHD 620: LV-426 PHOTOREAL 41.4 → 65.9 FPS.
 - [x] **Repositorio remoto** conectado: `https://github.com/agustindiazcano/wiel-engine`.
+- [x] **Remodelado visual completo**: marines con codos y rodillas (IK), 5 armas, zombies, xenomorfos, props de ambos mapas, dropship, 15 materiales PBR 512x512, cielo procedural, pasto con viento, AO horneado y LOD.
 
 ## Pendiente (Siguiente Iteración)
+- [ ] 🔴 **Medir el remodelado en la UHD 620** con `sandbox/bench.txt` (solo se midió con Vulkan por software, donde es ~2x más lento). Si TOASTER cae de 60 FPS: bajar `PROP_LOD_DIST`, `grass_dist` y `CREATURE_LOD_DIST`.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos (posible `tracers.remove(0)`, `particles.retain`, recreación de buffers).
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
