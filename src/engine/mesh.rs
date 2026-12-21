@@ -1,5 +1,7 @@
-//! Procedural meshes, one module per family. Everything is generated at startup (no asset files).
+//! Meshes by family. Embedded glTF models (`assets`) take precedence; everything else is generated
+//! at startup by the procedural builders.
 
+mod assets;
 mod builder;
 mod dropship;
 mod lod;
@@ -66,6 +68,7 @@ fn build(id: usize) -> MeshData {
 
 /// Builds every mesh in `MeshId` order, spread over all cores (AO baking dominates).
 pub fn build_all_meshes() -> Vec<MeshData> {
+    let imported = assets::load();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::OnceLock<MeshData>> = (0..MeshId::ALL_COUNT).map(|_| std::sync::OnceLock::new()).collect();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
@@ -74,7 +77,7 @@ pub fn build_all_meshes() -> Vec<MeshData> {
             scope.spawn(|| loop {
                 let id = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(slot) = slots.get(id) else { break };
-                let _ = slot.set(build(id));
+                let _ = slot.set(imported[id].clone().unwrap_or_else(|| build(id)));
             });
         }
     });
