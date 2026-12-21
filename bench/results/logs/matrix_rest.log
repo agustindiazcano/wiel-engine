@@ -4,3 +4,8 @@ native ref 192 render base
 native ref 192 full base
 native ref 768 render base
 native ref 768 full base
+native balls 100 render base
+native balls 100 full base
+native balls 250 render base
+native balls 250 full base
+native balls 500 render base
