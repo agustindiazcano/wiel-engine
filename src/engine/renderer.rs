@@ -1914,3 +1914,33 @@ fn create_hud_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         mapped_at_creation: false,
     })
 }
+
+#[cfg(test)]
+mod shader_tests {
+    use wgpu::naga;
+
+    macro_rules! wgsl {
+        ($($file:literal),+) => {
+            concat!($(include_str!(concat!("shaders/", $file))),+)
+        };
+    }
+
+    #[test]
+    fn scene_shaders_validate() {
+        let modules = [
+            wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),
+            wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
+            wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
+            wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "sky.wgsl"),
+        ];
+        for source in modules {
+            let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        }
+    }
+}
