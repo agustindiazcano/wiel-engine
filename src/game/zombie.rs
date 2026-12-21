@@ -16,6 +16,45 @@ pub enum ZombieKind {
     Warrior,
 }
 
+/// Static per-kind tuning. The same kind can be a different species per map.
+struct Profile {
+    hp: f32,
+    speed: (f32, f32),
+    radius: f32,
+    damage: f32,
+    scale: (f32, f32),
+    /// Gait phase advance per metre travelled.
+    anim_rate: f32,
+    /// Seconds between melee hits.
+    cooldown: f32,
+    knockback: f32,
+    /// Health-bar anchor height above the ground (unscaled).
+    head_h: f32,
+}
+
+#[rustfmt::skip]
+fn profile(map: MapId, kind: ZombieKind) -> Profile {
+    use ZombieKind::*;
+    let (hp, speed, radius, damage, scale, head_h) = match (map, kind) {
+        // LV-426: drone, bipedal warrior, quadruped runner, praetorian
+        (MapId::AlienHive, Shambler) => (55.0, (2.60, 3.20), 0.48, 11.0, (0.96, 1.08), 1.92),
+        (MapId::AlienHive, Warrior) => (92.0, (3.10, 3.70), 0.56, 15.0, (1.14, 1.22), 2.15),
+        (MapId::AlienHive, Runner) => (44.0, (5.05, 5.75), 0.46, 10.0, (0.92, 1.04), 1.18),
+        (MapId::AlienHive, Brute) => (245.0, (2.10, 2.65), 0.85, 28.0, (1.58, 1.72), 2.75),
+        (_, Shambler) => (55.0, (2.25, 2.85), 0.48, 11.0, (0.96, 1.08), 1.88),
+        (_, Warrior) => (85.0, (2.85, 3.35), 0.54, 14.0, (1.12, 1.20), 2.08),
+        (_, Runner) => (36.0, (4.35, 5.15), 0.42, 8.5, (0.88, 0.98), 1.72),
+        (_, Brute) => (175.0, (1.75, 2.20), 0.76, 22.0, (1.38, 1.52), 2.45),
+    };
+    let (anim_rate, cooldown, knockback) = match kind {
+        Runner => (3.0, 0.65, 5.2),
+        Warrior => (2.45, 0.78, 3.0),
+        Brute => (1.55, 1.15, 1.8),
+        Shambler => (2.15, 0.90, 3.8),
+    };
+    Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
+}
+
 pub struct BulletHit {
     pub pos_xz: Vec2,
     pub killed: bool,
@@ -197,16 +236,7 @@ impl ZombieManager {
             }
             let x = self.pos_x[i];
             let z = self.pos_z[i];
-            let h = match (self.map_id, self.kind[i]) {
-                (MapId::AlienHive, ZombieKind::Brute) => 2.75,
-                (MapId::AlienHive, ZombieKind::Warrior) => 2.15,
-                (MapId::AlienHive, ZombieKind::Runner) => 1.18,
-                (MapId::AlienHive, ZombieKind::Shambler) => 1.92,
-                (MapId::EarthOutpost, ZombieKind::Brute) => 2.45,
-                (MapId::EarthOutpost, ZombieKind::Warrior) => 2.08,
-                (MapId::EarthOutpost, ZombieKind::Runner) => 1.72,
-                (MapId::EarthOutpost, ZombieKind::Shambler) => 1.88,
-            };
+            let h = profile(self.map_id, self.kind[i]).head_h;
             let head_pos = Vec3::new(x, terrain_height(x, z) + h, z);
             let hp_ratio = (hp / max_hp.max(0.001)).clamp(0.0, 1.0);
             f(head_pos, hp_ratio);
@@ -360,68 +390,14 @@ impl ZombieManager {
 
     fn spawn_kind(&mut self, pos: Vec2, player_pos: Vec2, kind: ZombieKind, rng: &mut impl Rng) {
         let hp_scale = 1.0 + (self.wave.saturating_sub(1) as f32) * 0.08;
-        let (hp, speed, radius, damage, scale) = match (self.map_id, kind) {
-            (MapId::AlienHive, ZombieKind::Shambler) => (
-                // Drone (normal black)
-                55.0 * hp_scale,
-                rng.gen_range(2.60..3.20),
-                0.48,
-                11.0,
-                rng.gen_range(0.96..1.08),
-            ),
-            (MapId::AlienHive, ZombieKind::Warrior) => (
-                // Bipedal Black Warrior
-                92.0 * hp_scale,
-                rng.gen_range(3.10..3.70),
-                0.56,
-                15.0,
-                rng.gen_range(1.14..1.22),
-            ),
-            (MapId::AlienHive, ZombieKind::Runner) => (
-                // 4-legged Quadruped Runner (~5.4 m/s)
-                44.0 * hp_scale,
-                rng.gen_range(5.05..5.75),
-                0.46,
-                10.0,
-                rng.gen_range(0.92..1.04),
-            ),
-            (MapId::AlienHive, ZombieKind::Brute) => (
-                // Praetorian royal guard (giant, huge HP)
-                245.0 * hp_scale,
-                rng.gen_range(2.10..2.65),
-                0.85,
-                28.0,
-                rng.gen_range(1.58..1.72),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Shambler) => (
-                55.0 * hp_scale,
-                rng.gen_range(2.25..2.85),
-                0.48,
-                11.0,
-                rng.gen_range(0.96..1.08),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Warrior) => (
-                85.0 * hp_scale,
-                rng.gen_range(2.85..3.35),
-                0.54,
-                14.0,
-                rng.gen_range(1.12..1.20),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Runner) => (
-                36.0 * hp_scale,
-                rng.gen_range(4.35..5.15),
-                0.42,
-                8.5,
-                rng.gen_range(0.88..0.98),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Brute) => (
-                175.0 * hp_scale,
-                rng.gen_range(1.75..2.20),
-                0.76,
-                22.0,
-                rng.gen_range(1.38..1.52),
-            ),
-        };
+        let pr = profile(self.map_id, kind);
+        let (hp, speed, radius, damage, scale) = (
+            pr.hp * hp_scale,
+            rng.gen_range(pr.speed.0..pr.speed.1),
+            pr.radius,
+            pr.damage,
+            rng.gen_range(pr.scale.0..pr.scale.1),
+        );
 
         let to_player = (player_pos - pos).normalize_or(Vec2::Y);
         self.pos_x.push(pos.x);
@@ -576,12 +552,8 @@ impl ZombieManager {
             self.pos_z[i] = new_pos.y;
 
             let move_speed = clamped_vel.length();
-            let anim_rate = match kind {
-                ZombieKind::Runner => 3.0,
-                ZombieKind::Warrior => 2.45,
-                ZombieKind::Brute => 1.55,
-                ZombieKind::Shambler => 2.15,
-            };
+            let pr = profile(self.map_id, kind);
+            let anim_rate = pr.anim_rate;
             self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
             let face_dir = if player_alive && dist_to_player < 5.0 {
@@ -600,12 +572,7 @@ impl ZombieManager {
                 && self.attack_cooldown[i] <= 0.0
             {
                 total_player_damage += damage;
-                self.attack_cooldown[i] = match kind {
-                    ZombieKind::Runner => 0.65,
-                    ZombieKind::Warrior => 0.78,
-                    ZombieKind::Brute => 1.15,
-                    ZombieKind::Shambler => 0.90,
-                };
+                self.attack_cooldown[i] = pr.cooldown;
             }
         }
 
@@ -688,12 +655,7 @@ impl ZombieManager {
         self.hp[idx] -= damage;
         self.hit_flash[idx] = 1.0;
 
-        let kb = match kind {
-            ZombieKind::Brute => 1.8,
-            ZombieKind::Warrior => 3.0,
-            ZombieKind::Runner => 5.2,
-            ZombieKind::Shambler => 3.8,
-        };
+        let kb = profile(self.map_id, kind).knockback;
         self.vel_x[idx] += knockback_dir.x * kb;
         self.vel_z[idx] += knockback_dir.y * kb;
 
