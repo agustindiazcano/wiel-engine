@@ -19,7 +19,6 @@ pub struct SpatialGrid {
     inv_cell_size: f32,
     half_extent: f32,
     offsets: [u32; NUM_CELLS + 1],
-    counts: [u32; NUM_CELLS],
     pending: Vec<(u16, u32)>,
     sorted_ids: Vec<u32>,
     dirty: bool,
@@ -33,7 +32,6 @@ impl SpatialGrid {
             inv_cell_size: 1.0 / safe_size,
             half_extent,
             offsets: [0; NUM_CELLS + 1],
-            counts: [0; NUM_CELLS],
             pending: Vec::with_capacity(512),
             sorted_ids: Vec::with_capacity(512),
             dirty: true,
@@ -94,29 +92,26 @@ impl SpatialGrid {
     /// Builds the contiguous CSR layout via linear O(N) counting sort.
     /// Performs zero heap allocations once `sorted_ids` capacity matches entity count.
     pub fn finalize(&mut self) {
-        self.counts.fill(0);
-
+        self.offsets.fill(0);
         for &(cell, _) in &self.pending {
-            self.counts[cell as usize] += 1;
+            self.offsets[cell as usize] += 1;
         }
 
+        // Each offset becomes the end of its cell.
         let mut sum = 0u32;
-        for i in 0..NUM_CELLS {
-            self.offsets[i] = sum;
-            sum += self.counts[i];
+        for offset in &mut self.offsets[..NUM_CELLS] {
+            sum += *offset;
+            *offset = sum;
         }
         self.offsets[NUM_CELLS] = sum;
 
-        let total = self.pending.len();
-        self.sorted_ids.resize(total, 0);
-
-        // Reuse `counts` as per-cell write cursors to avoid an extra 16 KB buffer.
-        self.counts.copy_from_slice(&self.offsets[..NUM_CELLS]);
-        for &(cell, id) in &self.pending {
-            let c = cell as usize;
-            let dst = self.counts[c] as usize;
-            self.sorted_ids[dst] = id;
-            self.counts[c] += 1;
+        // Scattering backwards moves each offset down to the start of its cell
+        // and keeps insertion order inside it.
+        self.sorted_ids.resize(self.pending.len(), 0);
+        for &(cell, id) in self.pending.iter().rev() {
+            let cursor = &mut self.offsets[cell as usize];
+            *cursor -= 1;
+            self.sorted_ids[*cursor as usize] = id;
         }
 
         self.dirty = false;
@@ -156,47 +151,68 @@ impl SpatialGrid {
         let r = Vec2::splat(radius.max(0.0));
         self.for_each_in_aabb(pos - r, pos + r, f);
     }
+}
 
-    #[inline]
-    fn query_aabb_into(&self, min_xz: Vec2, max_xz: Vec2, out: &mut Vec<usize>) {
-        out.clear();
-        let ((min_cx, min_cy), (max_cx, max_cy)) = self.cell_bounds(min_xz, max_xz);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::{rngs::StdRng, Rng, SeedableRng};
 
-        if !self.dirty {
-            for cy in min_cy..=max_cy {
-                let row = cy << GRID_SHIFT;
-                let start = self.offsets[row + min_cx] as usize;
-                let end = self.offsets[row + max_cx + 1] as usize;
-                let slice = &self.sorted_ids[start..end];
-                out.reserve(slice.len());
-                for &id in slice {
-                    out.push(id as usize);
+    /// Ids whose cell range overlaps the query's, in row-major cell then insertion order.
+    fn brute_force(grid: &SpatialGrid, items: &[(Vec2, Vec2)], min: Vec2, max: Vec2) -> Vec<usize> {
+        let (lo, hi) = grid.cell_bounds(min, max);
+        let mut out = Vec::new();
+        for cy in lo.1..=hi.1 {
+            for cx in lo.0..=hi.0 {
+                for (id, &(a, b)) in items.iter().enumerate() {
+                    let (ilo, ihi) = grid.cell_bounds(a, b);
+                    if (ilo.0..=ihi.0).contains(&cx) && (ilo.1..=ihi.1).contains(&cy) {
+                        out.push(id);
+                    }
                 }
             }
-        } else {
-            for &(cell, id) in &self.pending {
-                let c = cell as usize;
-                let cx = c & GRID_MASK;
-                let cy = c >> GRID_SHIFT;
-                if cx >= min_cx && cx <= max_cx && cy >= min_cy && cy <= max_cy {
-                    out.push(id as usize);
+        }
+        out
+    }
+
+    fn check(extent: f32) {
+        let mut rng = StdRng::seed_from_u64(7);
+        let mut grid = SpatialGrid::new(2.5);
+        // Two rounds so the second one rebuilds over stale offsets.
+        for count in [400usize, 90] {
+            grid.clear();
+            let mut items = Vec::new();
+            for id in 0..count {
+                // Range exceeds the grid so clamped border cells are covered.
+                let a = Vec2::new(rng.gen_range(-95.0..95.0), rng.gen_range(-95.0..95.0));
+                if extent > 0.0 {
+                    let b = a + Vec2::new(rng.gen_range(0.0..extent), rng.gen_range(0.0..extent));
+                    grid.insert_aabb(id, a, b);
+                    items.push((a, b));
+                } else {
+                    grid.insert(id, a);
+                    items.push((a, a));
                 }
+            }
+            grid.finalize();
+            for _ in 0..200 {
+                let c = Vec2::new(rng.gen_range(-90.0..90.0), rng.gen_range(-90.0..90.0));
+                let r = rng.gen_range(0.0..12.0);
+                let mut got = Vec::new();
+                grid.for_each_in_radius(c, r, |id| got.push(id));
+                let want = brute_force(&grid, &items, c - Vec2::splat(r), c + Vec2::splat(r));
+                assert_eq!(got, want);
             }
         }
     }
 
-    /// Collects all entity IDs in cells overlapping the circle `(pos, radius)` into `out`.
-    /// Clears `out` before appending. Callers should perform exact distance checks if needed.
-    #[inline]
-    pub fn query_radius(&self, pos: Vec2, radius: f32, out: &mut Vec<usize>) {
-        let r = Vec2::splat(radius.max(0.0));
-        self.query_aabb_into(pos - r, pos + r, out);
+    #[test]
+    fn point_queries_match_brute_force() {
+        check(0.0);
     }
 
-    /// Collects all entity IDs in cells overlapped by the bounding box of segment `a..b` into `out`.
-    /// Clears `out` before appending.
-    #[inline]
-    pub fn query_segment(&self, a: Vec2, b: Vec2, out: &mut Vec<usize>) {
-        self.query_aabb_into(a, b, out);
+    #[test]
+    fn aabb_insert_queries_match_brute_force() {
+        check(9.0);
     }
 }

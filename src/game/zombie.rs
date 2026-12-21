@@ -58,7 +58,6 @@ pub struct ZombieManager {
     pub to_spawn: u32,
     pub total_wave_zombies: u32,
     pub wave_pause: f32,
-    query_buf: Vec<usize>,
 }
 
 impl Default for ZombieManager {
@@ -103,7 +102,6 @@ impl ZombieManager {
             to_spawn: 0,
             total_wave_zombies: 0,
             wave_pause: 0.0,
-            query_buf: Vec::with_capacity(32),
         };
         mgr.start_next_wave();
         mgr
@@ -486,17 +484,11 @@ impl ZombieManager {
 
             // O(1) spatial grid neighbor query for crowd separation
             let sep_radius = radius * 2.35;
-            self.query_buf.clear();
-            self.grid.query_radius(pos, sep_radius, &mut self.query_buf);
-
             let mut sep_x = 0.0_f32;
             let mut sep_z = 0.0_f32;
-            for &j in &self.query_buf {
-                if j == i || j >= len {
-                    continue;
-                }
-                if self.death_timer[j] >= 0.0 {
-                    continue;
+            self.grid.for_each_in_radius(pos, sep_radius, |j| {
+                if j == i || j >= len || self.death_timer[j] >= 0.0 {
+                    return;
                 }
                 let dx = px - self.pos_x[j];
                 let dz = pz - self.pos_z[j];
@@ -512,7 +504,7 @@ impl ZombieManager {
                     sep_x += angle.cos() * 0.5;
                     sep_z += angle.sin() * 0.5;
                 }
-            }
+            });
 
             let to_player = player_pos - pos;
             let dist_to_player = to_player.length();
@@ -629,18 +621,15 @@ impl ZombieManager {
         for s in 0..=steps {
             let frac = (s as f32 / steps as f32) * max_t;
             let sample = a + seg * frac;
-            self.query_buf.clear();
-            self.grid.query_radius(sample, 2.35, &mut self.query_buf);
-
-            for &idx in &self.query_buf {
+            self.grid.for_each_in_radius(sample, 2.35, |idx| {
                 if idx >= len || self.death_timer[idx] >= 0.0 {
-                    continue;
+                    return;
                 }
 
                 let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
                 let t = ((z_pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
                 if t >= best_t {
-                    continue;
+                    return;
                 }
                 let closest = a + seg * t;
                 let hit_radius = self.radius[idx] + 0.16;
@@ -648,7 +637,7 @@ impl ZombieManager {
                     best_t = t;
                     best_idx = Some(idx);
                 }
-            }
+            });
             // Early exit once we've marched safely past the closest confirmed hit.
             if best_idx.is_some() && frac > best_t + 0.08 {
                 break;
@@ -698,24 +687,21 @@ impl ZombieManager {
         out_hits.clear();
         let fwd = dir_xz.normalize_or(Vec2::Y);
         let center = origin + fwd * (range * 0.5);
-        self.query_buf.clear();
-        self.grid.query_radius(center, range * 0.65 + 1.5, &mut self.query_buf);
-
         let len = self.death_timer.len();
         let range_sq = range * range;
-        for &idx in &self.query_buf {
+        self.grid.for_each_in_radius(center, range * 0.65 + 1.5, |idx| {
             if idx >= len || self.death_timer[idx] >= 0.0 {
-                continue;
+                return;
             }
             let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
             let to_z = z_pos - origin;
             let dist_sq = to_z.length_squared();
             if dist_sq > range_sq || dist_sq < 1e-5 {
-                continue;
+                return;
             }
             let to_dir = to_z / dist_sq.sqrt();
             if to_dir.dot(fwd) < cos_half_angle {
-                continue;
+                return;
             }
             let kind = self.kind[idx];
             self.hp[idx] -= damage;
@@ -735,7 +721,7 @@ impl ZombieManager {
                 killed,
                 kind,
             });
-        }
+        });
     }
 
     /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
