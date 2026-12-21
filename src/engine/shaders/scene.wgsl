@@ -39,7 +39,7 @@ fn eval_point_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let d = sqrt(d2);
         let l = to_l / max(d, 1e-4);
         let win = 1.0 - d2 / r2;
-        let atten = win * win / (1.0 + 0.35 * d2);
+        let atten = win * win / (1.0 + 10.0 * d2 / r2);
         let wrap = clamp((dot(n, l) + 0.25) / 1.25, 0.0, 1.0);
         acc = acc + ci.rgb * (ci.w * atten * wrap);
     }
