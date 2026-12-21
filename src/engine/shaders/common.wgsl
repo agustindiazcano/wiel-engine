@@ -139,16 +139,17 @@ fn surface_uv(p: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, n: vec3<f32>, scale:
     return s;
 }
 
-fn rot_x(v: vec3<f32>, angle: f32) -> vec3<f32> {
-    let c = cos(angle);
-    let s = sin(angle);
-    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+// Rotations take `sc` = (sin, cos) so one evaluation serves a position and its normal.
+fn sin_cos(angle: f32) -> vec2<f32> {
+    return vec2<f32>(sin(angle), cos(angle));
 }
 
-fn rot_y(v: vec3<f32>, angle: f32) -> vec3<f32> {
-    let c = cos(angle);
-    let s = sin(angle);
-    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+fn rot_x(v: vec3<f32>, sc: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(v.x, v.y * sc.y - v.z * sc.x, v.y * sc.x + v.z * sc.y);
+}
+
+fn rot_y(v: vec3<f32>, sc: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(v.x * sc.y + v.z * sc.x, v.y, -v.x * sc.x + v.z * sc.y);
 }
 
 fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {

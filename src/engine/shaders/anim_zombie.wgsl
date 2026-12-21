@@ -7,23 +7,15 @@ struct CreatureInstance {
     @location(5) inst_color: vec4<f32>,  // rgb = linear tint, a = hit_flash (0..1)
 };
 
-struct Posed {
-    p: vec3<f32>,
-    n: vec3<f32>,
-};
-
-fn turn(q: Posed, pivot: vec3<f32>, angle: f32) -> Posed {
-    return Posed(pivot + rot_x(q.p - pivot, angle), rot_x(q.n, angle));
-}
-
 fn animate(vert: VertexInput, inst: CreatureInstance) -> Posed {
     let part = i32(round(vert.normal.w * 127.0));
     let phase = inst.anim_params.y;
     let death_t = inst.anim_params.z;
     let alive = select(1.0, 0.0, death_t > 0.001);
     let side = select(-1.0, 1.0, (part & 1) == 0);
-    let swing = sin(phase) * side * alive;
-    let lift = max(cos(phase) * side, 0.0) * alive;
+    let gait = sin_cos(phase);
+    let swing = gait.x * side * alive;
+    let lift = max(gait.y * side, 0.0) * alive;
 
     let hip = vec3<f32>(0.0, 0.92, 0.0);
     var q = Posed(vert.pos, vert.normal.xyz);
@@ -45,9 +37,9 @@ fn animate(vert: VertexInput, inst: CreatureInstance) -> Posed {
             // Asymmetric reach: one arm grabs, the other hangs lower.
             q = turn(q, vec3<f32>(side * 0.19, 1.42, 0.0), -0.98 + side * 0.26 + swing * 0.20);
         }
-        let sway = sin(phase) * 0.06 * alive;
+        let sway = gait.x * 0.06 * alive;
         q = turn(q, hip, 0.20);
-        q.p = vec3<f32>(q.p.x + (q.p.y - hip.y) * sway, q.p.y + abs(sin(phase)) * 0.035 * alive, q.p.z);
+        q.p = vec3<f32>(q.p.x + (q.p.y - hip.y) * sway, q.p.y + abs(gait.x) * 0.035 * alive, q.p.z);
     }
 
     if (death_t > 0.001) {
