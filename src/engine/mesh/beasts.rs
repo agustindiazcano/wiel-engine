@@ -209,9 +209,9 @@ pub(super) fn raptor() -> MeshData {
         thigh_r: 0.13,
         tail_r: 0.20,
         arm_len: 1.0,
-        hide: srgb(0.44, 0.40, 0.24),
-        belly: srgb(0.74, 0.66, 0.48),
-        stripe: srgb(0.20, 0.16, 0.10),
+        hide: srgb(0.58, 0.52, 0.30),
+        belly: srgb(0.84, 0.76, 0.56),
+        stripe: srgb(0.26, 0.20, 0.12),
         eye: [1.0, 0.62, 0.05],
         sickle: true,
     })
@@ -226,8 +226,8 @@ pub(super) fn rex() -> MeshData {
         thigh_r: 0.21,
         tail_r: 0.30,
         arm_len: 0.55,
-        hide: srgb(0.30, 0.33, 0.24),
-        belly: srgb(0.58, 0.52, 0.40),
+        hide: srgb(0.42, 0.46, 0.32),
+        belly: srgb(0.70, 0.62, 0.48),
         stripe: srgb(0.16, 0.14, 0.10),
         eye: [1.0, 0.30, 0.04],
         sickle: false,
@@ -241,8 +241,8 @@ pub(super) fn rex() -> MeshData {
 
 pub(super) fn squid() -> MeshData {
     let mut b = MeshBuilder::new();
-    let flesh = srgb(0.52, 0.16, 0.22);
-    let pale = srgb(0.86, 0.64, 0.60);
+    let flesh = srgb(0.74, 0.24, 0.30);
+    let pale = srgb(0.94, 0.72, 0.66);
     let dark = srgb(0.22, 0.05, 0.12);
     let mottled = move |u: Vec3| {
         let spots = ((u.x * 11.0).sin() * (u.y * 9.0).cos() * 0.5 + 0.5).powf(3.0);

@@ -70,13 +70,16 @@ pub enum MapId {
     #[default]
     EarthOutpost = 0,
     AlienHive = 1,
+    NeonCity = 2,
 }
 
 impl MapId {
-    pub fn toggle(self) -> Self {
+    /// Cycles through all maps (Escape menu MAP entry).
+    pub fn next(self) -> Self {
         match self {
             Self::EarthOutpost => Self::AlienHive,
-            Self::AlienHive => Self::EarthOutpost,
+            Self::AlienHive => Self::NeonCity,
+            Self::NeonCity => Self::EarthOutpost,
         }
     }
 
@@ -84,6 +87,7 @@ impl MapId {
         match self {
             Self::EarthOutpost => "EARTH OUTPOST",
             Self::AlienHive => "LV-426 ALIEN HIVE",
+            Self::NeonCity => "NEON SQUARE",
         }
     }
 }

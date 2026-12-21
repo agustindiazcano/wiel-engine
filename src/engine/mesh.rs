@@ -1,5 +1,5 @@
 mod beasts;
-mod city;
+pub mod city;
 mod emitters;
 mod patrol;
 
@@ -9,10 +9,39 @@ use crate::engine::types::{
     MeshData, MeshId, Vertex, MAT_CLOTH, MAT_GLOW, MAT_PLAIN, MAT_STONE, MAT_TERRAIN, MAT_WOOD,
 };
 
+/// Ground profile selected by the active map (read by every `terrain_height` caller).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GroundProfile {
+    Rolling = 0,
+    City = 1,
+}
+
+static GROUND_PROFILE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_ground_profile(p: GroundProfile) {
+    GROUND_PROFILE.store(p as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// City ground: streets at 0, raised sidewalks / lots and the plaza island at curb height.
+#[inline]
+fn city_height(x: f32, z: f32) -> f32 {
+    let on_block = x.abs() > city::AVE_HALF && z.abs() > city::STREET_HALF;
+    let on_plaza = x.abs() < city::PLAZA_HALF_X && z > city::PLAZA_Z.0 && z < city::PLAZA_Z.1;
+    if on_block || on_plaza {
+        city::CURB_H
+    } else {
+        0.0
+    }
+}
+
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
 /// Nearly flat (`~0.0`) inside radius 16m around the origin so the central combat
 /// area feels crisp and clean, with gentle rolling berms/hills (up to ~1.6m) further out.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
+    if GROUND_PROFILE.load(std::sync::atomic::Ordering::Relaxed) == GroundProfile::City as u8 {
+        return city_height(x, z);
+    }
     let r = (x * x + z * z).sqrt();
     // Smoothstep transition from flat central arena (<= 15m) into rolling berms
     let t = ((r - 15.0) / 18.0).clamp(0.0, 1.0);

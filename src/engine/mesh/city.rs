@@ -12,7 +12,7 @@ pub const CURB_H: f32 = 0.15;
 pub const PLAZA_HALF_X: f32 = 4.6;
 pub const PLAZA_Z: (f32, f32) = (12.5, 36.0);
 
-const ASPHALT: [f32; 3] = [0.034, 0.036, 0.040];
+const ASPHALT: [f32; 3] = [0.060, 0.062, 0.068];
 const CONCRETE: [f32; 3] = [0.25, 0.245, 0.23];
 const PAINT_W: [f32; 3] = [0.70, 0.70, 0.66];
 const PAINT_Y: [f32; 3] = [0.75, 0.52, 0.05];
@@ -128,7 +128,7 @@ fn tower(w: f32, d: f32, h: f32, floor_h: f32, bay: f32, lit: f32, seed: i32) ->
     let frame = [0.08, 0.085, 0.09];
     b.add_box_ao(v(0., h * 0.5, 0.), v(w, h, d), wall, 1.0, 0.55);
     // Ground-floor storefront band (glowing) and a cornice on top.
-    let warm = [1.0, 0.82, 0.55];
+    let warm = [0.85, 0.62, 0.38];
     for (axis, len, depth) in [(0, w, d), (1, d, w)] {
         for s in [-1.0_f32, 1.0] {
             let nrm = if axis == 0 { v(0., 0., s) } else { v(s, 0., 0.) };
@@ -149,7 +149,7 @@ fn tower(w: f32, d: f32, h: f32, floor_h: f32, bay: f32, lit: f32, seed: i32) ->
                     let hsh = hash2(c + seed * 31 + axis * 7 + (s as i32) * 3, r + seed * 17);
                     let on = hsh < lit;
                     let col = if on {
-                        if hsh < lit * 0.35 { [0.62, 0.78, 1.0] } else { [1.0, 0.80, 0.50] }
+                        if hsh < lit * 0.35 { [0.36, 0.46, 0.62] } else { [0.62, 0.46, 0.26] }
                     } else {
                         [0.03, 0.04, 0.05]
                     };
@@ -184,11 +184,11 @@ impl MeshBuilder {
 }
 
 pub(super) fn tower_tall() -> MeshData {
-    tower(16.0, 16.0, 54.0, 3.4, 2.0, 0.42, 1)
+    tower(16.0, 16.0, 54.0, 3.4, 2.0, 0.30, 1)
 }
 
 pub(super) fn tower_block() -> MeshData {
-    tower(14.0, 12.0, 26.0, 3.3, 2.3, 0.55, 2)
+    tower(14.0, 12.0, 26.0, 3.3, 2.3, 0.38, 2)
 }
 
 /// LED billboard face (x -0.5..0.5, y 0..1) facing +Z. Pattern: logo disc + text bars + border.

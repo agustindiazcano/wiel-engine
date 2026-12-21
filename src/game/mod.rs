@@ -113,6 +113,14 @@ impl Game {
 
     /// Rebuilds the battlefield for `map` and (on LV-426) plays the dropship insertion.
     pub fn switch_map(&mut self, map: MapId) {
+        crate::engine::mesh::set_ground_profile(match map {
+            MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
+            _ => crate::engine::mesh::GroundProfile::Rolling,
+        });
+        if map == MapId::NeonCity {
+            // The square is built for the night: neon, sirens and lit windows.
+            self.menu.time_of_day = TimeOfDay::Night;
+        }
         self.world = World::generate(map);
         self.zombies.set_map(map);
         self.menu.map_id = map;
@@ -173,6 +181,9 @@ impl Game {
             ZombieKind::Runner => (22, 18),
             ZombieKind::Warrior => (32, 26),
             ZombieKind::Brute => (65, 55),
+            ZombieKind::Raptor => (28, 22),
+            ZombieKind::Squid => (60, 48),
+            ZombieKind::Rex => (140, 110),
         }
     }
 
@@ -432,7 +443,7 @@ impl Game {
                     if hit.killed {
                         let (g, xp) = Self::kill_reward(hit.kind);
                         self.player.add_reward(g, xp);
-                        let shake = if hit.kind == ZombieKind::Brute {
+                        let shake = if hit.kind.is_heavy() {
                             0.42
                         } else {
                             0.16
@@ -562,7 +573,7 @@ impl Game {
             flash_dir,
             muzzle_intensity,
         );
-        self.world.render(renderer);
+        self.world.render(renderer, self.elapsed);
         if self.world.map_id == MapId::AlienHive {
             self.cinematic.render(renderer);
         }
