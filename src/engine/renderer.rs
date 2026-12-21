@@ -1926,6 +1926,12 @@ mod shader_tests {
     }
 
     #[test]
+    fn shader_shadow_map_size_matches() {
+        let constant = format!("const SHADOW_SIZE: f32 = {}.0;", super::SHADOW_MAP_SIZE);
+        assert!(wgsl!("common.wgsl").contains(&constant));
+    }
+
+    #[test]
     fn scene_shaders_validate() {
         let modules = [
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),

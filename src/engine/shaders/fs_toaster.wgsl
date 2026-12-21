@@ -1,7 +1,9 @@
-// TOASTER fragment stage: one albedo/roughness fetch, Lambert + Blinn-Phong, PCF 3x3 with
-// early-out, hemisphere ambient, fog and ACES. Shared by static meshes, zombies and xenomorphs.
+// TOASTER fragment stage: one albedo/roughness fetch, Lambert + Blinn-Phong, 4-fetch PCF,
+// hemisphere ambient, fog and ACES. Shared by static meshes, zombies and xenomorphs.
 
-// `coord` is shadow map uv + depth.
+// Tent-filtered 3x3 PCF in 4 bilinear comparison fetches (Castano, "Shadow Mapping Summary").
+// Each fetch is a hardware 2x2 PCF whose position and weight cover two texels per axis; the
+// per-axis weights add to 4. `coord` is shadow map uv + depth.
 fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
     let uv = coord.xy;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || coord.z < 0.0 || coord.z > 1.0) {
@@ -9,23 +11,21 @@ fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
     }
 
     let depth_ref = coord.z - max(0.0014 * (1.0 - n_dot_l), 0.0003);
-    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
-    // Early-out: the 4 corner taps first. If they agree (fully lit / fully shadowed, i.e. most
-    // pixels) the 3x3 average equals them; only penumbra pixels pay for the remaining 5 taps.
-    var corners = 0.0;
-    for (var i = 0; i < 4; i = i + 1) {
-        let o = vec2<f32>(f32((i & 1) * 2 - 1), f32((i >> 1u) * 2 - 1)) * texel;
-        corners = corners + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o, depth_ref);
-    }
-    if (corners <= 0.0 || corners >= 4.0) {
-        return corners * 0.25;
-    }
-    var sum = corners + textureSampleCompareLevel(shadow_map, shadow_sampler, uv, depth_ref);
-    sum = sum + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(texel.x, 0.0), depth_ref);
-    sum = sum + textureSampleCompareLevel(shadow_map, shadow_sampler, uv - vec2<f32>(texel.x, 0.0), depth_ref);
-    sum = sum + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(0.0, texel.y), depth_ref);
-    sum = sum + textureSampleCompareLevel(shadow_map, shadow_sampler, uv - vec2<f32>(0.0, texel.y), depth_ref);
-    return sum / 9.0;
+    let texels = uv * SHADOW_SIZE;
+    let nearest = floor(texels + 0.5);
+    let f = texels + 0.5 - nearest;
+    let base = (nearest - 0.5) / SHADOW_SIZE;
+
+    let w0 = 3.0 - 2.0 * f;
+    let w1 = 1.0 + 2.0 * f;
+    let p0 = base + ((2.0 - f) / w0 - 1.0) / SHADOW_SIZE;
+    let p1 = base + (f / w1 + 1.0) / SHADOW_SIZE;
+
+    var sum = w0.x * w0.y * textureSampleCompareLevel(shadow_map, shadow_sampler, p0, depth_ref);
+    sum += w1.x * w0.y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p1.x, p0.y), depth_ref);
+    sum += w0.x * w1.y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p0.x, p1.y), depth_ref);
+    sum += w1.x * w1.y * textureSampleCompareLevel(shadow_map, shadow_sampler, p1, depth_ref);
+    return sum * (1.0 / 16.0);
 }
 
 fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {

@@ -30,6 +30,8 @@ var mat_normal_height: texture_2d_array<f32>;
 var mat_sampler: sampler;
 
 const PI: f32 = 3.14159265359;
+// Must match SHADOW_MAP_SIZE in renderer.rs.
+const SHADOW_SIZE: f32 = 1024.0;
 const LOG2_TEX_SIZE: f32 = 9.0;
 const TEX_SIZE: f32 = 512.0;
 

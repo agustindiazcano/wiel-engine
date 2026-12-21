@@ -1,89 +1,38 @@
-// PHOTOREAL fragment stage: GGX metal/rough PBR, parallax occlusion mapping, 25-tap Poisson PCF,
+// PHOTOREAL fragment stage: GGX metal/rough PBR, parallax occlusion mapping, 9-fetch PCF,
 // analytic sky reflections. Linear HDR output (bloom.wgsl tonemaps).
 // Shared by static meshes, zombies and xenomorphs.
 
-// 25-tap Poisson-like disk for smooth rotated 5x5 PCF soft shadows.
-var<private> POISSON_25: array<vec2<f32>, 25> = array<vec2<f32>, 25>(
-    vec2<f32>(-0.9787, -0.0884),
-    vec2<f32>(-0.8411,  0.5212),
-    vec2<f32>(-0.7177, -0.5032),
-    vec2<f32>(-0.7005,  0.1966),
-    vec2<f32>(-0.5937, -0.7794),
-    vec2<f32>(-0.4659,  0.8439),
-    vec2<f32>(-0.3826, -0.2442),
-    vec2<f32>(-0.3518,  0.4910),
-    vec2<f32>(-0.2421, -0.6085),
-    vec2<f32>(-0.1510,  0.1325),
-    vec2<f32>(-0.0837, -0.9461),
-    vec2<f32>(-0.0521,  0.7128),
-    vec2<f32>( 0.0000,  0.0000),
-    vec2<f32>( 0.0825, -0.3512),
-    vec2<f32>( 0.1489,  0.3918),
-    vec2<f32>( 0.2156,  0.9163),
-    vec2<f32>( 0.2894, -0.7521),
-    vec2<f32>( 0.3412, -0.0865),
-    vec2<f32>( 0.4368,  0.6251),
-    vec2<f32>( 0.5112, -0.4227),
-    vec2<f32>( 0.6245,  0.1819),
-    vec2<f32>( 0.6921, -0.6654),
-    vec2<f32>( 0.7740,  0.4902),
-    vec2<f32>( 0.8712, -0.1843),
-    vec2<f32>( 0.9483,  0.1726),
-);
-
-// 8 outer taps of POISSON_25 (r ~0.94..0.99, spread over all directions), sampled first for early-out.
-var<private> POISSON_OUTER: array<i32, 8> = array<i32, 8>(0, 1, 4, 5, 10, 15, 21, 24);
-
-fn is_outer_tap(i: i32) -> bool {
-    return i == 0 || i == 1 || i == 4 || i == 5 || i == 10 || i == 15 || i == 21 || i == 24;
-}
-
-fn interleaved_gradient_noise(p: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-// `coord` is shadow map uv + depth.
-fn sample_shadow_poisson_pcf(coord: vec3<f32>, n_dot_l: f32, frag_xy: vec2<f32>) -> f32 {
+// Tent-filtered 5x5 PCF in 9 bilinear comparison fetches (Castano, "Shadow Mapping Summary").
+// The per-axis weights add to 12. `coord` is shadow map uv + depth.
+fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
     let uv = coord.xy;
-
-    let in_bounds = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && coord.z >= 0.0 && coord.z <= 1.0;
-    if (!in_bounds) {
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || coord.z < 0.0 || coord.z > 1.0) {
         return 1.0;
     }
 
-    let bias = max(0.0016 * (1.0 - max(n_dot_l, 0.0)), 0.0003);
-    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
-    let spread = texel * 2.4;
+    let depth_ref = coord.z - max(0.0016 * (1.0 - n_dot_l), 0.0003);
+    let texels = uv * SHADOW_SIZE;
+    let nearest = floor(texels + 0.5);
+    let f = texels + 0.5 - nearest;
+    let base = (nearest - 0.5) / SHADOW_SIZE;
 
-    let angle = interleaved_gradient_noise(frag_xy) * (2.0 * PI);
-    let cs = cos(angle);
-    let sn = sin(angle);
-    let rot = mat2x2<f32>(cs, sn, -sn, cs);
+    let w = array<vec2<f32>, 3>(4.0 - 3.0 * f, vec2<f32>(7.0), 1.0 + 3.0 * f);
+    let p = array<vec2<f32>, 3>(
+        base + ((3.0 - 2.0 * f) / w[0] - 2.0) / SHADOW_SIZE,
+        base + ((3.0 + f) / w[1]) / SHADOW_SIZE,
+        base + (f / w[2] + 2.0) / SHADOW_SIZE,
+    );
 
-    // Early-out: 8 outermost Poisson taps first (POISSON_OUTER). If all agree the pixel is
-    // fully lit / fully shadowed and the 25-tap mean equals them; penumbra pixels take all 25.
-    var outer = 0.0;
-    for (var k = 0; k < 8; k = k + 1) {
-        let off = (rot * POISSON_25[POISSON_OUTER[k]]) * spread;
-        outer = outer + textureSampleCompareLevel(shadow_map, shadow_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), coord.z - bias);
-    }
-    if (outer <= 0.0 || outer >= 8.0) {
-        return outer * 0.125;
-    }
-    var sum = outer;
-    for (var i = 0; i < 25; i = i + 1) {
-        if (is_outer_tap(i)) {
-            continue;
-        }
-        let off = (rot * POISSON_25[i]) * spread;
-        sum = sum + textureSampleCompareLevel(
-            shadow_map,
-            shadow_sampler,
-            clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)),
-            coord.z - bias,
-        );
-    }
-    return sum * (1.0 / 25.0);
+    var sum = w[0].x * w[0].y * textureSampleCompareLevel(shadow_map, shadow_sampler, p[0], depth_ref);
+    sum += w[1].x * w[0].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[1].x, p[0].y), depth_ref);
+    sum += w[2].x * w[0].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[2].x, p[0].y), depth_ref);
+    sum += w[0].x * w[1].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[0].x, p[1].y), depth_ref);
+    sum += w[1].x * w[1].y * textureSampleCompareLevel(shadow_map, shadow_sampler, p[1], depth_ref);
+    sum += w[2].x * w[1].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[2].x, p[1].y), depth_ref);
+    sum += w[0].x * w[2].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[0].x, p[2].y), depth_ref);
+    sum += w[1].x * w[2].y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p[1].x, p[2].y), depth_ref);
+    sum += w[2].x * w[2].y * textureSampleCompareLevel(shadow_map, shadow_sampler, p[2], depth_ref);
+    return sum * (1.0 / 144.0);
 }
 
 fn parallax_occlusion_uv(
@@ -238,7 +187,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var shadow = 0.0;
     if (n_dot_l > 0.001 && dot(geo_n, l) > 0.0) {
-        shadow = sample_shadow_poisson_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l, in.clip_pos.xy);
+        shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l);
     }
 
     var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
