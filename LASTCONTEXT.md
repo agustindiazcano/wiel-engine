@@ -1,6 +1,13 @@
 # LASTCONTEXT.md — Último Contexto de Sesión
 
-> **Última actualización**: 2026-12-20 (ART)
+> **Última actualización**: 2026-12-21 (ART)
+
+## Mapas NEON SQUARE y BLACKSTORM (rama claude/wizardly-newton-4x5vlr, base art/industrial-horror)
+- Motor: `MAT_GLOW` (vértices autoiluminados), `scene.wgsl` compartido con 12 luces puntuales con culling por frustum, pipeline de bestias animadas en GPU (rango de `part_id` selecciona especie), perfil de suelo `City`.
+- NEON SQUARE: cruce de avenidas con plaza y gradas, torres con ventanas encendidas, carteles animados, 7 patrulleros y 3 ambulancias con sirenas (luz puntual + lámparas emisivas), barricadas y tráfico abandonado. Hostiles: zombies, raptores, rex y calamares terrestres que entran por las avenidas.
+- BLACKSTORM FRONT: trinchera, tanques ardiendo, cráteres y la ciudad de las máquinas al norte. `StormDirector` (`src/game/blackstorm.rs`) maneja la cinemática, el cielo (mezcla de preset despejado a tormenta + destello de rayo) y los carteles de estadio. Oleadas: androides (I), war frames (II), centinelas (III), caminantes (IV).
+- Validación: `cargo check`, `cargo test`, build release, capturas headless en llvmpipe (`sandbox/blackstorm_tour.txt`). Sin medición en GPU real.
+- Siguiente paso: `bench` de ambos mapas en hardware físico y revisión visual en ventana interactiva.
 
 ## Renovación industrial en art/industrial-horror
 - Hitos locales sobre d59f255: captura sin ventana y cámara de enemigos, patrulla y emisores, infectados y cazadores, escenarios y texturas. El conector de GitHub puede asignar SHA distintos a los commits publicados.

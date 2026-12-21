@@ -35,8 +35,9 @@ src/
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/
     ├── mod.rs               # Orquestación de juego, controles y loop
-    ├── world.rs             # Mapas: EARTH OUTPOST y LV-426 ALIEN HIVE (props, colliders CSR)
+    ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE y BLACKSTORM (world/city.rs, world/blackstorm.rs)
     ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
+    ├── blackstorm.rs        # Operación Blackstorm: cinemática, tormenta, rayos y estadios de máquinas
     ├── console.rs           # Consola sandbox para agentes (scripts / stdin / capturas / bench)
     ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
     ├── weapons.rs / shop.rs / menu.rs
@@ -51,7 +52,7 @@ docs/
 El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con prefijo `[console]`.
 - `toaster_engine.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
 - `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
-- Órdenes clave: `map earth|lv426`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
+- Órdenes clave: `map earth|lv426|city|blackstorm`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`

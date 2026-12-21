@@ -18,9 +18,16 @@
 - [x] **Sandbox para agentes** (`console.rs`): scripts, stdin, capturas PNG por GPU, `stats`, `bench`, `--novsync`.
 - [x] **perf(gpu)**: terreno al final (early-Z) + PCF con early-out en todos los shaders. UHD 620: LV-426 PHOTOREAL 41.4 → 65.9 FPS.
 - [x] **Repositorio remoto** conectado: `https://github.com/agustindiazcano/wiel-engine`.
+- [x] **Material `MAT_GLOW` + 12 luces puntuales** en `scene.wgsl` compartido por todos los pipelines de color.
+- [x] **Pipeline de bestias en GPU** (`beast*.wgsl`): terópodos, calamar, androide, juggernaut, centinela y caminante en un buffer, 1 draw call por especie.
+- [x] **Mapa NEON SQUARE** (`map city`): cruce estilo Times Square de noche, carteles animados, patrulleros y ambulancias con sirenas que iluminan la calle, raptores, rex y calamares terrestres además de zombies.
+- [x] **Mapa BLACKSTORM FRONT** (`map blackstorm`): cinemática de 22 s de la Operación Blackstorm (bombarderos siembran la nube, apagón solar, rayos), tormenta permanente y oleadas de máquinas que evolucionan: androides, war frames, centinelas, caminantes de asedio. Recorrido en `sandbox/blackstorm_tour.txt`.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] Comprobar la renovación visual en una GPU integrada con ventana interactiva y medir el coste de los detalles de las hordas.
+- [ ] **Medir NEON SQUARE y BLACKSTORM en GPU real** (`bench` con 300 hostiles): solo se validaron en llvmpipe. Vigilar el coste de las 12 luces puntuales en PHOTOREAL.
+- [ ] **Ciudad con hora del día**: NEON SQUARE fuerza `NIGHT`; los presets `DAY`/`SUNSET` existen pero no se ajustaron visualmente.
+- [ ] **Nubes de BLACKSTORM**: 200 instancias opacas; evaluar impostores o niebla volumétrica barata.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos (posible `tracers.remove(0)`, `particles.retain`, recreación de buffers).
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
