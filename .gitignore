@@ -6,3 +6,6 @@ Thumbs.db
 *.profraw
 *.profdata
 sandbox/out/
+__pycache__/
+.pytest_cache/
+.venv/
