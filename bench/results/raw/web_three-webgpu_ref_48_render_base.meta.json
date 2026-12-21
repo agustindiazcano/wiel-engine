@@ -1,0 +1,83 @@
+{
+ "engine": "three-webgpu",
+ "scene": "ref",
+ "n": "48",
+ "mode": "render",
+ "opts": "bloom,shadows",
+ "cam": "0",
+ "preset": "day",
+ "runs": 3,
+ "wall_s": 31.206,
+ "ttff_ms": 6493.06005859375,
+ "create_ms": 6039.674999999814,
+ "adapter": "webgpu webgl2",
+ "browser": "158.0.8127.88",
+ "resources": [
+  {
+   "url": "/bench.html",
+   "bytes": 1597,
+   "gzip": 745,
+   "brotli": 604
+  },
+  {
+   "url": "/harness.js",
+   "bytes": 3024,
+   "gzip": 1215,
+   "brotli": 1055
+  },
+  {
+   "url": "/three_engine.js",
+   "bytes": 13179,
+   "gzip": 4380,
+   "brotli": 3902
+  },
+  {
+   "url": "/pkg_sim/wiel_sim.js",
+   "bytes": 17125,
+   "gzip": 3558,
+   "brotli": 3189
+  },
+  {
+   "url": "/node_modules/three/build/three.webgpu.js",
+   "bytes": 1350894,
+   "gzip": 265277,
+   "brotli": 193009
+  },
+  {
+   "url": "/node_modules/three/build/three.core.js",
+   "bytes": 1474799,
+   "gzip": 290444,
+   "brotli": 211287
+  },
+  {
+   "url": "/node_modules/three/build/three.tsl.js",
+   "bytes": 1065544,
+   "gzip": 211400,
+   "brotli": 161946
+  },
+  {
+   "url": "/node_modules/three/examples/jsm/tsl/display/BloomNode.js",
+   "bytes": 17230,
+   "gzip": 4186,
+   "brotli": 3624
+  },
+  {
+   "url": "/three_sea.js",
+   "bytes": 3432,
+   "gzip": 1415,
+   "brotli": 1283
+  },
+  {
+   "url": "/fence.js",
+   "bytes": 1321,
+   "gzip": 666,
+   "brotli": 543
+  },
+  {
+   "url": "/pkg_sim/wiel_sim_bg.wasm",
+   "bytes": 1040723,
+   "gzip": 370344,
+   "brotli": 285658
+  }
+ ]
+}

@@ -6,18 +6,18 @@
  "opts": "bloom,shadows",
  "cam": "0",
  "preset": "day",
- "runs": 1,
- "wall_s": 13.513,
- "ttff_ms": 6405.300048828125,
- "create_ms": 6006.800000000279,
+ "runs": 3,
+ "wall_s": 32.905,
+ "ttff_ms": 7707.72998046875,
+ "create_ms": 7231.729999999981,
  "adapter": "webgpu webgl2",
  "browser": "158.0.8127.88",
  "resources": [
   {
    "url": "/bench.html",
-   "bytes": 1510,
-   "gzip": 723,
-   "brotli": 581
+   "bytes": 1597,
+   "gzip": 745,
+   "brotli": 604
   },
   {
    "url": "/harness.js",
@@ -27,9 +27,9 @@
   },
   {
    "url": "/three_engine.js",
-   "bytes": 13142,
-   "gzip": 4369,
-   "brotli": 3894
+   "bytes": 13179,
+   "gzip": 4380,
+   "brotli": 3902
   },
   {
    "url": "/pkg_sim/wiel_sim.js",
@@ -63,9 +63,9 @@
   },
   {
    "url": "/three_sea.js",
-   "bytes": 198,
-   "gzip": 170,
-   "brotli": 124
+   "bytes": 3432,
+   "gzip": 1415,
+   "brotli": 1283
   },
   {
    "url": "/fence.js",
@@ -75,9 +75,9 @@
   },
   {
    "url": "/pkg_sim/wiel_sim_bg.wasm",
-   "bytes": 1040632,
-   "gzip": 370394,
-   "brotli": 285564
+   "bytes": 1040723,
+   "gzip": 370344,
+   "brotli": 285658
   }
  ]
 }
