@@ -1,0 +1,25 @@
+god on
+fixeddt 0.033
+gfx photoreal
+freeze on
+weapon 1
+frames 3
+cam pose 1.9 1.6 2.7 0 1.1 0
+screenshot sandbox/out/units/09_weapon_pistol.png
+weapon 2
+frames 3
+screenshot sandbox/out/units/10_weapon_smg.png
+weapon 3
+frames 3
+screenshot sandbox/out/units/11_weapon_rifle.png
+weapon 4
+frames 3
+screenshot sandbox/out/units/12_weapon_flamer.png
+weapon 5
+frames 3
+screenshot sandbox/out/units/13_weapon_m249.png
+map lv426
+freeze off
+frames 300
+screenshot sandbox/out/units/18_dropship.png
+quit
