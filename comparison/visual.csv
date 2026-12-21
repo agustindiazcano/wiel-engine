@@ -1,0 +1,4 @@
+instances,webgpu_max_channel_difference,webgpu_mean_absolute_difference
+48,1.0,3.3275462962962965e-05
+192,1.0,3.90625e-05
+768,1.0,3.3275462962962965e-05

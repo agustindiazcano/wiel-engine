@@ -1,0 +1,5 @@
+renderer,first_frame_ms,script_eval_ms,raw_bytes,gzip_bytes
+native,132.527,,,
+wasm,345.6,0.9000000001396984,429902,132053
+gpu,143.8,16.200000000186265,1175000,327848
+gl2,60.1,9,925909,243521
