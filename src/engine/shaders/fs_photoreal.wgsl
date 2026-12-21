@@ -35,17 +35,11 @@ fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
     return sum * (1.0 / 144.0);
 }
 
-fn parallax_occlusion_uv(
-    base_uv: vec2<f32>,
-    view_ts: vec3<f32>,
-    layer: i32,
-    height_scale: f32,
-    lod: f32,
-) -> vec2<f32> {
+// `shift` is the uv offset of a ray that reaches full depth.
+fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: f32) -> vec2<f32> {
     let num_layers = 8.0;
     let layer_depth = 1.0 / num_layers;
-    let p_uv = (view_ts.xy / max(view_ts.z, 0.28)) * height_scale;
-    let delta_uv = p_uv / num_layers;
+    let delta_uv = shift / num_layers;
 
     var cur_uv = base_uv;
     var cur_depth = 0.0;
@@ -69,6 +63,9 @@ fn parallax_occlusion_uv(
     let weight = select(0.0, clamp(after_depth / denom, 0.0, 1.0), abs(denom) > 1e-5);
     return mix(cur_uv, prev_uv, weight);
 }
+
+const SPOT_RANGE: f32 = 30.0;
+const MUZZLE_RANGE: f32 = 16.0;
 
 fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
     let a = roughness * roughness;
@@ -124,21 +121,22 @@ fn eval_ggx_light(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let geo_n = normalize(in.world_normal.xyz);
-    let mp = in.mat_params;
-    let suv = surface_uv(in.obj_pos.xyz, dpdx(in.obj_pos.xyz), dpdy(in.obj_pos.xyz), in.obj_n.xyz, mp.x);
+    // Derivatives need uniform control flow: take them before the emissive return.
+    let dpx = dpdx(in.obj_pos.xyz);
+    let dpy = dpdy(in.obj_pos.xyz);
     let world_pos = in.world_pos.xyz;
-    let fx = in.world_pos.w;
     let dp1 = dpdx(world_pos);
     let dp2 = dpdy(world_pos);
-    let layer = i32(in.mat_id);
+    let fx = in.world_pos.w;
 
     let to_cam = scene.camera_pos.xyz - world_pos;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
     let l = scene.sun_dir.xyz;
     let fog_t = in.world_normal.w;
-    let sun_glare = pow(max(dot(-v, l), 0.0), 8.0) * 0.32 * scene.sun_color.rgb;
+    let glare2 = max(dot(-v, l), 0.0) * max(dot(-v, l), 0.0);
+    let glare4 = glare2 * glare2;
+    let sun_glare = glare4 * glare4 * 0.32 * scene.sun_color.rgb;
     let fog_col = scene.fog_color.rgb + sun_glare;
 
     // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
@@ -146,6 +144,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let emissive = in.tint.rgb * (fx * 2.2);
         return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
     }
+
+    let geo_n = normalize(in.world_normal.xyz);
+    let mp = in.mat_params;
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
+    let layer = i32(in.mat_id);
 
     // Christian Schuler cotangent frame from screen-space derivatives.
     let dp2perp = cross(dp2, geo_n);
@@ -158,12 +161,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t_vec = t_raw * invmax;
     let b_vec = b_raw * invmax;
 
-    // POM only on materials with depth, faded with distance / minification (no shimmer).
+    // POM only on materials with depth, faded with distance, minification and grazing angles,
+    // and skipped when the shift is under half a texel of the sampled mip.
     var uv = suv.uv;
-    let pom_fade = (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod));
+    let facing = dot(v, geo_n);
+    let pom_fade = (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01) {
-        let view_ts = vec3<f32>(dot(v, t_vec), dot(v, b_vec), max(dot(v, geo_n), 0.15));
-        uv = parallax_occlusion_uv(suv.uv, view_ts, layer, mp.y * pom_fade, suv.lod);
+        let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
+        if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod)) {
+            uv = parallax_occlusion_uv(suv.uv, shift, layer, suv.lod);
+        }
     }
 
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, suv.lod);
@@ -200,10 +207,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Hemisphere irradiance + split-sum approximated sky reflection (Karis analytic BRDF).
-    let ambient_strength = max(scene.sun_dir.w, 0.04);
-    let irrad = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * ambient_strength;
+    let ambient_strength = scene.sun_dir.w;
+    let hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let irrad = hemi * ambient_strength;
     let r_dir = reflect(-v, n);
-    let env = mix(sky_env(r_dir), irrad / ambient_strength, roughness * roughness);
+    let env = mix(sky_env(r_dir), hemi, roughness * roughness);
     let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
     let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let r4 = roughness * c0 + c1;
@@ -214,20 +222,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Tactical flashlight + warm muzzle flash share the same origin.
     if (scene.flash_dir.w > 0.01 || scene.flash_pos.w > 0.01) {
         let to_frag = world_pos - scene.flash_pos.xyz;
-        let d = length(to_frag);
-        let dir = to_frag / max(d, 1e-4);
-        if (scene.flash_dir.w > 0.01) {
-            let cone = smoothstep(0.75, 0.94, dot(dir, scene.flash_dir.xyz));
-            let range_fade = clamp(1.0 - d / 30.0, 0.0, 1.0);
-            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d * d);
-            color = color + eval_ggx_light(n, v, -dir, vec3<f32>(3.8, 3.5, 2.95) * atten, albedo, roughness, f0, n_dot_v);
-            // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
-            color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
-        }
-        if (scene.flash_pos.w > 0.01) {
-            let range_fade = clamp(1.0 - d / 16.0, 0.0, 1.0);
-            let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d * d);
-            color = color + eval_ggx_light(n, v, -dir, vec3<f32>(6.5, 3.6, 1.25) * atten, albedo, roughness, f0, n_dot_v);
+        let d2 = dot(to_frag, to_frag);
+        if (d2 < SPOT_RANGE * SPOT_RANGE) {
+            let d = sqrt(d2);
+            let dir = to_frag / max(d, 1e-4);
+            let cos_angle = dot(dir, scene.flash_dir.xyz);
+            if (scene.flash_dir.w > 0.01 && cos_angle > 0.75) {
+                let cone = smoothstep(0.75, 0.94, cos_angle);
+                let range_fade = 1.0 - d / SPOT_RANGE;
+                let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
+                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(3.8, 3.5, 2.95) * atten, albedo, roughness, f0, n_dot_v);
+                // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
+                color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
+            }
+            if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
+                let range_fade = 1.0 - d / MUZZLE_RANGE;
+                let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d2);
+                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(6.5, 3.6, 1.25) * atten, albedo, roughness, f0, n_dot_v);
+            }
         }
     }
 

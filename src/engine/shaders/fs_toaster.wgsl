@@ -28,27 +28,37 @@ fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
     return sum * (1.0 / 16.0);
 }
 
+const SPOT_RANGE: f32 = 28.0;
+const MUZZLE_RANGE: f32 = 14.0;
+
 fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var extra = vec3<f32>(0.0);
     if (scene.flash_dir.w <= 0.01 && scene.flash_pos.w <= 0.01) {
         return extra;
     }
     let to_frag = world_pos - scene.flash_pos.xyz;
-    let d = length(to_frag);
+    let d2 = dot(to_frag, to_frag);
+    if (d2 >= SPOT_RANGE * SPOT_RANGE) {
+        return extra;
+    }
+    let d = sqrt(d2);
     let dir = to_frag / max(d, 1e-4);
 
     // Tactical flashlight cone
     if (scene.flash_dir.w > 0.01) {
-        let cone = smoothstep(0.75, 0.94, dot(dir, scene.flash_dir.xyz));
-        let range_fade = clamp(1.0 - d / 28.0, 0.0, 1.0);
-        let atten = (range_fade * range_fade) / (1.0 + 0.045 * d + 0.010 * d * d);
-        let ndotl = clamp((dot(n, -dir) + 0.22) / 1.22, 0.0, 1.0);
-        extra = extra + vec3<f32>(1.45, 1.36, 1.15) * (scene.flash_dir.w * cone * atten * ndotl);
+        let cos_angle = dot(dir, scene.flash_dir.xyz);
+        if (cos_angle > 0.75) {
+            let cone = smoothstep(0.75, 0.94, cos_angle);
+            let range_fade = 1.0 - d / SPOT_RANGE;
+            let atten = (range_fade * range_fade) / (1.0 + 0.045 * d + 0.010 * d2);
+            let ndotl = clamp((dot(n, -dir) + 0.22) / 1.22, 0.0, 1.0);
+            extra = vec3<f32>(1.45, 1.36, 1.15) * (scene.flash_dir.w * cone * atten * ndotl);
+        }
     }
     // Warm muzzle flash point light
-    if (scene.flash_pos.w > 0.01) {
-        let range_fade = clamp(1.0 - d / 14.0, 0.0, 1.0);
-        let atten = (range_fade * range_fade) / (1.0 + 0.16 * d + 0.08 * d * d);
+    if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
+        let range_fade = 1.0 - d / MUZZLE_RANGE;
+        let atten = (range_fade * range_fade) / (1.0 + 0.16 * d + 0.08 * d2);
         let ndotl = clamp((dot(n, -dir) + 0.15) / 1.15, 0.0, 1.0);
         extra = extra + vec3<f32>(2.35, 1.42, 0.55) * (scene.flash_pos.w * atten * ndotl);
     }
@@ -57,9 +67,9 @@ fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let mp = in.mat_params;
-    let suv = surface_uv(in.obj_pos.xyz, dpdx(in.obj_pos.xyz), dpdy(in.obj_pos.xyz), in.obj_n.xyz, mp.x);
-    let world_pos = in.world_pos.xyz;
+    // Derivatives need uniform control flow: take them before the emissive return.
+    let dpx = dpdx(in.obj_pos.xyz);
+    let dpy = dpdy(in.obj_pos.xyz);
     let fx = in.world_pos.w;
     let fog_t = in.world_normal.w;
 
@@ -69,6 +79,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
     }
 
+    let world_pos = in.world_pos.xyz;
+    let mp = in.mat_params;
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
     let flash = max(-fx, 0.0);
     let base_color = in.tint.rgb * ar.rgb * 2.0;
@@ -88,7 +101,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let gloss = (1.0 - ar.a) * (1.0 - ar.a);
     let spec_col = mix(vec3<f32>(mp.w * 6.0), base_color * 3.0 + vec3<f32>(0.10), mp.z);
 
-    let ambient_strength = max(scene.sun_dir.w, 0.04);
+    let ambient_strength = scene.sun_dir.w;
     let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, n.y * 0.5 + 0.5) * ambient_strength;
     let dyn_light = eval_tactical_lights(world_pos, n);
 
