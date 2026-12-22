@@ -1208,7 +1208,7 @@ impl Game {
         } else {
             let task = match self.outbreak.stage {
                 Stage::Approach => "OBJETIVO: ENTRAR AL GALPON PRINCIPAL",
-                Stage::Calm(_) => "OBJETIVO: HABLAR CON EL PERSONAL",
+                Stage::Calm(_) => "OBJETIVO: INSPECCIONAR EL GALPON",
                 Stage::Alarm(_) if self.civilians.tally()[0] > 0 => "OBJETIVO: CUBRIR LA EVACUACION",
                 Stage::Alarm(_) => "OBJETIVO: CONTENER LA INFECCION",
             };

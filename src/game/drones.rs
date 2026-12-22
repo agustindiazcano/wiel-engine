@@ -94,10 +94,10 @@ impl Drones {
         for (i, d) in self.units.iter_mut().enumerate() {
             d.cooldown = (d.cooldown - dt).max(0.0);
             d.flash = (d.flash - dt * 14.0).max(0.0);
-            // Behind the shoulders, one per side.
+            // Beside the player, one per side, so they do not cover them from above.
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-            let angle = yaw + side * (2.1 + 0.45 * (i / 2) as f32);
-            let slot = center + Vec2::new(angle.sin(), angle.cos()) * (1.9 + 0.7 * (i / 2) as f32);
+            let angle = yaw + side * (1.75 + 0.45 * (i / 2) as f32);
+            let slot = center + Vec2::new(angle.sin(), angle.cos()) * (2.6 + 0.7 * (i / 2) as f32);
             let at = Vec2::new(d.pos.x, d.pos.z);
             let goal = if nav.clear(at, slot) { slot } else { center };
             let gap = at.distance(goal);
