@@ -16,6 +16,8 @@ pub const PAD: Vec2 = Vec2::new(0.0, -34.0);
 pub const RAMP: Vec2 = Vec2::new(0.0, -25.8);
 /// Center of the warehouse.
 pub const WAREHOUSE: Vec2 = Vec2::new(0.0, 20.0);
+/// Doors of the two shelters next to the pad.
+pub const HABITAT_DOORS: [Vec2; 2] = [Vec2::new(-24.0, -26.0), Vec2::new(24.0, -24.0)];
 /// Spawn points that are containers of the warehouse (the first ones of the list).
 pub const BREACHES: usize = 4;
 

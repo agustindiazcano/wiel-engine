@@ -166,6 +166,17 @@ impl Ally {
     }
 }
 
+/// Nobody walks through the player: in first person that is through the camera.
+pub fn make_room(p: Vec2, player: Vec2) -> Vec2 {
+    const ROOM: f32 = 1.0;
+    let away = p - player;
+    if away.length_squared() < ROOM * ROOM {
+        player + away.normalize_or(Vec2::X) * ROOM
+    } else {
+        p
+    }
+}
+
 /// Manages the player's allied tactical squad with zero per-frame heap allocations.
 pub struct AllyManager {
     pub allies: Vec<Ally>,
@@ -577,14 +588,16 @@ impl AllyManager {
                 let slot_dist = to_slot.length();
                 let player_dist = (player_pos - ally.pos).length();
 
-                if slot_dist > 0.35 {
+                let open = nav.clear(ally.pos, slot_pos);
+                // A place inside a wall: stay close to the player instead of on top of them.
+                if slot_dist > 0.35 && (open || player_dist > 2.4) {
                     let max_speed = if player_dist > 9.0 {
                         ALLY_CATCHUP_SPEED
                     } else {
                         ALLY_WALK_SPEED
                     };
                     let desired_speed = (slot_dist * 2.6).min(max_speed);
-                    let way = if nav.clear(ally.pos, slot_pos) { slot_pos } else { player_pos };
+                    let way = if open { slot_pos } else { player_pos };
                     nav.steer(ally.pos, way) * desired_speed
                 } else {
                     Vec2::ZERO
@@ -601,7 +614,8 @@ impl AllyManager {
                 vel
             };
 
-            ally.pos = world.resolve_circle(ally.pos + clamped_vel * dt, ALLY_RADIUS);
+            let next = make_room(ally.pos + clamped_vel * dt, player_pos);
+            ally.pos = world.resolve_circle(next, ALLY_RADIUS);
             self.velocities[i] = clamped_vel;
 
             let speed = clamped_vel.length();

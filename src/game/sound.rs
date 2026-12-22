@@ -237,7 +237,7 @@ impl Game {
         let listener = sound.listener;
         let siren = self.world.sirens.iter().filter(|s| self.world.alarm || matches!(s.kind, SirenKind::Police | SirenKind::Ambulance)).map(|s| s.pos).min_by(|a, b| a.distance_squared(listener).total_cmp(&b.distance_squared(listener)));
         match siren {
-            Some(pos) => sound.set_loop_at(Loop::Siren, pos, if self.world.alarm { 0.16 } else { 0.10 } * level, 14.0, if self.world.alarm { 0.72 } else { 1.0 }),
+            Some(pos) => sound.set_loop_at(Loop::Siren, pos, self.outbreak.siren_gain() * level, 14.0, if self.world.alarm { 0.72 } else { 1.0 }),
             None => sound.set_loop(Loop::Siren, 0.0),
         }
 

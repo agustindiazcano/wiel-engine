@@ -683,16 +683,17 @@ impl World {
         surface.map(|s| (best, s))
     }
 
-    /// The containers burst open.
-    pub fn breach(&mut self) {
+    /// Shows the containers closed (and the alarm off) or torn open.
+    pub fn set_breached(&mut self, breached: bool) {
+        self.alarm &= breached;
         for &(closed, open) in &self.breaches {
-            self.props[closed].transform.scale = Vec3::ZERO;
-            self.props[open].transform.scale = Vec3::ONE;
+            self.props[closed].transform.scale = if breached { Vec3::ZERO } else { Vec3::ONE };
+            self.props[open].transform.scale = if breached { Vec3::ONE } else { Vec3::ZERO };
         }
     }
 
     /// Warning light: a lamp whose beam sweeps around it.
-    fn render_beacon(&self, renderer: &mut Renderer, siren: &Siren, time: f32) {
+    fn render_beacon(&self, renderer: &mut Renderer, siren: &Siren, time: f32, lights: bool) {
         let color = if siren.kind == SirenKind::Red { [1.0, 0.07, 0.04] } else { [1.0, 0.42, 0.05] };
         let tint = |a: f32, k: f32| [color[0] * k, color[1] * k, color[2] * k, a];
         let turn = Quat::from_rotation_y(time * 4.4 + siren.phase * std::f32::consts::TAU);
@@ -708,7 +709,9 @@ impl World {
                 let dir = turn * Vec3::Z * s;
                 part(MeshId::Box, siren.pos + dir * 0.75, turn, Vec3::new(0.07, 0.10, 1.2), tint(1.9, 1.0));
             }
-            renderer.push_point_light(siren.pos + turn * Vec3::new(0.0, -0.4, 3.0), 13.0, color, 4.2);
+            if lights {
+                renderer.push_point_light(siren.pos + turn * Vec3::new(0.0, -0.4, 3.0), 13.0, color, 4.2);
+            }
         }
     }
 
@@ -767,13 +770,14 @@ impl World {
             renderer.submit(prop.mesh, inst, prop.center, prop.radius);
         }
 
-        for light in &self.spill_lights {
+        // The alarm cuts the lamps of the warehouse.
+        for light in self.spill_lights.iter().filter(|l| !(self.alarm && refinery::inside(Vec2::new(l.pos.x, l.pos.z)))) {
             renderer.push_point_light(light.pos, light.radius, light.color, light.intensity);
         }
 
-        for siren in &self.sirens {
+        for (i, siren) in self.sirens.iter().enumerate() {
             if matches!(siren.kind, SirenKind::Red | SirenKind::Orange) {
-                self.render_beacon(renderer, siren, time);
+                self.render_beacon(renderer, siren, time, i % 3 != 2);
                 continue;
             }
             let cycle = (time * 1.6 + siren.phase).fract();

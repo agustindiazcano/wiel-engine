@@ -2,6 +2,7 @@ pub mod allies;
 pub mod ballistics;
 pub mod blackstorm;
 pub mod cinematic;
+pub mod civilians;
 pub mod console;
 pub mod drones;
 pub mod effects;
@@ -29,6 +30,7 @@ use crate::engine::font::{draw_text_centered};
 use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::blackstorm::StormDirector;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
+use crate::game::civilians::{Civilians, Incident, Outbreak, Stage};
 use crate::game::ballistics::Zone;
 use crate::game::allies::{AllyManager, AllyShot, Leader};
 use crate::game::drones::{DroneKind, Drones, BLAST_DAMAGE, BLAST_RADIUS};
@@ -48,6 +50,7 @@ use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
 enum Victim {
     Player,
     Ally(usize),
+    Civilian(usize),
 }
 
 pub struct Game {
@@ -55,6 +58,8 @@ pub struct Game {
     pub player: Player,
     pub allies: AllyManager,
     pub drones: Drones,
+    pub civilians: Civilians,
+    pub outbreak: Outbreak,
     nav: Nav,
     pub zombies: ZombieManager,
     pub effects: Effects,
@@ -114,6 +119,8 @@ impl Game {
             player: Player::new(),
             allies: AllyManager::new(),
             drones: Drones::default(),
+            civilians: Civilians::default(),
+            outbreak: Outbreak::new(),
             zombies,
             effects: Effects::new(),
             camera: TacticalCamera::new(aspect),
@@ -225,6 +232,8 @@ impl Game {
         self.zombies.reset();
         self.effects.reset();
         self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
+        self.civilians.list.clear();
+        self.outbreak = Outbreak::new();
         self.cinematic.settle();
         self.storm.settle(self.world.map_id == MapId::Blackstorm);
         self.camera.cinematic = None;
@@ -240,6 +249,9 @@ impl Game {
         if self.world.map_id == MapId::Refinery {
             self.player.position = refinery::RAMP + Vec2::Y * 1.5;
             self.player.yaw = 0.0;
+            self.world.set_breached(false);
+            self.zombies.hold = true;
+            self.civilians.spawn(&self.nav);
         }
         self.last_wave = self.zombies.wave;
         self.muzzle_light_timer = 0.0;
@@ -532,6 +544,7 @@ impl Game {
                 let mut any_kill = false;
                 for i in 0..self.flame_hits_buf.len() {
                     let hit = self.flame_hits_buf[i];
+                    self.effects.acid_blood = hit.kind.is_xeno(self.world.map_id);
                     self.effects.spawn_hit(hit.pos, dir_xz, hit.killed, hit.kind.is_machine());
                     self.sound.hit(hit.pos, hit.kind, hit.killed, self.world.map_id, true);
                     if hit.killed {
@@ -571,6 +584,10 @@ impl Game {
             self.fire_bullet(s.muzzle, s.muzzle, s.dir, s.range, s.damage);
         }
 
+        if self.world.map_id == MapId::Refinery {
+            self.update_outbreak(dt);
+        }
+
         // Zombie AI, crowd separation, obstacle collisions, and melee damage
         self.list_prey();
         self.nav.update_prey(dt, self.prey.iter().map(|p| p.pos));
@@ -580,6 +597,15 @@ impl Game {
             let bite = self.bites[i];
             match self.victims[bite.prey] {
                 Victim::Player => dmg_taken += bite.damage,
+                Victim::Civilian(k) => {
+                    let p = self.civilians.list[k].pos;
+                    let at = Vec3::new(p.x, terrain_height(p.x, p.y) + 1.1, p.y);
+                    let died = self.civilians.hurt(k, bite.damage);
+                    self.effects.spawn_human_blood(at, Vec2::Y, died);
+                    if died {
+                        self.sound.play(Sfx::Hurt, at);
+                    }
+                }
                 Victim::Ally(k) => {
                     let ally = &self.allies.allies[k];
                     let (at, back) = (Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y) + 1.1, ally.pos.y), -ally.forward_xz());
@@ -634,6 +660,7 @@ impl Game {
         self.friends.clear();
         self.zombies.for_each_alive(|p, moving| self.contacts.push((p - at, moving)));
         self.friends.extend(self.allies.allies.iter().filter(|a| a.is_up()).map(|a| a.pos - at));
+        self.friends.extend(self.civilians.list.iter().filter(|c| c.exposed()).map(|c| c.pos - at));
         self.friends.extend(self.drones.positions().map(|p| Vec2::new(p.x, p.z) - at));
     }
 
@@ -683,6 +710,7 @@ impl Game {
         self.zombies.render(renderer);
         self.allies.render(renderer);
         self.drones.render(renderer);
+        self.civilians.render(renderer);
         if self.cinematic.marines_visible() {
             self.player.render(renderer, &self.camera);
         }
@@ -751,6 +779,39 @@ impl Game {
             self.prey.push(Prey { pos: a.pos, radius: 0.42 });
             self.victims.push(Victim::Ally(i));
         }
+        for (i, c) in self.civilians.list.iter().enumerate().filter(|(_, c)| c.exposed()) {
+            self.prey.push(Prey { pos: c.pos, radius: civilians::RADIUS });
+            self.victims.push(Victim::Civilian(i));
+        }
+    }
+
+    /// LV-2: calm in the warehouse, then the sirens, then what was in the containers.
+    fn update_outbreak(&mut self, dt: f32) {
+        const RESCUE_GOLD: u32 = 15;
+        let rescued = self.civilians.update(dt, &self.world, &mut self.nav, self.player.position);
+        if rescued > 0 {
+            self.player.add_reward(RESCUE_GOLD * rescued, 5 * rescued);
+        }
+        match self.outbreak.update(dt, refinery::inside(self.player.position)) {
+            Some(Incident::Alarm) => {
+                self.world.alarm = true;
+                self.civilians.panic();
+            }
+            Some(Incident::Breach) => {
+                self.world.set_breached(true);
+                self.world_changed = true;
+                self.zombies.hold = false;
+                for i in 0..refinery::BREACHES {
+                    let p = self.world.spawn_points[i];
+                    let at = Vec3::new(p.x, 1.2, p.y);
+                    self.effects.spawn_sparks(at, Vec2::Y, 14);
+                    self.effects.spawn_smoke(at, 1.6);
+                    self.sound.play(Sfx::Boom, at);
+                }
+                self.camera.add_shake(0.5, 0.5);
+            }
+            None => {}
+        }
     }
 
     /// A missile goes off at `at`.
@@ -782,6 +843,7 @@ impl Game {
         let reach = stop.map_or(range, |(t, _)| t);
         if let Some(hit) = self.zombies.shoot(origin, dir, reach, damage) {
             self.effects.spawn_tracer(muzzle, hit.pos, true);
+            self.effects.acid_blood = hit.kind.is_xeno(self.world.map_id);
             self.effects.spawn_hit(hit.pos, dir_xz, hit.killed, hit.kind.is_machine());
             self.sound.hit(hit.pos, hit.kind, hit.killed, self.world.map_id, false);
             if hit.killed {
@@ -1054,6 +1116,10 @@ impl Game {
             draw_text_centered(renderer, text, 0.5, 0.20, 0.012, 0.03, [1.0, 0.30, 0.18, a]);
         }
 
+        if self.world.map_id == MapId::Refinery {
+            self.render_mission_hud(renderer);
+        }
+
         // Box selection rectangle
         if let Some(start) = self.select_drag_start {
             let inv = Vec2::new(1.0 / self.screen_w, 1.0 / self.screen_h);
@@ -1091,6 +1157,32 @@ impl Game {
                 0.016,
                 [0.62, 0.86, 0.66, 0.85],
             );
+        }
+    }
+
+    fn render_mission_hud(&self, renderer: &mut Renderer) {
+        if let Some(a) = self.outbreak.banner() {
+            renderer.submit_hud_rect(0.0, 0.17, 1.0, 0.125, [0.30, 0.02, 0.01, 0.62 * a]);
+            for y in [0.17, 0.289] {
+                renderer.submit_hud_rect(0.0, y, 1.0, 0.006, [1.0, 0.45, 0.06, a]);
+            }
+            draw_text_centered(renderer, "ALERTA DE CONTAMINACION", 0.5, 0.188, 0.0190, 0.046, [1.0, 0.20, 0.10, a]);
+            draw_text_centered(renderer, "CONTENCION ACTIVADA", 0.5, 0.249, 0.0115, 0.028, [1.0, 0.62, 0.16, a]);
+        } else {
+            let task = match self.outbreak.stage {
+                Stage::Approach => "OBJETIVO: ENTRAR AL GALPON PRINCIPAL",
+                Stage::Calm(_) => "OBJETIVO: HABLAR CON EL PERSONAL",
+                Stage::Alarm(_) if self.civilians.tally()[0] > 0 => "OBJETIVO: CUBRIR LA EVACUACION",
+                Stage::Alarm(_) => "OBJETIVO: CONTENER LA INFECCION",
+            };
+            draw_text_centered(renderer, task, 0.5, 0.115, 0.0070, 0.018, [0.95, 0.80, 0.46, 0.92]);
+        }
+        if let Stage::Alarm(_) = self.outbreak.stage {
+            use std::fmt::Write;
+            let [out, safe, lost] = self.civilians.tally();
+            let mut text = crate::engine::font::StackText::<48>::new();
+            let _ = write!(text, "CIVILES {out}   A SALVO {safe}   BAJAS {lost}");
+            draw_text_centered(renderer, text.as_str(), 0.5, 0.142, 0.0062, 0.016, [0.84, 0.88, 0.86, 0.9]);
         }
     }
 
