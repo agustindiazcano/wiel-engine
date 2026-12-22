@@ -45,6 +45,7 @@ commands (one per line, '#' comments):
   gold N | weapon 1-5          economy / unlock + equip weapon
   outfit marine|officer        player character model
   tpose on|off                 show the player unarmed in T-pose
+  inspect on|off               show only the active weapon, 1.4 m above the player position
   yaw RADIANS                  turn the player (use with freeze on)
   allies N                     hire N allied soldiers next to the player
   spawn N                      spawn N hostiles at the arena edge
@@ -363,6 +364,7 @@ impl DebugConsole {
                 _ => println!("[console] usage: outfit marine|officer"),
             },
             "tpose" => game.player.bind_pose = on(1),
+            "inspect" => game.player.inspect_weapon = on(1),
             "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
             "allies" => {
                 for _ in 0..num(1).unwrap_or(1.0) as u32 {
