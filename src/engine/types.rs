@@ -76,6 +76,8 @@ pub enum MapId {
     Refinery = 4,
     /// Aircraft carrier at sea: vehicles, no hostiles.
     Carrier = 5,
+    /// Jungle with dinosaurs.
+    Jungle = 6,
 }
 
 impl MapId {
@@ -87,7 +89,8 @@ impl MapId {
             Self::NeonCity => Self::Blackstorm,
             Self::Blackstorm => Self::Refinery,
             Self::Refinery => Self::Carrier,
-            Self::Carrier => Self::EarthOutpost,
+            Self::Carrier => Self::Jungle,
+            Self::Jungle => Self::EarthOutpost,
         }
     }
 
@@ -99,6 +102,7 @@ impl MapId {
             Self::Blackstorm => "BLACKSTORM FRONT",
             Self::Refinery => "LV-2 REFINERY",
             Self::Carrier => "OPEN SEA CARRIER",
+            Self::Jungle => "LOST VALLEY",
         }
     }
 }
@@ -486,7 +490,13 @@ pub enum MeshId {
     Islet = 108,
     Jet = 109,
     Sea = 110,
-    COUNT = 111,
+    TerrainJungle = 111,
+    RiverWater = 112,
+    JungleTree = 113,
+    Palm = 114,
+    Fern = 115,
+    Temple = 116,
+    COUNT = 117,
 }
 
 impl MeshId {

@@ -10,6 +10,7 @@ use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
 mod blackstorm;
 mod carrier;
+mod jungle;
 mod city;
 pub mod refinery;
 
@@ -114,6 +115,7 @@ impl World {
             MapId::Blackstorm => blackstorm::generate(),
             MapId::Refinery => refinery::generate(),
             MapId::Carrier => carrier::generate(),
+            MapId::Jungle => jungle::generate(),
         }
     }
 
@@ -741,6 +743,7 @@ impl World {
             MapId::Blackstorm => MeshId::TerrainWaste,
             MapId::Refinery => MeshId::TerrainRefinery,
             MapId::Carrier => MeshId::Sea,
+            MapId::Jungle => MeshId::TerrainJungle,
         };
         renderer.submit_uncullable(terrain, identity);
 
@@ -821,6 +824,21 @@ impl World {
                 renderer.push_point_light(siren.pos + Vec3::Y * 0.6, 11.0, c, 3.2);
             }
         }
+    }
+}
+
+/// Walks from all around the arena, as the hostiles do, to the first landing point.
+#[cfg(test)]
+fn assert_reachable(world: &World) {
+    let mut nav = crate::game::nav::Nav::new(world);
+    let goal = crate::game::insertion::Insertion::pads(world.map_id)[0];
+    for k in 0..32 {
+        let from = Vec2::from_angle(k as f32 * std::f32::consts::TAU / 32.0) * world.arena_half_size * 0.9;
+        let mut p = world.resolve_circle(from, 0.75);
+        for _ in 0..2600 {
+            p = world.resolve_circle(p + nav.steer(p, goal) * 0.1, 0.42);
+        }
+        assert!(p.distance(goal) < 2.0, "from {from}: stuck at {p}");
     }
 }
 

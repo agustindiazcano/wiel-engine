@@ -155,6 +155,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
             fog_end: 215.0,
             flashlight: 0.0,
         },
+        // Jungle: humid green air.
+        MapId::Jungle => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.38, 0.80, 0.34).normalize(),
+                sun_color: [1.16, 1.06, 0.80],
+                ambient: 0.46,
+                sky_color: [0.52, 0.62, 0.56],
+                ground_color: [0.20, 0.22, 0.12],
+                fog_color: [0.55, 0.64, 0.54],
+                fog_start: 30.0,
+                fog_end: 140.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.76, 0.32, -0.50).normalize(),
+                sun_color: [1.32, 0.68, 0.34],
+                ambient: 0.34,
+                sky_color: [0.46, 0.36, 0.38],
+                ground_color: [0.18, 0.13, 0.08],
+                fog_color: [0.52, 0.36, 0.24],
+                fog_start: 28.0,
+                fog_end: 125.0,
+                flashlight: 0.4,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.40, 0.72, -0.50).normalize(),
+                sun_color: [0.20, 0.32, 0.42],
+                ambient: 0.20,
+                sky_color: [0.09, 0.15, 0.20],
+                ground_color: [0.03, 0.05, 0.04],
+                fog_color: [0.03, 0.06, 0.065],
+                fog_start: 20.0,
+                fog_end: 95.0,
+                flashlight: 1.0,
+            },
+        },
         // Open sea: clear air, so the ship is seen from far away.
         MapId::Carrier => match time_of_day {
             TimeOfDay::Day => LightingPreset {
@@ -1954,7 +1990,10 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::TerrainRefinery as usize
         && mesh_idx != MeshId::ColonyGround as usize
         && mesh_idx != MeshId::Islet as usize
+        && mesh_idx != MeshId::TerrainJungle as usize
         && mesh_idx != MeshId::Sea as usize
+        && mesh_idx != MeshId::RiverWater as usize
+        && mesh_idx != MeshId::Fern as usize
         && mesh_idx != MeshId::StormCloud as usize
         && mesh_idx != MeshId::Tracer as usize
         && mesh_idx != MeshId::Particle as usize

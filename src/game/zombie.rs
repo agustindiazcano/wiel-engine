@@ -87,6 +87,8 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
         (_, Warrior) => (85.0, (2.85, 3.35), 0.54, 14.0, (1.12, 1.20), 2.08),
         (_, Runner) => (36.0, (4.35, 5.15), 0.42, 8.5, (0.88, 0.98), 1.72),
         (_, Brute) => (175.0, (1.75, 2.20), 0.76, 22.0, (1.38, 1.52), 2.45),
+        // Lost Valley: young and grown raptors in the same pack
+        (MapId::Jungle, Raptor) => (52.0, (5.4, 6.6), 0.52, 12.0, (0.72, 1.32), 1.65),
         // NEON SQUARE beasts
         (_, Raptor) => (48.0, (5.6, 6.4), 0.50, 12.0, (0.95, 1.10), 1.65),
         (_, Rex) => (420.0, (2.6, 3.1), 1.25, 34.0, (2.20, 2.45), 3.70),
@@ -508,6 +510,14 @@ impl ZombieManager {
                     ZombieKind::Shambler
                 }
             }
+            // Raptor packs, then the rex.
+            MapId::Jungle => {
+                let rex = match self.wave {
+                    1 => 0.0,
+                    w => (0.03 + 0.025 * (w as f32 - 1.0)).min(0.14),
+                };
+                if rng.gen::<f32>() < rex { ZombieKind::Rex } else { ZombieKind::Raptor }
+            }
             MapId::EarthOutpost | MapId::Carrier => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
@@ -552,10 +562,12 @@ impl ZombieManager {
         let kinds: &[ZombieKind] = match self.map_id {
             MapId::NeonCity => &[ZombieKind::Shambler, ZombieKind::Raptor, ZombieKind::Squid, ZombieKind::Rex],
             MapId::Blackstorm => &[ZombieKind::Android, ZombieKind::Juggernaut, ZombieKind::Sentinel, ZombieKind::Walker],
+            MapId::Jungle => &[ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Rex],
             _ => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior],
         };
         let spacing = match self.map_id {
             MapId::NeonCity => 5.0,
+            MapId::Jungle => 4.5,
             MapId::Blackstorm => 6.0,
             _ => 3.0,
         };

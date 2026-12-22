@@ -90,11 +90,11 @@ enum Kind {
 
 fn kind(id: usize) -> Kind {
     let is = |m: MeshId| m as usize == id;
-    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) || is(MeshId::TerrainRefinery) {
+    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) || is(MeshId::TerrainRefinery) || is(MeshId::TerrainJungle) {
         Kind::Terrain
     } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) || (MeshId::Raptor as usize..=MeshId::Walker as usize).contains(&id) {
         Kind::Creature
-    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) || is(MeshId::Carrier) || is(MeshId::Sea) {
+    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) || is(MeshId::Carrier) || is(MeshId::Sea) || is(MeshId::RiverWater) || is(MeshId::JungleTree) || is(MeshId::Palm) || is(MeshId::Fern) {
         Kind::Full
     } else if is(MeshId::GrassPatch) {
         Kind::Grass
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn terrain_chunk_borders_survive_every_level() {
         let meshes = build_all_meshes();
-        for id in [MeshId::Terrain, MeshId::TerrainAlien, MeshId::TerrainWaste, MeshId::TerrainRefinery] {
+        for id in [MeshId::Terrain, MeshId::TerrainAlien, MeshId::TerrainWaste, MeshId::TerrainRefinery, MeshId::TerrainJungle] {
             let m = &meshes[id as usize];
             assert_eq!(m.chunks.len(), CHUNKS * CHUNKS);
             for chunk in &m.chunks {

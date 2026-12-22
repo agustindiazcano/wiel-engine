@@ -202,6 +202,7 @@ impl Game {
             MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
             MapId::Refinery => crate::engine::mesh::GroundProfile::Refinery,
             MapId::Carrier => crate::engine::mesh::GroundProfile::Carrier,
+            MapId::Jungle => crate::engine::mesh::GroundProfile::Jungle,
             _ => crate::engine::mesh::GroundProfile::Rolling,
         });
         if map == MapId::NeonCity {

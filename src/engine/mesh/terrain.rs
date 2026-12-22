@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use glam::Vec3;
 
 use super::builder::*;
-use super::{carrier, city};
+use super::{jungle, carrier, city};
 use crate::engine::math::Ray;
 use crate::engine::types::*;
 
@@ -17,6 +17,7 @@ pub enum GroundProfile {
     City = 1,
     Refinery = 2,
     Carrier = 3,
+    Jungle = 4,
 }
 
 #[cfg(not(test))]
@@ -58,6 +59,7 @@ pub fn terrain_ceiling() -> f32 {
         p if p == GroundProfile::City as u8 => city::CURB_H,
         p if p == GroundProfile::Refinery as u8 => 16.0,
         p if p == GroundProfile::Carrier as u8 => carrier::DECK_H,
+        p if p == GroundProfile::Jungle as u8 => jungle::MAX_HEIGHT,
         _ => ROLLING_MAX,
     }
 }
@@ -99,6 +101,7 @@ pub fn terrain_height(x: f32, z: f32) -> f32 {
         p if p == GroundProfile::City as u8 => city_height(x, z),
         p if p == GroundProfile::Refinery as u8 => crater_height(x, z),
         p if p == GroundProfile::Carrier as u8 => carrier::height(x, z),
+        p if p == GroundProfile::Jungle as u8 => jungle::height(x, z),
         _ => rolling_height(x, z),
     }
 }
@@ -161,7 +164,7 @@ pub const CHUNK_QUADS: usize = 16;
 
 /// 160 x 160 quads over `size` meters. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
 /// material carries everything below 3 m.
-fn grid(size: f32, mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+pub(super) fn grid(size: f32, mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
     let n = CHUNKS * CHUNK_QUADS;
     let step = size / n as f32;
     let eps = 0.5_f32;
