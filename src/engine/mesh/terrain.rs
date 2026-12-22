@@ -24,11 +24,9 @@ pub fn set_ground_profile(p: GroundProfile) {
     GROUND_PROFILE.store(p as u8, Ordering::Relaxed);
 }
 
-/// City ground: streets at 0, raised sidewalks / lots and the plaza island at curb height.
+/// City ground: streets at 0, raised sidewalks and lots at curb height.
 fn city_height(x: f32, z: f32) -> f32 {
-    let on_block = x.abs() > city::AVE_HALF && z.abs() > city::STREET_HALF;
-    let on_plaza = x.abs() < city::PLAZA_HALF_X && z > city::PLAZA_Z.0 && z < city::PLAZA_Z.1;
-    if on_block || on_plaza { city::CURB_H } else { 0.0 }
+    if city::on_block(x, z) { city::CURB_H } else { 0.0 }
 }
 
 /// Upper bound of `terrain_height` where fights happen; particles above it skip the ground test.

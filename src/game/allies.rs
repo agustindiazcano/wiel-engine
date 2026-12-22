@@ -226,17 +226,22 @@ impl AllyManager {
         self.velocities.push(Vec2::ZERO);
     }
 
-    /// Ten marines in two ranks on both sides of the ramp's axis.
+    /// Spawns a platoon of ten in two ranks per side in front of `origin`.
     pub fn spawn_platoon(&mut self, origin: Vec2) {
-        use Role::*;
-        for (k, role) in [Gunner, Rifleman, Smg, Rifleman, Medic, Smg, Rifleman, Gunner, Smg, Rifleman].into_iter().enumerate() {
+        for k in 0..10 {
             let side = if k % 2 == 0 { -1.0 } else { 1.0 };
-            let pos = origin + Vec2::new(side * (1.5 + 1.3 * (k / 4) as f32), 2.0 + 1.5 * (k % 4 / 2) as f32);
-            let angle = 0.45 + self.spawn_counter as f32 * GOLDEN_ANGLE;
-            self.spawn_counter = self.spawn_counter.wrapping_add(1);
-            self.allies.push(Ally::new(role, pos, 0.0, angle));
-            self.velocities.push(Vec2::ZERO);
+            self.enlist(k, origin + Vec2::new(side * (1.5 + 1.3 * (k / 4) as f32), 2.0 + 1.5 * (k % 4 / 2) as f32), 0.0);
         }
+    }
+
+    /// Adds number `k` of a platoon, with the role that number has.
+    pub fn enlist(&mut self, k: usize, pos: Vec2, yaw: f32) {
+        use Role::*;
+        const ROLES: [Role; 10] = [Gunner, Rifleman, Smg, Rifleman, Medic, Smg, Rifleman, Gunner, Smg, Rifleman];
+        let angle = 0.45 + self.spawn_counter as f32 * GOLDEN_ANGLE;
+        self.spawn_counter = self.spawn_counter.wrapping_add(1);
+        self.allies.push(Ally::new(ROLES[k % ROLES.len()], pos, yaw, angle));
+        self.velocities.push(Vec2::ZERO);
     }
 
     /// Spawns a 4-soldier Colonial Marine squad in a crisp tactical arc in front of the Dropship ramp.

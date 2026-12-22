@@ -468,7 +468,14 @@ pub enum MeshId {
     Hangar = 98,
     Mothership = 99,
     ColonyGround = 100,
-    COUNT = 101,
+    // Vehicles that carry soldiers, and the bigger city.
+    Helicopter = 101,
+    Rotor = 102,
+    AssaultBoat = 103,
+    TowerGlass = 104,
+    Bus = 105,
+    FireTruck = 106,
+    COUNT = 107,
 }
 
 impl MeshId {

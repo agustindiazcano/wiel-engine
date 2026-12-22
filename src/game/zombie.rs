@@ -384,12 +384,17 @@ impl ZombieManager {
             let dist = world.arena_half_size * rng.gen_range(0.77..0.93);
             Vec2::new(angle.cos() * dist, angle.sin() * dist)
         } else {
-            // Prefer entry points away from the player, jittered across the street width.
+            // Prefer entry points away from the player (on big maps, at walking distance), jittered across the street width.
             let n = world.spawn_points.len();
             let mut best = world.spawn_points[rng.gen_range(0..n)];
-            for _ in 0..2 {
+            let big = world.arena_half_size > 60.0;
+            let score = |p: Vec2| {
+                let d = p.distance(player_pos);
+                if big { -(d - 56.0).abs() } else { d }
+            };
+            for _ in 0..if big { 5 } else { 2 } {
                 let cand = world.spawn_points[rng.gen_range(0..n)];
-                if (cand - player_pos).length_squared() > (best - player_pos).length_squared() {
+                if score(cand) > score(best) {
                     best = cand;
                 }
             }

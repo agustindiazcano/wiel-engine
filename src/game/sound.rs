@@ -244,7 +244,10 @@ impl Game {
         // Dropship in its landing, bombers in the opening of BLACKSTORM.
         let lv2 = self.arrival.active;
         let (ship, thrust) = if lv2 { self.arrival.engine() } else { self.cinematic.engine() };
-        if self.cinematic.active || lv2 {
+        if let Some((ship, power)) = self.insertion.engine(sound.listener) {
+            // The chop of the blades: the same engine, slower.
+            sound.set_loop_at(Loop::Engine, ship, 1.2 * power * level, 26.0, 0.62);
+        } else if self.cinematic.active || lv2 {
             sound.set_loop_at(Loop::Engine, ship, 1.1 * thrust * level, 30.0, 0.8 + 0.3 * thrust);
         } else {
             sound.set_loop(Loop::Engine, if self.storm.active { 0.22 * level } else { 0.0 });

@@ -17,6 +17,7 @@ pub mod refinery;
 pub mod soldier;
 mod terrain;
 mod weapons;
+pub mod vehicles;
 mod xeno;
 mod zombie;
 
@@ -129,6 +130,12 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::Hangar as usize => refinery::hangar(),
         i if i == MeshId::Mothership as usize => refinery::mothership(),
         i if i == MeshId::ColonyGround as usize => refinery::colony_ground(),
+        i if i == MeshId::Helicopter as usize => vehicles::helicopter(),
+        i if i == MeshId::Rotor as usize => vehicles::rotor(),
+        i if i == MeshId::AssaultBoat as usize => vehicles::boat(),
+        i if i == MeshId::TowerGlass as usize => tag_material(city::tower_glass(), MAT_CONCRETE),
+        i if i == MeshId::Bus as usize => tag_material(city::bus(), MAT_PAINT),
+        i if i == MeshId::FireTruck as usize => tag_material(city::fire_truck(), MAT_PAINT),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

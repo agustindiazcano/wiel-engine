@@ -8,6 +8,7 @@ pub mod console;
 pub mod drones;
 pub mod effects;
 pub mod hud;
+pub mod insertion;
 pub mod menu;
 pub mod nav;
 pub mod player;
@@ -37,6 +38,7 @@ use crate::game::ballistics::Zone;
 use crate::game::allies::{AllyManager, AllyShot, Leader};
 use crate::game::drones::{DroneKind, Drones, BLAST_DAMAGE, BLAST_RADIUS};
 use crate::game::effects::Effects;
+use crate::game::insertion::Insertion;
 use crate::game::menu::{MenuAction, PauseMenu};
 use crate::game::nav::Nav;
 use crate::game::player::{Drive, Player};
@@ -86,6 +88,8 @@ pub struct Game {
     screen_w: f32,
     screen_h: f32,
     pub cinematic: DropshipCinematic,
+    /// Helicopters that bring the squad to the maps on Earth.
+    pub insertion: Insertion,
     /// Opening of LV-2, from the mothership to the refinery.
     pub arrival: Arrival,
     /// OPERATION BLACKSTORM opening, storm ceiling and lightning.
@@ -146,6 +150,7 @@ impl Game {
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
+            insertion: Insertion::new(),
             arrival: Arrival::new(),
             storm: StormDirector::new(),
             sound: Soundscape::new(),
@@ -180,7 +185,7 @@ impl Game {
 
     /// Any scripted sequence (dropship insertion or Operation Blackstorm) is playing.
     pub fn cinematic_active(&self) -> bool {
-        self.cinematic.active || self.storm.active || self.arrival.active
+        self.cinematic.active || self.storm.active || self.arrival.active || self.insertion.active
     }
 
     pub fn map_id(&self) -> MapId {
@@ -209,6 +214,10 @@ impl Game {
             self.allies.reset();
             self.player.position = DropshipCinematic::ramp_foot() + Vec2::new(0.0, 1.5);
             self.cinematic.start();
+        }
+        if Insertion::serves(map) {
+            self.allies.reset();
+            self.insertion.start(map);
         }
         if map == MapId::Blackstorm {
             self.storm.start();
@@ -241,6 +250,31 @@ impl Game {
         }
     }
 
+    /// The squad jumps out of the helicopters and spreads around them.
+    fn deploy_from_helicopters(&mut self) {
+        let map = self.world.map_id;
+        let turn = |v: Vec2| {
+            let r = Quat::from_rotation_y(Insertion::yaw(map)) * Vec3::new(v.x, 0.0, v.y);
+            Vec2::new(r.x, r.z)
+        };
+        let pads = Insertion::pads(map);
+        for (s, &pad) in pads.iter().enumerate() {
+            for k in 0..insertion::LOAD {
+                let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+                let row = (k / 2) as f32;
+                let door = pad + turn(Vec2::new(side * (2.1 + 0.25 * row), 1.0 - row * 0.8));
+                let post = pad + turn(Vec2::new(side * (7.0 + 0.8 * (row - 1.5).abs()), 5.0 - row * 3.2));
+                let face = turn(Vec2::new(side, 0.0));
+                self.allies.enlist(s * insertion::LOAD + k, door, face.x.atan2(face.y));
+                if let Some(a) = self.allies.allies.last_mut() {
+                    a.order(post, post);
+                }
+            }
+        }
+        self.player.position = pads[0] + turn(Vec2::new(-3.0, 3.4));
+        self.player.yaw = Insertion::yaw(map);
+    }
+
     pub fn restart(&mut self) {
         self.world_changed = true;
         self.player.reset();
@@ -252,14 +286,20 @@ impl Game {
         self.civilians.list.clear();
         self.outbreak = Outbreak::new();
         self.cinematic.settle();
+        self.insertion.settle();
         self.arrival.settle();
         self.storm.settle(self.world.map_id == MapId::Blackstorm);
         self.camera.cinematic = None;
         self.select_drag_start = None;
         self.player_order = None;
         self.order_marker_timer = 0.0;
+        if Insertion::serves(self.world.map_id) {
+            self.deploy_from_helicopters();
+        }
         if matches!(self.world.map_id, MapId::AlienHive | MapId::Refinery) {
             self.deploy_marines();
+        }
+        if !self.allies.allies.is_empty() {
             for ally in &mut self.allies.allies {
                 ally.order_pos = None;
             }
@@ -424,7 +464,7 @@ impl Game {
         }
 
         // Dropship insertion cinematic (SPACE / ENTER skips)
-        if self.cinematic.active || self.arrival.active {
+        if self.cinematic.active || self.arrival.active || self.insertion.active {
             let skip = self.input.is_key_just_pressed(KeyCode::Space)
                 || self.input.is_key_just_pressed(KeyCode::Enter)
                 || std::mem::take(&mut self.pending_skip);
@@ -432,14 +472,18 @@ impl Game {
             let event = if self.arrival.active {
                 self.civilians.update(dt, &self.world, &mut self.nav, self.player.position);
                 self.arrival.update(dt, skip, &mut self.camera, &mut self.effects)
+            } else if self.insertion.active {
+                self.insertion.update(dt, skip, &mut self.camera, &mut self.effects)
             } else {
                 self.cinematic.update(dt, skip, &mut self.camera, &mut self.effects)
             };
+            let by_air = Insertion::serves(self.world.map_id);
             match event {
+                CinematicEvent::Deploy if by_air => self.deploy_from_helicopters(),
                 CinematicEvent::Deploy => self.deploy_marines(),
                 CinematicEvent::Finished => {
                     if self.allies.count() == 0 {
-                        self.deploy_marines();
+                        if by_air { self.deploy_from_helicopters() } else { self.deploy_marines() }
                     }
                     for ally in &mut self.allies.allies {
                         ally.order_pos = None;
@@ -467,6 +511,7 @@ impl Game {
             self.toggle_command();
         }
 
+        self.insertion.update(dt, false, &mut self.camera, &mut self.effects);
         self.elapsed += dt;
         self.muzzle_light_timer = (self.muzzle_light_timer - dt).max(0.0);
 
@@ -734,12 +779,13 @@ impl Game {
         if self.world.map_id == MapId::Refinery {
             self.arrival.render(renderer);
         }
+        self.insertion.render(renderer);
         self.storm.render(renderer);
         self.zombies.render(renderer);
         self.allies.render(renderer);
         self.drones.render(renderer);
         self.civilians.render(renderer);
-        if self.cinematic.marines_visible() && self.arrival.marines_visible() {
+        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() {
             self.player.render(renderer, &self.camera);
         }
         if self.camera.is_command() && self.player_selected && self.player.alive {
@@ -1121,6 +1167,15 @@ impl Game {
             let a = lb.min(1.0);
             draw_text_centered(renderer, "LV-426  -  COLONIAL MARINES INSERTION", 0.5, 1.0 - h + 0.03, 0.0105, 0.026, [0.62, 0.95, 0.70, a]);
             draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * a]);
+            return;
+        }
+        let lb = self.insertion.letterbox();
+        if lb > 0.0 {
+            let h = 0.11 * lb;
+            renderer.submit_hud_rect(0.0, 0.0, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            renderer.submit_hud_rect(0.0, 1.0 - h, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            draw_text_centered(renderer, self.insertion.title(), 0.5, 1.0 - h + 0.03, 0.0105, 0.026, [0.70, 0.88, 1.0, lb]);
+            draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * lb]);
             return;
         }
         let lb = self.arrival.letterbox();
