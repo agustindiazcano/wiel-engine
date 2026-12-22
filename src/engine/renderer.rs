@@ -1063,6 +1063,7 @@ impl Renderer {
         let x1 = (x01 + w01) * 2.0 - 1.0;
         let y0 = 1.0 - y01 * 2.0;
         let y1 = 1.0 - (y01 + h01) * 2.0;
+        let color = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
 
         self.hud_vertices.extend_from_slice(&[
             HudVertex { pos: [x0, y0], color },

@@ -300,18 +300,20 @@ pub struct SceneUniform {
     pub map_params: [f32; 4],     // x = map id
 }
 
-/// Lightweight 2D HUD vertex (screen NDC -1..1, RGBA color).
+/// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct HudVertex {
     pub pos: [f32; 2],
-    pub color: [f32; 4],
+    pub color: [u8; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<HudVertex>() == 12);
 
 impl HudVertex {
     pub const ATTRIBS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![
         0 => Float32x2,
-        1 => Float32x4,
+        1 => Unorm8x4,
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
