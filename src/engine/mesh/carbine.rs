@@ -2,13 +2,14 @@
 //! details. Same grip, muzzle and support-hand anchors as `weapons::rifle`, so poses, tracers
 //! and flashes are shared. Grip at the origin, barrel along +Z, right side = -X.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
-use glam::{Mat4, Quat};
+use glam::{Mat4, Quat, Vec3};
 
 use super::builder::*;
-use super::officer::{curve, disc, rect, round_poly, slab, strap, torus};
-use super::weapons::{bore, curved_mag, guard_loop};
+use super::officer::{curve, disc, rect, round_poly, slab, torus};
+use super::plate::pierced;
+use super::weapons::{bore, curved_mag};
 use crate::engine::types::*;
 
 /// Barrel axis height.
@@ -54,13 +55,13 @@ fn rail(b: &mut MeshBuilder, y: f32, z0: f32, z1: f32) {
 
 /// 55: carbine with quad-rail handguard, triangular front sight and collapsible stock.
 pub fn build() -> MeshData {
-    let mut b = MeshBuilder::new(MAT_GUNMETAL);
+    let mut b = MeshBuilder::new(MAT_ANODIZED);
     receiver(&mut b);
     handguard(&mut b);
     front_end(&mut b);
     rear_sight(&mut b);
     grip(&mut b);
-    b.mat(MAT_GUNMETAL);
+    b.mat(MAT_ANODIZED);
     curved_mag(&mut b, v3(0.0, -0.020, 0.118), 0.150, 0.0120, 0.031, 0.34, metal());
     stock(&mut b);
     b.finish()
@@ -69,10 +70,10 @@ pub fn build() -> MeshData {
 fn receiver(b: &mut MeshBuilder) {
     let (m, w) = (metal(), worn());
     // Lower housing, flared magazine well, stock tower
-    plate(b, &round_poly(&[[-0.046, 0.004], [0.084, -0.004], [0.150, 0.010], [0.156, 0.046], [-0.046, 0.046]], 0.006, 2), 0.0150, 0.0030, m);
+    let lower = [[-0.0470, 0.0020], [0.0840, -0.0040], [0.1500, 0.0080], [0.1560, 0.0440], [-0.0340, 0.0440], [-0.0340, 0.0800], [-0.0600, 0.0800], [-0.0600, 0.0340]];
+    pierced(b, &round_poly(&lower, 0.0060, 3), &[], 0.0160, 0.0014, m, mul_rgb(m, 1.5));
     plate(b, &round_poly(&[[0.080, -0.030], [0.154, -0.030], [0.156, 0.040], [0.080, 0.040]], 0.005, 2), 0.0180, 0.0030, m);
     plate(b, &rect(0.117, -0.028, 0.082, 0.010, 0.003), 0.0200, 0.0022, w);
-    plate(b, &round_poly(&[[-0.060, 0.034], [-0.030, 0.006], [-0.030, 0.082], [-0.060, 0.082]], 0.006, 2), 0.0165, 0.0030, m);
     // Upper housing under a flat-top rail
     b.loft(
         &[rz(0.0, 0.066, -0.044, 0.0165, 0.020, m).p(3.2), rz(0.0, 0.066, -0.040, 0.0185, 0.022, m).p(3.2), rz(0.0, 0.066, 0.152, 0.0185, 0.022, m).p(3.2), rz(0.0, 0.066, 0.157, 0.0170, 0.020, m).p(3.2)],
@@ -95,16 +96,13 @@ fn receiver(b: &mut MeshBuilder) {
         }
         detail(b, s, &disc(-0.008, 0.021, 0.0062), 0.012, 0.0178, w);
         detail(b, s, &round_poly(&[[-0.010, 0.017], [0.016, 0.022], [0.016, 0.027], [-0.010, 0.026]], 0.002, 1), 0.012, 0.0200, w);
-        // Seam between the two housings
-        detail(b, s, &rect(0.055, 0.0445, 0.196, 0.0014, 0.0005), 0.012, 0.0188, void());
     }
     detail(b, -1.0, &rect(0.070, 0.022, 0.022, 0.018, 0.004), 0.012, 0.0172, m);
     detail(b, -1.0, &disc(0.070, 0.022, 0.0050), 0.012, 0.0195, w);
     detail(b, 1.0, &round_poly(&[[0.066, 0.014], [0.078, 0.014], [0.080, 0.036], [0.064, 0.036]], 0.003, 2), 0.012, 0.0205, w);
     // T-shaped rear handle
     b.rbox(v3(0.0, 0.0835, -0.050), v3(0.046, 0.0070, 0.013), 0.0020, w);
-    guard_loop(b, -0.001, 0.010, 0.082, m);
-    b.tube(&TRIGGER.map(|[y, z]| v3(0.0, y, z)), 0.0035, 0.0025, 6, w);
+    trigger_group(b);
 }
 
 fn handguard(b: &mut MeshBuilder) {
@@ -139,7 +137,7 @@ fn front_end(b: &mut MeshBuilder) {
     }
     let mut leg = |a: [f32; 2], c: [f32; 2], wide: f32, deep: f32| {
         let (p, q) = (v3(0.0, a[1], a[0]), v3(0.0, c[1], c[0]));
-        b.rbox_rot((p + q) * 0.5, v3(wide, deep, p.distance(q)), Quat::from_rotation_arc(glam::Vec3::Z, (q - p).normalize()), 0.0015, m);
+        b.rbox_rot((p + q) * 0.5, v3(wide, deep, p.distance(q)), Quat::from_rotation_arc(Vec3::Z, (q - p).normalize()), 0.0015, m);
     };
     leg([0.404, 0.076], [0.434, 0.121], 0.0110, 0.0070);
     leg([0.452, 0.076], [0.441, 0.121], 0.0110, 0.0070);
@@ -151,7 +149,7 @@ fn front_end(b: &mut MeshBuilder) {
     b.cyl(v3(0.0, 0.121, 0.4375), v3(0.0, 0.1345, 0.4375), 0.0016, 0.0011, 8, w);
     // Sling swivel under the tower
     b.rbox(v3(0.0, 0.0490, 0.431), v3(0.0080, 0.0080, 0.0140), 0.0015, m);
-    torus(b, v3(0.0, 0.0375, 0.431), glam::Vec3::X, glam::Vec3::Y, 0.0095, 0.0016, 20, w);
+    torus(b, v3(0.0, 0.0375, 0.431), Vec3::X, Vec3::Y, 0.0095, 0.0016, 20, w);
     // Slotted flash hider
     b.loft(&[ring(0.558, 0.0092), ring(0.560, 0.0112), ring(0.568, 0.0112), ring(0.570, 0.0098), ring(0.573, 0.0098), ring(0.576, 0.0112), ring(0.617, 0.0112)], 14, false, false);
     for k in 0..6 {
@@ -172,83 +170,186 @@ fn rear_sight(b: &mut MeshBuilder) {
         b.rbox_rot(v3(s * 0.0088, 0.1170, -0.013), v3(0.0040, 0.0280, 0.0060), Quat::from_rotation_z(s * 0.10), 0.0012, m);
     }
     b.rbox(v3(0.0, 0.1080, -0.013), v3(0.0170, 0.0070, 0.0050), 0.0012, m);
-    torus(b, v3(0.0, 0.1240, -0.013), glam::Vec3::X, glam::Vec3::Y, 0.0052, 0.0018, 16, w);
+    torus(b, v3(0.0, 0.1240, -0.013), Vec3::X, Vec3::Y, 0.0052, 0.0018, 16, w);
     b.cyl(v3(-0.0120, 0.1110, -0.013), v3(-0.0175, 0.1110, -0.013), 0.0050, 0.0046, 12, w);
 }
 
-fn grip(b: &mut MeshBuilder) {
-    b.mat(MAT_PLAIN);
-    let (p, top, len) = (poly(), 0.006, 0.104);
-    let tilt = Quat::from_rotation_x(0.22);
-    // (fraction of length, half width, half depth)
-    let keys = [(0.0f32, 0.0150f32, 0.0265f32), (0.14, 0.0138, 0.0215), (0.30, 0.0146, 0.0225), (0.42, 0.0150, 0.0245), (0.55, 0.0148, 0.0228), (0.78, 0.0148, 0.0232), (0.94, 0.0156, 0.0255), (1.0, 0.0142, 0.0235)];
-    let mid = |t: f32| v3(0.0, top - len * t, -0.012 - 0.036 * t);
-    let rings: Vec<Ring> = keys.iter().map(|&(t, w, d)| ry(0.0, mid(t).y, mid(t).z, w, d, p).p(3.0).tilt(tilt)).collect();
-    b.loft(&rings, 20, true, true);
-    // Checkering: rows of small pyramids that follow the side curvature
-    let size = |t: f32| {
-        let i = keys.iter().rposition(|k| k.0 <= t).unwrap_or(0).min(keys.len() - 2);
-        let k = (t - keys[i].0) / (keys[i + 1].0 - keys[i].0);
-        (keys[i].1 + (keys[i + 1].1 - keys[i].1) * k, keys[i].2 + (keys[i + 1].2 - keys[i].2) * k)
+/// Flat trigger bow with a straight floor, and a curved blade that tapers to its tip.
+fn trigger_group(b: &mut MeshBuilder) {
+    let (m, w) = (metal(), worn());
+    let bow = round_poly(&[[0.0020, -0.0100], [0.0150, -0.0320], [0.0700, -0.0320], [0.0835, -0.0240], [0.0835, 0.0060], [0.0020, 0.0060]], 0.0090, 4);
+    let opening = round_poly(&[[0.0060, -0.0085], [0.0175, -0.0290], [0.0685, -0.0290], [0.0795, -0.0215], [0.0795, 0.0040], [0.0060, 0.0040]], 0.0085, 4);
+    pierced(b, &bow, &[opening], 0.0058, 0.0008, m, mul_rgb(m, 1.5));
+    // Hinge lug and its pin at the magazine well
+    pierced(b, &round_poly(&[[0.0740, -0.0290], [0.0830, -0.0290], [0.0830, -0.0170], [0.0760, -0.0170]], 0.0025, 2), &[], 0.0080, 0.0010, m, mul_rgb(m, 1.5));
+    b.cyl(v3(-0.0086, -0.0235, 0.0792), v3(0.0086, -0.0235, 0.0792), 0.0016, 0.0016, 10, w);
+    let mid = curve(&TRIGGER.map(|[y, z]| v3(0.0, y, z)), 4);
+    let last = mid.len() - 1;
+    let edge = |k: usize, side: f32| {
+        let d = (mid[(k + 1).min(last)] - mid[k.saturating_sub(1)]).normalize();
+        let r = 0.0036 - 0.0016 * k as f32 / last as f32;
+        [mid[k].z - d.y * r * side, mid[k].y + d.z * r * side]
     };
+    // Down the rear edge, around the tip, up the front edge
+    let end = mid[last] + (mid[last] - mid[last - 1]).normalize() * 0.0016;
+    let blade: Vec<[f32; 2]> = (0..=last).map(|k| edge(k, -1.0)).chain([[end.z, end.y]]).chain((0..=last).rev().map(|k| edge(k, 1.0))).collect();
+    pierced(b, &blade, &[], 0.0040, 0.0012, w, mul_rgb(w, 1.25));
+}
+
+/// Side view of the grip: (y, front z, back z, half width).
+const GRIP: [[f32; 4]; 13] = [
+    [0.0100, 0.0125, -0.0360, 0.0128],
+    [0.0010, 0.0115, -0.0400, 0.0132],
+    [-0.0070, 0.0070, -0.0430, 0.0130],
+    [-0.0150, 0.0025, -0.0420, 0.0127],
+    [-0.0240, 0.0002, -0.0408, 0.0128],
+    [-0.0310, 0.0012, -0.0418, 0.0134],
+    [-0.0370, 0.0014, -0.0440, 0.0139],
+    [-0.0430, -0.0048, -0.0466, 0.0143],
+    [-0.0540, -0.0088, -0.0512, 0.0147],
+    [-0.0680, -0.0126, -0.0556, 0.0149],
+    [-0.0820, -0.0158, -0.0592, 0.0149],
+    [-0.0940, -0.0180, -0.0622, 0.0152],
+    [-0.1010, -0.0192, -0.0640, 0.0154],
+];
+
+/// Grip surface: `t` in 0..1 from top to heel, `a` = angle from the front strap toward +X.
+fn grip_point(t: f32, a: f32, h: f32) -> Vec3 {
+    let at = |t: f32, a: f32| {
+        let x = t.clamp(0.0, 1.0) * (GRIP.len() - 1) as f32;
+        let i = (x as usize).min(GRIP.len() - 2);
+        let f = x - i as f32;
+        let k = |j: isize| GRIP[(i as isize + j).clamp(0, GRIP.len() as isize - 1) as usize];
+        let (p, q, r, s) = (k(-1), k(0), k(1), k(2));
+        let [y, zf, zb, w] = [0, 1, 2, 3].map(|c| q[c] + 0.5 * f * (r[c] - p[c] + f * (2.0 * p[c] - 5.0 * q[c] + 4.0 * r[c] - s[c] + f * (3.0 * (q[c] - r[c]) + s[c] - p[c]))));
+        let (sn, cs) = a.sin_cos();
+        let pw = |v: f32| v.signum() * v.abs().powf(2.0 / 2.7);
+        let dz = pw(cs) * (zf - zb) * 0.5;
+        // Egg section: slimmer front strap. The heel is cut square to the raked axis.
+        v3(pw(sn) * w * (1.0 - 0.13 * cs), y - 0.30 * dz * smooth(0.25, 1.0, t), (zf + zb) * 0.5 + dz)
+    };
+    let p = at(t, a);
+    if h == 0.0 {
+        return p;
+    }
+    let (e, d) = (1e-3, if t > 0.99 { -4e-3 } else { 4e-3 });
+    let n = (at(t + d, a) - p).cross(at(t, a + e) - p).normalize_or(Vec3::X);
+    let out = v3(a.sin(), 0.0, a.cos());
+    p + if n.dot(out) < 0.0 { -n } else { n } * h
+}
+
+fn grip(b: &mut MeshBuilder) {
+    b.mat(MAT_MOLDED);
+    let p = poly();
+    const ROWS: usize = 30;
+    const SIDES: usize = 32;
+    let ring = |t: f32, k: f32, up: f32| -> Vec<Vec3> {
+        let c = (grip_point(t, 0.0, 0.0) + grip_point(t, PI, 0.0)) * 0.5;
+        (0..SIDES).map(|i| c + (grip_point(t, i as f32 / SIDES as f32 * TAU, 0.0) - c) * k + v3(0.0, up, 0.0)).collect()
+    };
+    let mut rows: Vec<Vec<Vec3>> = (0..=ROWS).map(|r| ring(r as f32 / ROWS as f32, 1.0, 0.0)).collect();
+    rows.push(ring(1.0, 0.965, -0.0012));
+    b.skin(&rows, true, true, p);
+    // Hollow heel: flat lip, then a dark well
+    b.skin(&[ring(1.0, 0.965, -0.0012), ring(1.0, 0.86, -0.0012)], true, true, mul_rgb(p, 1.2));
+    b.skin(&[ring(1.0, 0.86, -0.0012), ring(1.0, 0.82, 0.0100), ring(1.0, 0.02, 0.0110)], true, true, mul_rgb(p, 0.25));
+    // Fine diamond checkering on both side panels, clipped to a raked border
+    let (da, dt) = (0.052f32, 0.0148f32);
     for s in [-1.0f32, 1.0] {
-        let at = |u: f32, t: f32, h: f32| {
-            let (w, d) = size(t);
-            let x = w * (1.0 - (u.abs() / d).powi(3)).max(0.0).cbrt();
-            mid(t) + tilt * v3(s * (x + h), 0.0, u)
-        };
-        for r in 0..13 {
-            for c in 0..7 {
-                let (u, t) = (-0.0135 + c as f32 * 0.0045, 0.27 + r as f32 * 0.047);
-                let (du, dt) = (0.00215, 0.0215);
-                let ring = [at(u - du, t, 0.0), at(u, t - dt, 0.0), at(u + du, t, 0.0), at(u, t + dt, 0.0)];
-                let tip = at(u, t, 0.0015);
+        for r in 0..38 {
+            for c in 0..11 {
+                let (a, t) = (0.98 + (c as f32 * 2.0 + (r % 2) as f32) * da, 0.455 + r as f32 * dt);
+                if t > 0.955 || a > 2.12 {
+                    continue;
+                }
+                let at = |a: f32, t: f32, h: f32| grip_point(t, s * a, h);
+                let base = [at(a - da, t, 0.0001), at(a, t - dt, 0.0001), at(a + da, t, 0.0001), at(a, t + dt, 0.0001)];
+                let (tip, core) = (at(a, t, 0.0010), at(a, t, -0.0040));
                 for k in 0..4 {
-                    let (e, f) = (ring[k], ring[(k + 1) % 4]);
-                    b.tri(e, f, tip, mul_rgb(p, 1.35), (e + f) * 0.5 - at(u, t, -0.004));
+                    let (e, f) = (base[k], base[(k + 1) % 4]);
+                    b.tri(e, f, tip, mul_rgb(p, 1.12), (e + f) * 0.5 - core);
                 }
             }
         }
     }
-    b.mat(MAT_GUNMETAL);
+    // Horizontal ribs on the front strap below the finger rest, and on the backstrap
+    for (center, half, t0, n) in [(0.0f32, 0.62f32, 0.62f32, 13), (PI, 0.60, 0.36, 21)] {
+        for r in 0..n {
+            let t = t0 + r as f32 * 0.0275;
+            let line = |t: f32, h: f32| -> Vec<Vec3> {
+                (0..=4).map(|k| (k as f32 / 2.0 - 1.0, k)).map(|(u, k)| grip_point(t, center + u * half, if k == 0 || k == 4 { -0.0002 } else { h })).collect()
+            };
+            b.skin(&[line(t - 0.0095, -0.0002), line(t, 0.0009), line(t + 0.0095, -0.0002)], false, true, mul_rgb(p, 1.08));
+        }
+    }
+    b.mat(MAT_ANODIZED);
 }
 
 fn stock(b: &mut MeshBuilder) {
     let (m, w, p) = (metal(), worn(), poly());
-    // Guide tube with six position notches along its underside spine
-    b.cyl(v3(0.0, 0.0600, -0.050), v3(0.0, 0.0600, -0.240), 0.0145, 0.0145, 20, m);
-    b.loft(&[rz(0.0, 0.0600, -0.074, 0.0150, 0.0150, w), rz(0.0, 0.0600, -0.071, 0.0190, 0.0190, w), rz(0.0, 0.0600, -0.062, 0.0190, 0.0190, w), rz(0.0, 0.0600, -0.059, 0.0150, 0.0150, w)], 20, false, false);
-    b.rbox(v3(0.0, 0.0450, -0.150), v3(0.0090, 0.0090, 0.1500), 0.0015, m);
+    let ring = |z: f32, r: f32| rz(0.0, 0.0600, z, r, r, m);
+    // Guide tube, end plate and notched castle nut
+    b.cyl(v3(0.0, 0.0600, -0.050), v3(0.0, 0.0600, -0.240), 0.0145, 0.0145, 24, m);
+    pierced(b, &round_poly(&[[-0.0640, 0.0360], [-0.0600, 0.0330], [-0.0600, 0.0800], [-0.0640, 0.0800]], 0.0010, 1), &[], 0.0160, 0.0010, m, mul_rgb(m, 1.5));
+    b.loft(&[ring(-0.0760, 0.0150), ring(-0.0750, 0.0176), ring(-0.0650, 0.0176), ring(-0.0640, 0.0160)], 24, false, false);
+    for k in 0..8 {
+        b.set_xf(Mat4::from_translation(v3(0.0, 0.0600, 0.0)) * Mat4::from_rotation_z(k as f32 * FRAC_PI_4 + 0.2));
+        b.bx(v3(0.0, 0.0170, -0.0735), v3(0.0042, 0.0018, 0.0040), void());
+    }
+    b.set_xf(Mat4::IDENTITY);
+    // Spine under the tube with its six position holes
+    b.rbox(v3(0.0, 0.0445, -0.1550), v3(0.0096, 0.0090, 0.1560), 0.0015, m);
     for k in 0..6 {
-        slab(b, &|x, z, h| v3(x, 0.0405 - h, z), &disc(0.0, -0.090 - k as f32 * 0.018, 0.0032), -0.001, 0.0005, 0.0001, 1, false, void());
+        slab(b, &|x, z, h| v3(x, 0.0400 - h, z), &disc(0.0, -0.086 - k as f32 * 0.0175, 0.0030), -0.001, 0.0005, 0.0001, 1, false, void());
     }
-    // Sleeve, raked body, rubber butt pad
-    b.mat(MAT_PLAIN);
-    b.loft(&[rz(0.0, 0.0590, -0.128, 0.0180, 0.0180, p).p(2.6), rz(0.0, 0.0590, -0.132, 0.0205, 0.0205, p).p(2.6), rz(0.0, 0.0590, -0.280, 0.0205, 0.0215, p).p(2.6), rz(0.0, 0.0590, -0.284, 0.0190, 0.0200, p).p(2.6)], 20, true, true);
-    let body = round_poly(&[[-0.284, -0.046], [-0.262, -0.048], [-0.134, 0.026], [-0.134, 0.058], [-0.284, 0.058]], 0.007, 3);
-    plate(b, &body, 0.0165, 0.0040, p);
-    plate(b, &round_poly(&[[-0.297, -0.052], [-0.281, -0.052], [-0.281, 0.079], [-0.292, 0.083], [-0.299, 0.070]], 0.004, 2), 0.0190, 0.0040, srgb(0.105, 0.105, 0.108));
-    for k in 0..11 {
-        b.bx(v3(0.0, -0.040 + k as f32 * 0.011, -0.2985), v3(0.0320, 0.0040, 0.0030), srgb(0.13, 0.13, 0.135));
-    }
+
+    b.mat(MAT_MOLDED);
+    let edge = mul_rgb(p, 1.35);
+    // Sleeve around the tube: thick front lip, slightly flattened sides
+    let sleeve = |z: f32, r: f32, c: Rgb| rz(0.0, 0.0600, z, r * 0.95, r, c).p(2.5);
+    b.loft(&[sleeve(-0.1270, 0.0152, p), sleeve(-0.1270, 0.0196, p), sleeve(-0.1284, 0.0212, p), sleeve(-0.1370, 0.0212, p), sleeve(-0.1384, 0.0203, p), sleeve(-0.2860, 0.0208, p)], 28, false, true);
+    // Body in two depths: a rim that follows the belly, and a recessed web with open vents
+    let belly = [[-0.2880f32, -0.0510f32], [-0.2700, -0.0510], [-0.2540, -0.0450], [-0.2320, -0.0290], [-0.2030, -0.0075], [-0.1740, 0.0120], [-0.1520, 0.0230], [-0.1310, 0.0280]];
+    let outer: Vec<_> = belly.iter().copied().chain([[-0.1310, 0.0560], [-0.2880, 0.0560]]).collect();
+    let inner = [[-0.2770f32, -0.0420f32], [-0.2690, -0.0420], [-0.2580, -0.0375], [-0.2360, -0.0215], [-0.2070, 0.0000], [-0.1780, 0.0195], [-0.1560, 0.0310], [-0.1480, 0.0400], [-0.2770, 0.0400]];
+    pierced(b, &round_poly(&outer, 0.0070, 3), &[round_poly(&inner, 0.0050, 3)], 0.0172, 0.0016, p, edge);
+    let vents: Vec<_> = [(-0.1905f32, 0.0238f32, 0.021f32), (-0.2160, 0.0062, 0.025), (-0.2430, -0.0130, 0.025)]
+        .iter()
+        .map(|&(z, y, len)| {
+            let (sn, cs) = 0.625f32.sin_cos();
+            round_poly(&[[-len * 0.5, -0.0045], [len * 0.5, -0.0045], [len * 0.5, 0.0045], [-len * 0.5, 0.0045]], 0.0044, 4).into_iter().map(|[a, c]| [z + a * cs - c * sn, y + a * sn + c * cs]).collect::<Vec<_>>()
+        })
+        .collect();
+    pierced(b, &round_poly(&outer, 0.0070, 2), &vents, 0.0118, 0.0010, mul_rgb(p, 0.9), edge);
+    // Two stiffening ribs along the sleeve
     for s in [-1.0f32, 1.0] {
-        // Vent slots parallel to the lower edge, each with a raised frame
-        for (z, y, len) in [(-0.178f32, 0.0226f32, 0.027f32), (-0.211, 0.0035, 0.027), (-0.244, -0.0156, 0.027)] {
-            let (sn, cs) = 0.52f32.sin_cos();
-            let slot = |l: f32, h: f32| rect(0.0, 0.0, l, h, h * 0.45).into_iter().map(|[a, c]| [z + a * cs - c * sn, y + a * sn + c * cs]).collect::<Vec<_>>();
-            detail(b, s, &slot(len + 0.005, 0.0140), 0.012, 0.0176, mul_rgb(p, 1.35));
-            detail(b, s, &slot(len, 0.0095), 0.012, 0.0180, void());
+        for y in [0.0540f32, 0.0640] {
+            detail(b, s, &rect(-0.2130, y, 0.1300, 0.0034, 0.0015), 0.012, 0.0209, p);
         }
-        detail(b, s, &rect(-0.206, 0.0590, 0.110, 0.0080, 0.003), 0.012, 0.0222, mul_rgb(p, 1.3));
     }
-    // Adjustment lever under the sleeve
-    let lever = curve(&[v3(0.0, 0.0330, -0.128), v3(0.0, 0.0200, -0.146), v3(0.0, 0.0060, -0.172), v3(0.0, 0.0000, -0.186)], 3);
-    let n = v3(0.0, -0.86, 0.50);
-    strap(b, &lever.into_iter().map(|q| (q, n)).collect::<Vec<_>>(), 0.0170, 0.0045, mul_rgb(p, 1.4));
+    // Release lever: separate part hanging under the front, with its pin
+    let lever = [[-0.1240f32, 0.0400f32], [-0.1240, 0.0270], [-0.1390, 0.0170], [-0.1620, 0.0055], [-0.1780, -0.0045], [-0.1810, -0.0010], [-0.1700, 0.0085], [-0.1500, 0.0190], [-0.1390, 0.0260], [-0.1360, 0.0400]];
+    pierced(b, &round_poly(&lever, 0.0030, 2), &[], 0.0092, 0.0012, mul_rgb(p, 1.15), edge);
+    for k in 0..5 {
+        let f = k as f32 / 4.0;
+        b.bx_rot(v3(0.0, 0.0098 - 0.0080 * f, -0.1520 - 0.0160 * f), v3(0.0160, 0.0016, 0.0016), Quat::from_rotation_x(0.45), edge);
+    }
+    // Butt pad: dark parting line, softly crowned rubber with fine ribs
+    let rubber = srgb(0.115, 0.115, 0.118);
+    let pad = |z: f32, k: f32, c: Rgb| rz(0.0, 0.0145, z, 0.0192 * k, 0.0680 * k, c).p(5.0);
+    b.loft(&[pad(-0.2840, 0.93, void()), pad(-0.2885, 0.93, void())], 32, true, false);
+    b.loft(&[pad(-0.2880, 0.90, rubber), pad(-0.2880, 0.98, rubber), pad(-0.2892, 1.0, rubber), pad(-0.2965, 1.0, rubber), pad(-0.2985, 0.975, rubber), pad(-0.2992, 0.93, rubber)], 32, false, true);
+    for k in 0..22 {
+        let dy = -0.0578 + k as f32 * 0.0055;
+        let hw = 0.0172 * (1.0 - (dy / 0.0660).abs().powi(5)).max(0.0).powf(0.2);
+        let (y, z) = (0.0145 + dy, -0.2990);
+        let line = |y: f32, z: f32, hw: f32| vec![v3(-hw, y, z), v3(hw, y, z)];
+        b.skin(&[line(y - 0.0019, z, hw), line(y, z - 0.0014, hw - 0.001), line(y + 0.0019, z, hw)], false, true, mul_rgb(rubber, 1.15));
+    }
     // Rear sling loop at the toe
-    b.mat(MAT_GUNMETAL);
-    b.rbox(v3(0.0, -0.0480, -0.268), v3(0.0100, 0.0090, 0.0140), 0.0020, m);
-    torus(b, v3(0.0, -0.0600, -0.268), glam::Vec3::Z, glam::Vec3::Y, 0.0100, 0.0017, 20, w);
+    b.mat(MAT_ANODIZED);
+    b.rbox(v3(0.0, -0.0525, -0.268), v3(0.0100, 0.0070, 0.0140), 0.0020, m);
+    torus(b, v3(0.0, -0.0640, -0.268), Vec3::Z, Vec3::Y, 0.0095, 0.0016, 24, w);
 }
 
 #[cfg(test)]
@@ -280,6 +381,6 @@ mod tests {
         assert!((low - py).abs() < 0.006, "underside at {low}, palm at {py}");
         let tris = m.indices.len() / 3;
         println!("carbine: {tris} tris");
-        assert!(tris <= 16_000, "{tris}");
+        assert!(tris <= 22_000, "{tris}");
     }
 }

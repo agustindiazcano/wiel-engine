@@ -113,7 +113,11 @@ pub const MAT_CHITIN: u8 = 14;
 /// Fine uniform twill: one thread per millimeter.
 pub const MAT_TWILL: u8 = 15;
 /// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
-pub const MAT_COUNT: usize = 16;
+/// Weapon polymer: fine molded grain with handling sheen.
+pub const MAT_MOLDED: u8 = 16;
+/// Black anodized metal: matte micro-blast finish.
+pub const MAT_ANODIZED: u8 = 17;
+pub const MAT_COUNT: usize = 18;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.

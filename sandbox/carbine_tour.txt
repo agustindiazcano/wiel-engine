@@ -34,6 +34,9 @@ screenshot sandbox/out/carbine_detail_trigger.png
 cam pose 0.55 1.52 -0.75 0 1.42 -0.17
 frames 2
 screenshot sandbox/out/carbine_detail_stock.png
+cam pose -0.42 1.42 -0.02 0 1.375 -0.02
+frames 2
+screenshot sandbox/out/carbine_detail_grip.png
 inspect off
 cam lens 40 0.1
 cam pose 1.35 1.55 1.60 0 1.15 0.20

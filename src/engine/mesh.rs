@@ -5,6 +5,7 @@ mod carbine;
 mod dropship;
 mod lod;
 mod officer;
+mod plate;
 mod props;
 pub mod soldier;
 mod terrain;
