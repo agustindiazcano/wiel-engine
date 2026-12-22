@@ -39,7 +39,7 @@ use crate::game::player::{Drive, Player};
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
-use crate::game::world::{Surface, World};
+use crate::game::world::{refinery, Surface, World};
 
 use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
 
@@ -179,6 +179,7 @@ impl Game {
     pub fn switch_map(&mut self, map: MapId) {
         crate::engine::mesh::set_ground_profile(match map {
             MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
+            MapId::Refinery => crate::engine::mesh::GroundProfile::Refinery,
             _ => crate::engine::mesh::GroundProfile::Rolling,
         });
         if map == MapId::NeonCity {
@@ -235,6 +236,10 @@ impl Game {
             for ally in &mut self.allies.allies {
                 ally.order_pos = None;
             }
+        }
+        if self.world.map_id == MapId::Refinery {
+            self.player.position = refinery::RAMP + Vec2::Y * 1.5;
+            self.player.yaw = 0.0;
         }
         self.last_wave = self.zombies.wave;
         self.muzzle_light_timer = 0.0;
@@ -668,6 +673,8 @@ impl Game {
             flash_dir,
             muzzle_intensity,
         );
+        // From above, the warehouse opens like a doll's house when the view is inside it.
+        self.world.roof_hidden = self.world.map_id == MapId::Refinery && self.camera.cinematic.is_none() && !self.camera.is_fps() && refinery::inside(Vec2::new(target.x, target.z));
         self.world.render(renderer, self.elapsed);
         if self.world.map_id == MapId::AlienHive {
             self.cinematic.render(renderer);

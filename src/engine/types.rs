@@ -72,6 +72,8 @@ pub enum MapId {
     AlienHive = 1,
     NeonCity = 2,
     Blackstorm = 3,
+    /// LV-2: a refinery with a contaminated warehouse.
+    Refinery = 4,
 }
 
 impl MapId {
@@ -81,7 +83,8 @@ impl MapId {
             Self::EarthOutpost => Self::AlienHive,
             Self::AlienHive => Self::NeonCity,
             Self::NeonCity => Self::Blackstorm,
-            Self::Blackstorm => Self::EarthOutpost,
+            Self::Blackstorm => Self::Refinery,
+            Self::Refinery => Self::EarthOutpost,
         }
     }
 
@@ -91,6 +94,7 @@ impl MapId {
             Self::AlienHive => "LV-426 ALIEN HIVE",
             Self::NeonCity => "NEON SQUARE",
             Self::Blackstorm => "BLACKSTORM FRONT",
+            Self::Refinery => "LV-2 REFINERY",
         }
     }
 }
@@ -323,7 +327,7 @@ pub struct SceneUniform {
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
-    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched)
+    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = angular radius of the planet
     pub light_count: [f32; 4],    // x = active point lights, yzw = reserved
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
@@ -447,7 +451,24 @@ pub enum MeshId {
     DroneGun = 81,
     DroneMissile = 82,
     Missile = 83,
-    COUNT = 84,
+    TerrainRefinery = 84,
+    HallBase = 85,
+    HallTop = 86,
+    Container = 87,
+    ContainerBurst = 88,
+    StorageTank = 89,
+    Column = 90,
+    PipeRack = 91,
+    Flare = 92,
+    LandingPad = 93,
+    Habitat = 94,
+    Dome = 95,
+    LabStation = 96,
+    Beacon = 97,
+    Hangar = 98,
+    Mothership = 99,
+    ColonyGround = 100,
+    COUNT = 101,
 }
 
 impl MeshId {

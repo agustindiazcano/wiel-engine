@@ -30,7 +30,7 @@ use crate::game::Game;
 pub const HELP: &str = "\
 commands (one per line, '#' comments):
   help                         this list
-  map earth|lv426|city|blackstorm  switch map (lv426/blackstorm play a cinematic)
+  map earth|lv426|city|blackstorm|lv2  switch map (lv426/blackstorm play a cinematic)
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
@@ -374,7 +374,8 @@ impl DebugConsole {
                 Some("lv426" | "alien" | "hive") => game.switch_map(MapId::AlienHive),
                 Some("city" | "neon") => game.switch_map(MapId::NeonCity),
                 Some("blackstorm" | "storm" | "matrix") => game.switch_map(MapId::Blackstorm),
-                _ => println!("[console] usage: map earth|lv426|city|blackstorm"),
+                Some("lv2" | "refinery") => game.switch_map(MapId::Refinery),
+                _ => println!("[console] usage: map earth|lv426|city|blackstorm|lv2"),
             },
             "gfx" => match parts.get(1).copied() {
                 Some("toaster") => game.menu.graphics_mode = GraphicsMode::Toaster,

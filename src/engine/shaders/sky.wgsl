@@ -118,6 +118,43 @@ fn alien_sky(dir: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     return mix(col, cloud, cover * smoothstep(0.0, 0.18, dir.y) * 0.8);
 }
 
+// LV-2 from orbit: stars and a planet with land, clouds and a lit rim of air.
+fn space_sky(dir: vec3<f32>) -> vec3<f32> {
+    let g = dir.xz / (abs(dir.y) + 0.35) * 110.0 + vec2<f32>(0.0, step(0.0, dir.y) * 57.0);
+    let id = floor(g);
+    let glint = step(0.990, hash21(id)) * smoothstep(0.45, 0.05, length(fract(g) - 0.5));
+    let dust = vnoise(dir.xy * 3.0 + dir.zz) * vnoise(dir.zy * 7.0 + 3.0);
+    var col = vec3<f32>(0.80, 0.86, 1.0) * glint * (0.3 + 1.2 * hash21(id + 7.0)) + vec3<f32>(0.022, 0.018, 0.034) * dust;
+    let radius = scene.map_params.w;
+    if (radius <= 0.0) {
+        return col;
+    }
+    let c = normalize(vec3<f32>(-0.30, -0.34, 0.90));
+    let l = scene.sun_dir.xyz;
+    let along = dot(dir, c);
+    let miss2 = 1.0 - along * along;
+    if (along <= 0.0) {
+        return col;
+    }
+    let side = clamp(dot(normalize(dir - c * along + vec3<f32>(1e-5)), l) * 0.6 + 0.5, 0.0, 1.0);
+    if (miss2 < radius * radius) {
+        let n = (dir * (along - sqrt(radius * radius - miss2)) - c) / radius;
+        let day = clamp(dot(n, l) * 1.3 + 0.18, 0.0, 1.0);
+        let p = n.xy * 2.6 + n.z * vec2<f32>(1.7, -1.1);
+        let land = fbm(p + fbm(p * 2.3) * 0.8);
+        var ground = mix(vec3<f32>(0.10, 0.17, 0.22), vec3<f32>(0.46, 0.32, 0.19), smoothstep(0.42, 0.52, land));
+        ground = mix(ground, vec3<f32>(0.62, 0.52, 0.40), smoothstep(0.58, 0.72, land));
+        let cloud = smoothstep(0.50, 0.72, fbm(p * 1.7 + vec2<f32>(scene.camera_pos.w * 0.004, 5.0)));
+        let rim = pow(1.0 - clamp(dot(n, -dir), 0.0, 1.0), 3.0);
+        col = mix(ground, vec3<f32>(0.85, 0.82, 0.78), cloud * 0.8) * day + vec3<f32>(0.95, 0.62, 0.38) * rim * day * 0.9;
+    } else {
+        let haze = exp((radius - sqrt(miss2)) * 26.0);
+        col = col + vec3<f32>(0.90, 0.55, 0.32) * haze * side * 0.7;
+    }
+    let sun = max(dot(dir, l), 0.0);
+    return col + vec3<f32>(1.0, 0.95, 0.88) * (pow(sun, 1800.0) * 12.0 + pow(sun, 60.0) * 0.10);
+}
+
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let dir = normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz);
@@ -130,6 +167,9 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         } else {
             col = earth_sky(dir, base, up);
         }
+    }
+    if (scene.map_params.z > 0.5) {
+        col = space_sky(dir);
     }
     // The nanite storm swallows the sky, leaving a hint of cloud structure.
     col = mix(col, scene.fog_color.rgb, scene.map_params.y * 0.85);

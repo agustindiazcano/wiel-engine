@@ -14,6 +14,7 @@ use crate::engine::types::*;
 pub enum GroundProfile {
     Rolling = 0,
     City = 1,
+    Refinery = 2,
 }
 
 static GROUND_PROFILE: AtomicU8 = AtomicU8::new(GroundProfile::Rolling as u8);
@@ -31,10 +32,22 @@ fn city_height(x: f32, z: f32) -> f32 {
 
 /// Ground height of the active map.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
-    if GROUND_PROFILE.load(Ordering::Relaxed) == GroundProfile::City as u8 {
-        return city_height(x, z);
+    match GROUND_PROFILE.load(Ordering::Relaxed) {
+        p if p == GroundProfile::City as u8 => city_height(x, z),
+        p if p == GroundProfile::Refinery as u8 => crater_height(x, z),
+        _ => rolling_height(x, z),
     }
-    rolling_height(x, z)
+}
+
+/// LV-2: level ground inside the rim of a crater. The far sets of the opening are level too.
+fn crater_height(x: f32, z: f32) -> f32 {
+    let r2 = x * x + z * z;
+    if !(55.0 * 55.0..120.0 * 120.0).contains(&r2) {
+        return 0.0;
+    }
+    let r = r2.sqrt();
+    let t = ((r - 55.0) / 24.0).min(1.0);
+    t * t * (9.0 + 5.0 * (x * 0.11).sin() * (z * 0.09).cos() + 2.0 * (x * 0.31 + z * 0.23).sin())
 }
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
@@ -84,7 +97,7 @@ pub const CHUNK_QUADS: usize = 16;
 
 /// 87 cm grid over 140 m. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
 /// material carries everything below 3 m.
-fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+fn grid(mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
     let n = CHUNKS * CHUNK_QUADS;
     let size = TERRAIN_SIZE;
     let step = size / n as f32;
@@ -94,11 +107,11 @@ fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
         let z = -size * 0.5 + gz as f32 * step;
         for gx in 0..=n {
             let x = -size * 0.5 + gx as f32 * step;
-            let y = rolling_height(x, z);
+            let y = height(x, z);
             let normal = Vec3::new(
-                rolling_height(x - eps, z) - rolling_height(x + eps, z),
+                height(x - eps, z) - height(x + eps, z),
                 2.0 * eps,
-                rolling_height(x, z - eps) - rolling_height(x, z + eps),
+                height(x, z - eps) - height(x, z + eps),
             )
             .normalize();
             vertices.push(Vertex::pack_full([x, y, z], normal.to_array(), color(x, y, z, normal), 0, mat));
@@ -126,7 +139,7 @@ pub fn earth() -> MeshData {
     let dirt = srgb(0.50, 0.42, 0.32);
     let mud = srgb(0.31, 0.25, 0.19);
     let ash = srgb(0.16, 0.15, 0.14);
-    grid(MAT_TERRAIN, |x, y, z, _| {
+    grid(MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.16 + Vec3::splat(5.0), 4);
@@ -159,7 +172,7 @@ pub fn alien() -> MeshData {
     let ash = srgb(0.55, 0.53, 0.49);
     let wet = srgb(0.20, 0.22, 0.24);
     let creep = srgb(0.21, 0.27, 0.26);
-    grid(MAT_ROCK, |x, y, z, _| {
+    grid(MAT_ROCK, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let n1 = fbm3(p * 0.11 + Vec3::splat(9.0), 4);
         let n2 = fbm3(p * 0.6, 3);
@@ -183,7 +196,7 @@ pub fn waste() -> MeshData {
     let clay = srgb(0.48, 0.44, 0.39);
     let mud = srgb(0.27, 0.245, 0.22);
     let burnt = srgb(0.13, 0.125, 0.12);
-    grid(MAT_TERRAIN, |x, y, z, _| {
+    grid(MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.13 + Vec3::splat(21.0), 4);
@@ -193,6 +206,26 @@ pub fn waste() -> MeshData {
         let edge = (n2 - 0.5) * 1.6;
         c = lerp_rgb(c, mud, smooth(3.6, 2.0, a + edge).max(smooth(3.1, 1.8, b + edge)) * 0.7);
         c = lerp_rgb(c, mud, smooth(0.02, -0.12, y) * 0.5);
+        mul_rgb(c, 0.78 + 0.44 * n2)
+    })
+}
+
+/// LV-2: ochre dust packed by traffic, oil stains, paved lanes from the pad to the warehouse.
+pub fn refinery() -> MeshData {
+    let dust = srgb(0.50, 0.41, 0.32);
+    let sand = srgb(0.58, 0.48, 0.37);
+    let rock = srgb(0.30, 0.25, 0.22);
+    let paved = srgb(0.33, 0.33, 0.32);
+    let oil = srgb(0.12, 0.11, 0.10);
+    grid(MAT_TERRAIN, crater_height, |x, y, z, n| {
+        let p = Vec3::new(x, 0.0, z);
+        let n1 = fbm3(p * 0.11 + Vec3::splat(33.0), 4);
+        let n2 = fbm3(p * 0.7, 3);
+        let mut c = lerp_rgb(dust, sand, smooth(0.38, 0.64, n1));
+        let lane = (x.abs() - 5.0).max(z - 8.0).min((z + 12.0).abs() - 4.0) + (n2 - 0.5) * 1.8;
+        c = lerp_rgb(c, paved, smooth(1.2, -0.6, lane) * 0.9);
+        c = lerp_rgb(c, oil, smooth(0.62, 0.72, fbm3(p * 0.23 + Vec3::splat(9.0), 3)) * 0.7);
+        c = lerp_rgb(c, rock, smooth(0.6, 5.0, y).max(smooth(0.94, 0.80, n.y)));
         mul_rgb(c, 0.78 + 0.44 * n2)
     })
 }

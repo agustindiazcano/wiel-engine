@@ -42,7 +42,8 @@ impl ZombieKind {
 
     /// Drawn as a xenomorph instead of an infected human on this map.
     pub fn is_xeno(self, map: MapId) -> bool {
-        map == MapId::AlienHive && self.beast_mesh().is_none()
+        let infected = map == MapId::Refinery && self == Self::Shambler;
+        matches!(map, MapId::AlienHive | MapId::Refinery) && !infected && self.beast_mesh().is_none()
     }
 
     /// Machines spark instead of bleeding.
@@ -75,6 +76,7 @@ struct Profile {
 #[rustfmt::skip]
 fn profile(map: MapId, kind: ZombieKind) -> Profile {
     use ZombieKind::*;
+    let map = if kind.is_xeno(map) { MapId::AlienHive } else { map };
     let (hp, speed, radius, damage, scale, head_h) = match (map, kind) {
         // LV-426: drone, bipedal warrior, quadruped runner, praetorian
         (MapId::AlienHive, Shambler) => (55.0, (2.60, 3.20), 0.48, 11.0, (0.96, 1.08), 1.92),
@@ -361,7 +363,7 @@ impl ZombieManager {
         let fwd = Vec3::new(sin, 0.0, cos);
         let right = Vec3::new(cos, 0.0, -sin);
         let scale = self.scale[i];
-        let runner = self.map_id == MapId::AlienHive && self.kind[i] == ZombieKind::Runner;
+        let runner = self.kind[i].is_xeno(self.map_id) && self.kind[i] == ZombieKind::Runner;
         let beast = self.kind[i].beast_mesh().is_some();
         let head = profile(self.map_id, self.kind[i]).head_h;
         let height = if runner { 0.61 } else if beast { head * 0.55 } else { 1.04 };
@@ -372,7 +374,11 @@ impl ZombieManager {
 
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
         let mut rng = rand::thread_rng();
-        let mut pos = if world.spawn_points.is_empty() {
+        let mut pos = if self.map_id == MapId::Refinery {
+            // The first wave comes out of the containers; later ones also over the crater rim.
+            let n = if self.wave == 1 { crate::game::world::refinery::BREACHES } else { world.spawn_points.len() };
+            world.spawn_points[rng.gen_range(0..n)] + Vec2::new(rng.gen_range(-0.7..0.7), rng.gen_range(-0.7..0.7))
+        } else if world.spawn_points.is_empty() {
             let angle = rng.gen_range(0.0..std::f32::consts::TAU);
             let dist = rng.gen_range(40.0..48.5);
             Vec2::new(angle.cos() * dist, angle.sin() * dist)
@@ -475,6 +481,22 @@ impl ZombieManager {
                 } else if roll < rex + squid + raptor {
                     ZombieKind::Raptor
                 } else if roll < rex + squid + raptor + runner {
+                    ZombieKind::Runner
+                } else {
+                    ZombieKind::Shambler
+                }
+            }
+            // Contaminated staff first, then what grew in the containers.
+            MapId::Refinery => {
+                let w = self.wave as f32;
+                let brute = if self.wave >= 3 { (0.06 + 0.02 * w).min(0.18) } else { 0.0 };
+                let (warrior, runner) = ((0.08 + 0.06 * w).min(0.30), (0.12 + 0.05 * w).min(0.30));
+                let roll: f32 = rng.gen();
+                if roll < brute {
+                    ZombieKind::Brute
+                } else if roll < brute + warrior {
+                    ZombieKind::Warrior
+                } else if roll < brute + warrior + runner {
                     ZombieKind::Runner
                 } else {
                     ZombieKind::Shambler
@@ -932,7 +954,6 @@ impl ZombieManager {
 
     pub fn render(&self, renderer: &mut Renderer) {
         let len = self.death_timer.len();
-        let is_alien = self.map_id == MapId::AlienHive;
         for i in 0..len {
             let px = self.pos_x[i];
             let pz = self.pos_z[i];
@@ -973,7 +994,7 @@ impl ZombieManager {
                     color: [tint(r), tint(g), tint(b), flash],
                 };
                 renderer.submit_beast(mesh, inst, cull_center, cull_radius * reach);
-            } else if is_alien {
+            } else if self.kind[i].is_xeno(self.map_id) {
                 let kind = self.kind[i];
                 let (base_r, base_g, base_b) = match kind {
                     ZombieKind::Shambler => (18.0_f32, 22.0_f32, 26.0_f32), // Drone: glossy pitch-black

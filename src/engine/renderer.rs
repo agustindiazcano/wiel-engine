@@ -155,6 +155,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
             fog_end: 215.0,
             flashlight: 0.0,
         },
+        // LV-2: thin ochre air by day, cold and industrial by night.
+        MapId::Refinery => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(-0.48, 0.70, -0.52).normalize(),
+                sun_color: [1.08, 0.94, 0.76],
+                ambient: 0.42,
+                sky_color: [0.50, 0.52, 0.58],
+                ground_color: [0.26, 0.20, 0.15],
+                fog_color: [0.58, 0.50, 0.42],
+                fog_start: 55.0,
+                fog_end: 190.0,
+                flashlight: 0.25,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(-0.66, 0.42, -0.62).normalize(),
+                sun_color: [1.22, 0.70, 0.42],
+                ambient: 0.36,
+                sky_color: [0.38, 0.36, 0.50],
+                ground_color: [0.20, 0.13, 0.10],
+                fog_color: [0.40, 0.27, 0.25],
+                fog_start: 45.0,
+                fog_end: 175.0,
+                flashlight: 0.55,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.40, 0.74, -0.54).normalize(),
+                sun_color: [0.24, 0.30, 0.46],
+                ambient: 0.24,
+                sky_color: [0.12, 0.15, 0.26],
+                ground_color: [0.06, 0.05, 0.06],
+                fog_color: [0.05, 0.055, 0.09],
+                fog_start: 32.0,
+                fog_end: 130.0,
+                flashlight: 1.0,
+            },
+        },
         MapId::AlienHive => match time_of_day {
             TimeOfDay::Day => LightingPreset {
                 sun_dir: Vec3::new(0.45, 0.72, 0.38).normalize(),
@@ -205,6 +241,21 @@ fn storm_preset() -> LightingPreset {
         fog_start: 24.0,
         fog_end: 125.0,
         flashlight: 1.0,
+    }
+}
+
+/// Vacuum: hard sun, no haze.
+fn space_preset() -> LightingPreset {
+    LightingPreset {
+        sun_dir: Vec3::new(0.52, 0.46, 0.72).normalize(),
+        sun_color: [1.25, 1.18, 1.08],
+        ambient: 0.34,
+        sky_color: [0.34, 0.40, 0.50],
+        ground_color: [0.16, 0.16, 0.18],
+        fog_color: [0.0, 0.0, 0.0],
+        fog_start: 4000.0,
+        fog_end: 5000.0,
+        flashlight: 0.0,
     }
 }
 
@@ -510,6 +561,8 @@ pub struct Renderer {
     /// BLACKSTORM sky darkening (0 = clear, 1 = scorched) and lightning flash (0..1).
     pub storm: f32,
     pub lightning: f32,
+    /// Angular radius (sine) of the planet when the scene is in space.
+    pub space: Option<f32>,
     // Point lights of the frame: [pos, radius, color, intensity] and squared distance to the target.
     lights: [[f32; 8]; MAX_POINT_LIGHTS],
     light_dist2: [f32; MAX_POINT_LIGHTS],
@@ -970,6 +1023,7 @@ impl Renderer {
             clear_color: default_preset.fog_color,
             storm: 0.0,
             lightning: 0.0,
+            space: None,
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
             light_dist2: [0.0; MAX_POINT_LIGHTS],
             light_len: 0,
@@ -1043,6 +1097,9 @@ impl Renderer {
         if map_id == MapId::Blackstorm {
             preset = blend_preset(preset, storm_preset(), self.storm.clamp(0.0, 1.0), self.lightning.clamp(0.0, 1.5));
         }
+        if self.space.is_some() {
+            preset = space_preset();
+        }
         self.clear_color = preset.fog_color;
         self.sun_dir = preset.sun_dir;
 
@@ -1099,8 +1156,8 @@ impl Renderer {
             map_params: [
                 (map_id == MapId::AlienHive) as u32 as f32,
                 if map_id == MapId::Blackstorm { self.storm.clamp(0.0, 1.0) } else { 0.0 },
-                0.0,
-                0.0,
+                self.space.is_some() as u32 as f32,
+                self.space.unwrap_or(0.0),
             ],
             light_count: [0.0; 4],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
@@ -1166,6 +1223,13 @@ impl Renderer {
     /// Submits an instance that never changes: its shadow is cached.
     pub fn submit_static(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
         self.submit_visible(mesh, instance, center, radius);
+        if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
+            push_caster(&mut self.static_casters, mesh, instance);
+        }
+    }
+
+    /// The shadow of a static instance that is not drawn itself.
+    pub fn submit_static_shadow(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
         if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
             push_caster(&mut self.static_casters, mesh, instance);
         }
@@ -1851,6 +1915,8 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::TerrainAlien as usize
         && mesh_idx != MeshId::TerrainCity as usize
         && mesh_idx != MeshId::TerrainWaste as usize
+        && mesh_idx != MeshId::TerrainRefinery as usize
+        && mesh_idx != MeshId::ColonyGround as usize
         && mesh_idx != MeshId::StormCloud as usize
         && mesh_idx != MeshId::Tracer as usize
         && mesh_idx != MeshId::Particle as usize

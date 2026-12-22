@@ -13,6 +13,7 @@ pub mod optimize;
 mod officer;
 mod plate;
 mod props;
+pub mod refinery;
 pub mod soldier;
 mod terrain;
 mod weapons;
@@ -111,6 +112,23 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::DroneGun as usize => drones::gun(),
         i if i == MeshId::DroneMissile as usize => drones::missile_carrier(),
         i if i == MeshId::Missile as usize => drones::missile(),
+        i if i == MeshId::TerrainRefinery as usize => terrain::refinery(),
+        i if i == MeshId::HallBase as usize => refinery::hall_base(),
+        i if i == MeshId::HallTop as usize => refinery::hall_top(),
+        i if i == MeshId::Container as usize => refinery::container(false),
+        i if i == MeshId::ContainerBurst as usize => refinery::container(true),
+        i if i == MeshId::StorageTank as usize => refinery::storage_tank(),
+        i if i == MeshId::Column as usize => refinery::column(),
+        i if i == MeshId::PipeRack as usize => refinery::pipe_rack(),
+        i if i == MeshId::Flare as usize => refinery::flare(),
+        i if i == MeshId::LandingPad as usize => refinery::landing_pad(),
+        i if i == MeshId::Habitat as usize => refinery::habitat(),
+        i if i == MeshId::Dome as usize => refinery::dome(),
+        i if i == MeshId::LabStation as usize => refinery::lab_station(),
+        i if i == MeshId::Beacon as usize => refinery::beacon(),
+        i if i == MeshId::Hangar as usize => refinery::hangar(),
+        i if i == MeshId::Mothership as usize => refinery::mothership(),
+        i if i == MeshId::ColonyGround as usize => refinery::colony_ground(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

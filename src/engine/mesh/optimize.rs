@@ -90,7 +90,7 @@ enum Kind {
 
 fn kind(id: usize) -> Kind {
     let is = |m: MeshId| m as usize == id;
-    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) {
+    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) || is(MeshId::TerrainRefinery) {
         Kind::Terrain
     } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) || (MeshId::Raptor as usize..=MeshId::Walker as usize).contains(&id) {
         Kind::Creature
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn terrain_chunk_borders_survive_every_level() {
         let meshes = build_all_meshes();
-        for id in [MeshId::Terrain, MeshId::TerrainAlien, MeshId::TerrainWaste] {
+        for id in [MeshId::Terrain, MeshId::TerrainAlien, MeshId::TerrainWaste, MeshId::TerrainRefinery] {
             let m = &meshes[id as usize];
             assert_eq!(m.chunks.len(), CHUNKS * CHUNKS);
             for chunk in &m.chunks {

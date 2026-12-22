@@ -290,13 +290,14 @@ fn main() {
     event_loop.run_app(&mut app).expect("event loop error");
 }
 
-/// Optional start map from the command line (`lv426`, `city`, `blackstorm`).
+/// Optional start map from the command line (`lv426`, `city`, `blackstorm`, `lv2`).
 fn map_from_args() -> Option<crate::engine::types::MapId> {
     use crate::engine::types::MapId;
     std::env::args().find_map(|a| match a.to_ascii_lowercase().as_str() {
         "lv426" => Some(MapId::AlienHive),
         "city" | "neon" => Some(MapId::NeonCity),
         "blackstorm" => Some(MapId::Blackstorm),
+        "lv2" => Some(MapId::Refinery),
         _ => None,
     })
 }
