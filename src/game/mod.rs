@@ -587,7 +587,7 @@ impl Game {
         self.input.end_frame();
     }
 
-    pub fn render(&mut self, renderer: &mut Renderer) -> Result<RenderStats, wgpu::SurfaceError> {
+    pub fn render(&mut self, renderer: &mut Renderer) -> RenderStats {
         let target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
         let eye = self.camera.eye_position();
         let vp = self.camera.view_proj();

@@ -32,6 +32,9 @@ struct AppState {
     console: DebugConsole,
 }
 
+/// Seconds between title updates. Each one blocks the frame loop for about 2 ms.
+const TITLE_PERIOD: f32 = 1.0;
+
 #[derive(Default)]
 struct App {
     state: Option<AppState>,
@@ -143,6 +146,10 @@ impl ApplicationHandler for App {
                 state.game.input.handle_scroll(scroll);
             }
             WindowEvent::RedrawRequested => {
+                let Ok(drawable) = state.renderer.acquire() else {
+                    event_loop.exit();
+                    return;
+                };
                 let now = Instant::now();
                 let raw = (now - state.last_frame).as_secs_f32();
                 let dt = raw.clamp(0.0001, 0.1);
@@ -183,27 +190,17 @@ impl ApplicationHandler for App {
                     state.cursor_locked = want_lock;
                 }
                 let t_render = Instant::now();
-                let render_result = state.game.render(&mut state.renderer);
+                if drawable {
+                    state.last_stats = state.game.render(&mut state.renderer);
+                }
                 let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
                 state.console.record_frame(dt, steady, update_ms as f32, render_ms as f32, &state.renderer);
-                match render_result {
-                    Ok(stats) => state.last_stats = stats,
-                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                        let (w, h) = state.renderer.size();
-                        state.renderer.resize(w, h);
-                    }
-                    Err(wgpu::SurfaceError::OutOfMemory) => {
-                        event_loop.exit();
-                        return;
-                    }
-                    Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => {}
-                }
 
                 state.title_timer += dt;
                 state.frame_time_acc += dt;
                 state.frame_count += 1;
 
-                if state.title_timer >= 0.25 {
+                if state.title_timer >= TITLE_PERIOD {
                     let avg_dt = (state.frame_time_acc / state.frame_count.max(1) as f32).max(1e-5);
                     let fps = (1.0 / avg_dt).round() as u32;
                     let ms = avg_dt * 1000.0;
@@ -237,6 +234,9 @@ impl ApplicationHandler for App {
                     state.frame_time_acc = 0.0;
                     state.frame_count = 0;
                 }
+                // Wait for the display now: events that arrive meanwhile reach the next frame.
+                // A failure here is reported by the call at the start of that frame.
+                let _ = state.renderer.acquire();
             }
             _ => {}
         }
@@ -273,7 +273,7 @@ fn run_headless() {
         }
         let update = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
-        stats = game.render(&mut renderer).expect("offscreen frame");
+        stats = game.render(&mut renderer);
         console.record_frame(dt, dt, update as f32, start.elapsed().as_secs_f32() * 1000.0, &renderer);
     }
 }
@@ -282,6 +282,7 @@ fn main() {
     if std::env::args().any(|a| a == "--headless") {
         return run_headless();
     }
+    engine::os::prioritize_frame_loop();
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();

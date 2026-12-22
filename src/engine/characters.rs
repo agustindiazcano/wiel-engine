@@ -323,10 +323,6 @@ impl Characters {
         self.draws.iter().filter(|d| d.range.is_some()).count() as u32
     }
 
-    pub fn casts_shadows(&self) -> bool {
-        self.draws.iter().any(|d| d.shadow)
-    }
-
     /// Returns (draw calls, triangles).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, photoreal: bool) -> (u32, u32) {
         let pipeline = if photoreal { &self.photoreal } else { &self.toaster };

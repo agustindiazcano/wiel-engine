@@ -245,7 +245,7 @@ pub const SKIP_NAMES: [&str; 7] = ["terrain", "grass", "props", "characters", "c
 /// Milliseconds spent on the CPU in the steps of `render` that can block.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct FrameTimings {
-    /// `get_current_texture`: GPU or compositor back-pressure.
+    /// `acquire`: waiting for the GPU or the display.
     pub acquire: f32,
     pub encode: f32,
     pub submit: f32,
@@ -395,7 +395,18 @@ impl CreatureBatch {
     }
 }
 
+/// Cached depth of the static casters.
+struct StaticShadow {
+    view: wgpu::TextureView,
+    restore_pipeline: wgpu::RenderPipeline,
+    restore_input: wgpu::BindGroup,
+}
+
 pub struct Renderer {
+    /// Swapchain image of the current frame, from `acquire` until `render` presents it.
+    frame: Option<wgpu::SurfaceTexture>,
+    /// The last two submissions, oldest first.
+    submitted: [Option<wgpu::SubmissionIndex>; 2],
     surface: Option<wgpu::Surface<'static>>,
     offscreen: Option<wgpu::Texture>,
     device: wgpu::Device,
@@ -422,11 +433,10 @@ pub struct Renderer {
 
     // Depth, shadow & offscreen HDR/bloom resources
     depth_view: wgpu::TextureView,
-    shadow_map: wgpu::Texture,
     shadow_view: wgpu::TextureView,
-    /// Depth of the static casters alone, copied into `shadow_map` every frame. `None` on GL,
-    /// where depth copies are unreliable and static casters are drawn every frame instead.
-    static_shadow: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Depth of the static casters alone, and the draw that starts `shadow_map` from it every
+    /// frame. `None` on GL, where static casters are drawn every frame instead.
+    static_shadow: Option<StaticShadow>,
     /// Light matrix and map of the current frame, and those `static_shadow` was drawn with.
     shadow_key: (Mat4, MapId),
     static_shadow_key: Option<(Mat4, MapId)>,
@@ -600,15 +610,8 @@ impl Renderer {
         let offscreen = configure_target(surface.as_ref(), &device, &config);
 
         let depth_view = create_depth_view(&device, width, height);
-        let copy_depth = adapter.get_info().backend != wgpu::Backend::Gl;
-        let static_shadow = copy_depth.then(|| {
-            create_shadow_map(&device, "static_shadow_map", wgpu::TextureUsages::COPY_SRC)
-        });
-        let (shadow_map, shadow_view) = create_shadow_map(
-            &device,
-            "shadow_map",
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
+        let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device));
+        let shadow_view = create_shadow_map(&device, "shadow_map");
         let proc_textures = ProceduralTextures::generate(&device, &queue);
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -908,6 +911,8 @@ impl Renderer {
             timings: FrameTimings::default(),
             gpu_timer,
             can_capture,
+            frame: None,
+            submitted: [None, None],
             surface,
             offscreen,
             device,
@@ -915,7 +920,6 @@ impl Renderer {
             config,
             size: (width, height),
             depth_view,
-            shadow_map,
             shadow_view,
             static_shadow,
             shadow_key: (Mat4::IDENTITY, MapId::EarthOutpost),
@@ -980,6 +984,8 @@ impl Renderer {
         if width == 0 || height == 0 {
             return;
         }
+        // The surface cannot be configured while one of its images is held.
+        self.frame = None;
         self.size = (width, height);
         self.config.width = width;
         self.config.height = height;
@@ -1311,11 +1317,41 @@ impl Renderer {
         ]);
     }
 
-    pub fn render(&mut self) -> Result<RenderStats, wgpu::SurfaceError> {
-        if self.size.0 == 0 || self.size.1 == 0 {
-            return Ok(RenderStats::default());
+    /// Waits until the next frame can start and takes its image, unless it is already held.
+    /// Called right after presenting, before input is read and the world moves, so a frame shows
+    /// the newest state instead of one that already waited a whole refresh.
+    /// Returns false when the next frame cannot be drawn.
+    pub fn acquire(&mut self) -> Result<bool, wgpu::SurfaceError> {
+        let Some(surface) = &self.surface else {
+            return Ok(true);
+        };
+        if self.frame.is_some() {
+            return Ok(true);
         }
+        let start = std::time::Instant::now();
+        // Stay one frame ahead of the GPU. With a longer queue the driver blocks the loop and then
+        // releases several frames at once, which shows as 1 ms and 40 ms frames.
+        if let Some(index) = self.submitted[0].take() {
+            let _ = self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(index));
+        }
+        let result = surface.get_current_texture();
+        self.timings.acquire = lap(start);
+        match result {
+            Ok(frame) => {
+                self.frame = Some(frame);
+                Ok(true)
+            }
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.resize(self.size.0, self.size.1);
+                Ok(false)
+            }
+            Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => Ok(false),
+            Err(e @ wgpu::SurfaceError::OutOfMemory) => Err(e),
+        }
+    }
 
+    /// Draws the submitted scene and presents the image taken by `acquire`.
+    pub fn render(&mut self) -> RenderStats {
         // Lay out the instance buffer: main batches by detail level, then moving and static casters.
         self.draw_batches.clear();
         self.shadow_batches.clear();
@@ -1361,9 +1397,7 @@ impl Renderer {
                 Err(e) => println!("[console] scene export failed: {e}"),
             }
         }
-        let t_acquire = std::time::Instant::now();
-        let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
-        self.timings.acquire = lap(t_acquire);
+        let output = self.frame.take();
         let t_encode = std::time::Instant::now();
         let target = output.as_ref().map(|o| &o.texture)
             .or(self.offscreen.as_ref()).expect("configured render target");
@@ -1405,39 +1439,35 @@ impl Renderer {
 
         let draws_statics = self.static_shadow.is_some() && self.draws_static_casters();
         let photoreal = self.graphics_mode == GraphicsMode::Photoreal;
-        let draws_moving = self.static_shadow.is_none()
-            || dynamic_batches > 0
-            || !self.zombies.shadow.is_empty()
-            || !self.xenos.shadow.is_empty()
-            || self.beasts.iter().any(|b| !b.shadow.is_empty())
-            || self.characters.as_ref().is_some_and(|c| c.casts_shadows());
         if let Some(t) = &mut self.gpu_timer {
-            t.begin([draws_statics, draws_moving, true, photoreal, photoreal, photoreal, photoreal]);
+            t.begin([draws_statics, true, true, photoreal, photoreal, photoreal, photoreal]);
         }
 
         // Pass 1: shadow map. Static casters come from the cache (or are drawn here on GL), moving
         // ones on top.
         {
             let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
-            if let Some((cache, cache_view)) = &self.static_shadow {
+            if let Some(cache) = &self.static_shadow {
                 if draws_statics {
-                    let mut pass = self.begin_shadow_pass(&mut encoder, cache_view, wgpu::LoadOp::Clear(1.0), 0);
+                    let mut pass = self.begin_shadow_pass(&mut encoder, &cache.view, wgpu::LoadOp::Clear(1.0), 0);
                     let (calls, tris) = self.draw_casters(&mut pass, statics);
                     draw_calls += calls;
                     triangles += tris;
                 }
-                encoder.copy_texture_to_texture(
-                    cache.as_image_copy(),
-                    self.shadow_map.as_image_copy(),
-                    self.shadow_map.size(),
-                );
             }
-            if draws_moving {
-                let (load, statics) = match self.static_shadow {
-                    Some(_) => (wgpu::LoadOp::Load, &[][..]),
-                    None => (wgpu::LoadOp::Clear(1.0), statics),
+            {
+                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, wgpu::LoadOp::Clear(1.0), 1);
+                let statics = match &self.static_shadow {
+                    // Cheaper than a texture copy on a UHD 620, with the same depths.
+                    Some(cache) => {
+                        pass.set_pipeline(&cache.restore_pipeline);
+                        pass.set_bind_group(0, &cache.restore_input, &[]);
+                        pass.draw(0..3, 0..1);
+                        pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+                        &[][..]
+                    }
+                    None => statics,
                 };
-                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, load, 1);
                 for beast in &self.beasts {
                     let (calls, tris) = beast.draw_shadow(&mut pass, &self.arena, &self.beast_shadow_pipeline);
                     draw_calls += calls;
@@ -1649,7 +1679,8 @@ impl Renderer {
         let commands = encoder.finish();
         self.timings.encode = lap(t_encode);
         let t_submit = std::time::Instant::now();
-        self.queue.submit(std::iter::once(commands));
+        let index = self.queue.submit(std::iter::once(commands));
+        self.submitted = [self.submitted[1].take(), Some(index)];
         self.timings.submit = lap(t_submit);
         self.belt.recall();
         if let Some(t) = &mut self.gpu_timer {
@@ -1691,12 +1722,12 @@ impl Renderer {
             self.timings.present = lap(t_present);
         }
 
-        Ok(RenderStats {
+        RenderStats {
             draw_calls,
             total_instances: main_instances + zombie_main_count + xeno_main_count + beast_main_count + character_count,
             culled_instances: self.culled_count,
             triangles,
-        })
+        }
     }
 
     fn begin_shadow_pass<'e>(
@@ -1927,8 +1958,7 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-/// A shadow map. `usage` is added to `RENDER_ATTACHMENT`.
-fn create_shadow_map(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsages) -> (wgpu::Texture, wgpu::TextureView) {
+fn create_shadow_map(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
@@ -1940,11 +1970,10 @@ fn create_shadow_map(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsa
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: SHADOW_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 fn create_hdr_view(
@@ -2059,6 +2088,44 @@ fn create_bloom_resources(
         blur_v_bg,
         composite_bg,
     }
+}
+
+fn create_static_shadow(device: &wgpu::Device) -> StaticShadow {
+    let view = create_shadow_map(device, "static_shadow_map");
+    let module = shaders::module(device, "shadow_restore", wgsl!("shadow_restore.wgsl"));
+    let restore_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("shadow_restore_pipeline"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_restore"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_restore"),
+            targets: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: SHADOW_FORMAT,
+            depth_write_enabled: true,
+            depth_compare: wgpu::CompareFunction::Always,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    });
+    let restore_input = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shadow_restore_bind_group"),
+        layout: &restore_pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+    });
+    StaticShadow { view, restore_pipeline, restore_input }
 }
 
 fn create_fullscreen_pipeline(
@@ -2391,6 +2458,7 @@ mod shader_tests {
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
+            wgsl!("shadow_restore.wgsl"),
         ];
         for source in &modules {
             let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));

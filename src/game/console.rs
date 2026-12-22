@@ -194,6 +194,8 @@ impl DebugConsole {
         }
         if let Some(prev) = self.bench_frames.last_mut() {
             prev.frame = frame_dt * 1000.0;
+            // The wait for the display closes a frame, after its sample was stored.
+            prev.cpu.acquire = renderer.timings.acquire;
             self.bench_left -= frame_dt;
         }
         if self.bench_left <= 0.0 {
@@ -227,7 +229,7 @@ impl DebugConsole {
         let mean = |get: &dyn Fn(&FrameSample) -> f32| frames.iter().map(get).sum::<f32>() / n;
         let avg = mean(&|f| f.frame).max(1e-6);
         let (update, wait) = (mean(&|f| f.update), mean(&|f| f.cpu.acquire));
-        let submit = mean(&|f| f.render) - wait;
+        let submit = mean(&|f| f.render);
         // Mean change between neighbors: what the eye reads as judder.
         let jitter = |get: fn(&FrameSample) -> f32| {
             frames.windows(2).map(|w| (get(&w[1]) - get(&w[0])).abs()).sum::<f32>() / n
@@ -261,7 +263,7 @@ impl DebugConsole {
             let c = f.cpu;
             println!(
                 "[console] worst frame={:.1} update={:.1} render={:.1} (acquire={:.1} encode={:.1} submit={:.1} present={:.1}) outside={:.1}",
-                f.frame, f.update, f.render, c.acquire, c.encode, c.submit, c.present, f.frame - f.update - f.render
+                f.frame, f.update, f.render, c.acquire, c.encode, c.submit, c.present, f.frame - f.update - f.render - c.acquire
             );
         }
     }

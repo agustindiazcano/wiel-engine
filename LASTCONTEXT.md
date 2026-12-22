@@ -2,10 +2,16 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Presentación pareja (2026-12-22, rama `perf/smooth-presentation`, sin PR)
+- Causa de las ráfagas: el driver encolaba varios cuadros, frenaba el loop y los soltaba juntos. `Renderer::acquire` espera a que la GPU termine el cuadro anterior y toma la imagen al final de cada cuadro, así la entrada que llega durante la espera entra en el siguiente.
+- UHD 620, 1920x1009, 18 aliados. TOASTER con VSync: 60 FPS, p99 de 22,3 a 18,4 ms, cuadros de más de 19 ms en 8 s de 17 a 1. PHOTOREAL en caliente, alternando en una misma corrida: p99 de ~41 a ~24 ms, variación entre cuadros de ~18 a ~1,7 ms, mismos FPS (~49).
+- PHOTOREAL arranca a 60 FPS y baja a los pocos segundos con la escena congelada: cae la frecuencia de la GPU, probablemente por el límite de potencia de la notebook. La CPU usa menos del 1 % de un núcleo. Comparar siempre dentro de una misma corrida.
+- Probado a mano: redimensionar, minimizar, restaurar y maximizar.
+- Siguiente paso: que el autor lo pruebe; después PR, y OK al plan de sonido.
+
 ## Ritmo de frames y costo de GPU (2026-12-22)
 - Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER da 59 a 60 FPS con caídas aisladas (peor frame, 21 a 50 ms); PHOTOREAL, 31 a 49 según cantidad de enemigos y temperatura. Los FPS promedio no subieron: lo que mejoró es la regularidad del movimiento. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
 - Comparación con Three.js en la GPU real (`bench/realmap`): motor 64 FPS, Three afinado 58, Three típico 39. El p99 del motor es peor (43 ms contra 24). Es una escena quieta: falta medir con unidades, física e IA, donde el autor espera una brecha mucho mayor.
-- Siguiente paso: llevar PHOTOREAL a 60 FPS sin tocar la imagen (ver `PENDING.md`).
 
 ## Integración de todas las ramas (2026-12-21)
 - `main` reúne los PR #1 a #6, `bench/` y `comparison/`. Las bestias usan `CreatureBatch` (LOD y sombras de la Fase 4) y `MAT_GLOW` sale por el camino emisivo de `common.wgsl`.
@@ -44,4 +50,4 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- Perfilar los 1% lows con `sandbox/bench.txt` y `sandbox/bench_new_maps.txt`.
+- Probar la rama `perf/smooth-presentation` jugando y decidir el PR.
