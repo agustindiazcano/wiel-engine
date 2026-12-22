@@ -2,7 +2,7 @@
 
 mod builder;
 mod dropship;
-mod lod;
+pub mod optimize;
 mod props;
 pub mod soldier;
 mod terrain;
@@ -10,8 +10,8 @@ mod weapons;
 mod xeno;
 mod zombie;
 
-pub use lod::cluster_indices;
-pub use terrain::{grass_cover, terrain_height, CHUNKS, CHUNK_QUADS, TERRAIN_SIZE};
+pub use optimize::{optimize, Chunk, Lod, OptimizedMesh, MAX_LODS};
+pub use terrain::{grass_cover, terrain_height};
 
 use crate::engine::types::{MeshData, MeshId};
 
@@ -64,21 +64,26 @@ fn build(id: usize) -> MeshData {
     }
 }
 
-/// Builds every mesh in `MeshId` order, spread over all cores (AO baking dominates).
-pub fn build_all_meshes() -> Vec<MeshData> {
+/// Builds every mesh in `MeshId` order and prepares it for the GPU.
+pub fn build_all_meshes() -> Vec<OptimizedMesh> {
+    for_each_mesh(|id| optimize(id, build(id)))
+}
+
+/// Runs `f` for every mesh id, spread over all cores (AO baking dominates).
+fn for_each_mesh<T: Send + Sync>(f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let slots: Vec<std::sync::OnceLock<MeshData>> = (0..MeshId::ALL_COUNT).map(|_| std::sync::OnceLock::new()).collect();
+    let slots: Vec<std::sync::OnceLock<T>> = (0..MeshId::ALL_COUNT).map(|_| std::sync::OnceLock::new()).collect();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
                 let id = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(slot) = slots.get(id) else { break };
-                let _ = slot.set(build(id));
+                let _ = slot.set(f(id));
             });
         }
     });
-    slots.into_iter().map(|s| s.into_inner().expect("mesh built")).collect()
+    slots.into_iter().map(|s| s.into_inner().unwrap_or_else(|| unreachable!("mesh built"))).collect()
 }
 
 #[cfg(test)]
@@ -88,7 +93,7 @@ mod tests {
     /// Triangle budgets protect the TOASTER target: hordes are bounded by the LOD meshes.
     #[test]
     fn meshes_are_valid_and_within_budget() {
-        let meshes = build_all_meshes();
+        let meshes = for_each_mesh(build);
         assert_eq!(meshes.len(), MeshId::ALL_COUNT);
         for (id, m) in meshes.iter().enumerate() {
             let tris = m.indices.len() / 3;
@@ -107,7 +112,7 @@ mod tests {
     /// Triangle winding must agree with the shading normals (area weighted).
     #[test]
     fn winding_matches_normals() {
-        for (id, m) in build_all_meshes().iter().enumerate() {
+        for (id, m) in for_each_mesh(build).iter().enumerate() {
             let (mut good, mut bad) = (0.0f32, 0.0f32);
             for t in m.indices.chunks_exact(3) {
                 let v: [&crate::engine::types::Vertex; 3] = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);

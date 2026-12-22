@@ -4,11 +4,12 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
+use crate::engine::geometry::{GeometryArena, GpuMesh};
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
-use crate::engine::mesh::{cluster_indices, CHUNKS, CHUNK_QUADS, TERRAIN_SIZE};
+use crate::engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
 use crate::engine::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MapId, MeshData, MeshId, RenderStats, SceneUniform,
+    GraphicsMode, HudVertex, InstanceRaw, MapId, MeshId, RenderStats, SceneUniform,
     TimeOfDay, Vertex, ZombieInstanceRaw,
 };
 
@@ -24,15 +25,8 @@ const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_CREATURE_CAPACITY: usize = 512;
 /// Beyond this distance creatures switch to their low-poly mesh (TOASTER, PHOTOREAL).
 const CREATURE_LOD_DIST: [f32; 2] = [15.0, 24.0];
-/// Same switch for static props, plus their radius (large props change later).
-const PROP_LOD_DIST: [f32; 2] = [20.0, 34.0];
-/// Clustering cells in meters: far main-pass meshes, and shadow casters (one shadow texel = 8 cm).
-const FAR_CELL: f32 = 0.14;
-/// Far cell for meshes under 1.5 m (soldier parts, weapons), which the tactical view always sees.
-const FAR_CELL_SMALL: f32 = 0.04;
-/// Massive organic growth (spires, arches, resin): over 100 instances frame the LV-426 arena.
-const CELL_HIVE: f32 = 0.34;
-const SHADOW_CELL: f32 = 0.17;
+/// Largest on-screen deviation a detail level may introduce, in pixels (TOASTER, PHOTOREAL).
+const LOD_ERROR_PX: [f32; 2] = [1.5, 0.8];
 /// Instances whose bounding radius covers less than this fraction of the distance are skipped
 /// (about 3 px at 720p).
 const MIN_ANGULAR_RADIUS: f32 = 0.009;
@@ -137,88 +131,22 @@ struct BloomResources {
     composite_bg: wgpu::BindGroup,
 }
 
-struct GpuMesh {
-    vertex_buffer: wgpu::Buffer,
-    /// All detail levels back to back: full, far (main pass), shadow.
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
-    far: std::ops::Range<u32>,
-    shadow: std::ops::Range<u32>,
-}
-
-impl GpuMesh {
-    fn upload(device: &wgpu::Device, i: usize, m: &crate::engine::types::MeshData) -> Self {
-        let full = m.indices.len() as u32;
-        let mut indices = m.indices.clone();
-        let mut append = |level: Vec<u16>| {
-            // Thin meshes (wire, blades) can collapse entirely: keep the full mesh for those.
-            if level.len() < 36 || level.len() * 5 > m.indices.len() * 4 {
-                return 0..full;
-            }
-            let start = indices.len() as u32;
-            indices.extend_from_slice(&level);
-            start..indices.len() as u32
-        };
-        let (lo, hi) = m.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| {
-            let p = Vec3::from_array(v.position);
-            (lo.min(p), hi.max(p))
-        });
-        let hive = [MeshId::AlienHiveSpire, MeshId::HiveArch, MeshId::ResinWall].iter().any(|&h| h as usize == i);
-        let (far_cell, shadow_cell) = if hive {
-            (CELL_HIVE, CELL_HIVE)
-        } else if (hi - lo).max_element() < 1.5 {
-            (FAR_CELL_SMALL, SHADOW_CELL)
-        } else {
-            (FAR_CELL, SHADOW_CELL)
-        };
-        let creature = i == MeshId::ZombieLod as usize || i == MeshId::XenomorphLod as usize;
-        let (far, shadow) = if creature {
-            (0..full, append(cluster_indices(m, SHADOW_CELL * 0.6, false)))
-        } else if keeps_full_detail(i) {
-            (0..full, 0..full)
-        } else {
-            (append(cluster_indices(m, far_cell, true)), append(cluster_indices(m, shadow_cell, false)))
-        };
-        Self {
-            vertex_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("mesh_vb_{i}")),
-                contents: bytemuck::cast_slice(&m.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            index_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(&format!("mesh_ib_{i}")),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
-            index_count: full,
-            far,
-            shadow,
-        }
-    }
-}
-
-/// Meshes without clustered LODs: terrain is chunk-culled, creatures and trees have modeled LODs.
-fn keeps_full_detail(mesh_idx: usize) -> bool {
-    [
-        MeshId::Terrain,
-        MeshId::TerrainAlien,
-        MeshId::Tree,
-        MeshId::TreeLod,
-        MeshId::GrassPatch,
-        MeshId::BarbedWire,
-        MeshId::ZombieUnified,
-        MeshId::XenomorphUnified,
-    ]
-    .iter()
-    .any(|&m| m as usize == mesh_idx)
-}
-
 #[derive(Copy, Clone, Debug)]
 struct DrawBatch {
     mesh_idx: usize,
-    far: bool,
+    lod: usize,
     start: u32,
     end: u32,
+}
+
+/// Coarsest level whose error stays within the allowed one (squared, in mesh units).
+fn pick_lod(lods: &[Lod], max_error_sq: f32) -> usize {
+    lods.iter().rposition(|l| l.error * l.error <= max_error_sq).unwrap_or(0)
+}
+
+/// Largest squared axis scale of the model matrix.
+fn instance_scale_sq(instance: &InstanceRaw) -> f32 {
+    instance.model[..3].iter().map(|c| c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).fold(0.0, f32::max)
 }
 
 /// Forward pipelines of one graphics mode (static meshes, creatures, sky).
@@ -230,13 +158,14 @@ struct ScenePipelines {
 }
 
 /// GPU-animated creature batch (32 bytes per creature). Near creatures use the detailed mesh;
-/// far ones and every shadow caster use the LOD mesh. One buffer: `[near | far | shadow]`.
+/// far ones use the levels of the LOD mesh, and casters its shadow level. One buffer:
+/// `[near | far levels | shadow]`.
 struct CreatureBatch {
     label: &'static str,
     mesh_near: usize,
     mesh_far: usize,
     near: Vec<ZombieInstanceRaw>,
-    far: Vec<ZombieInstanceRaw>,
+    far: [Vec<ZombieInstanceRaw>; MAX_LODS],
     shadow: Vec<ZombieInstanceRaw>,
     packed: Vec<ZombieInstanceRaw>,
     buffer: wgpu::Buffer,
@@ -251,7 +180,7 @@ impl CreatureBatch {
             mesh_near: mesh_near as usize,
             mesh_far: mesh_far as usize,
             near: Vec::with_capacity(cap),
-            far: Vec::with_capacity(cap),
+            far: std::array::from_fn(|_| Vec::with_capacity(cap)),
             shadow: Vec::with_capacity(cap),
             packed: Vec::with_capacity(cap * 2),
             buffer: create_creature_buffer(device, label, cap),
@@ -261,18 +190,20 @@ impl CreatureBatch {
 
     fn clear(&mut self) {
         self.near.clear();
-        self.far.clear();
+        self.far.iter_mut().for_each(Vec::clear);
         self.shadow.clear();
     }
 
     fn visible(&self) -> u32 {
-        (self.near.len() + self.far.len()) as u32
+        (self.near.len() + self.far.iter().map(Vec::len).sum::<usize>()) as u32
     }
 
     fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.packed.clear();
         self.packed.extend_from_slice(&self.near);
-        self.packed.extend_from_slice(&self.far);
+        for level in &self.far {
+            self.packed.extend_from_slice(level);
+        }
         self.packed.extend_from_slice(&self.shadow);
         if self.packed.is_empty() {
             return;
@@ -284,50 +215,48 @@ impl CreatureBatch {
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.packed));
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, meshes: &[GpuMesh], pipeline: &wgpu::RenderPipeline) -> u32 {
-        let near = self.near.len() as u32;
-        let far = near + self.far.len() as u32;
-        self.draw_ranges(pass, meshes, pipeline, &[(self.mesh_near, 0..near), (self.mesh_far, near..far)], false)
+    /// Returns (draw calls, triangles).
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
+        let near = &arena.meshes[self.mesh_near];
+        let far = &arena.meshes[self.mesh_far];
+        let mut start = self.near.len() as u32;
+        let levels = self.far.iter().zip(&far.lods).map(|(bucket, lod)| {
+            let range = start..start + bucket.len() as u32;
+            start = range.end;
+            (far, lod.range.clone(), range)
+        });
+        let detailed = (near, near.lods[0].range.clone(), 0..self.near.len() as u32);
+        self.draw_ranges(pass, arena, pipeline, std::iter::once(detailed).chain(levels))
     }
 
-    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, meshes: &[GpuMesh], pipeline: &wgpu::RenderPipeline) -> u32 {
+    fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
         let start = self.visible();
-        let end = start + self.shadow.len() as u32;
-        self.draw_ranges(pass, meshes, pipeline, &[(self.mesh_far, start..end)], true)
+        let far = &arena.meshes[self.mesh_far];
+        let casters = (far, far.shadow.clone(), start..start + self.shadow.len() as u32);
+        self.draw_ranges(pass, arena, pipeline, std::iter::once(casters))
     }
 
-    /// Triangles submitted this frame (main + shadow).
-    fn triangles(&self, meshes: &[GpuMesh]) -> u32 {
-        let near = self.near.len() as u32;
-        let far = &meshes[self.mesh_far];
-        let casters = self.shadow.len() as u32 * far.shadow.len() as u32;
-        (near * meshes[self.mesh_near].index_count + (self.visible() - near) * far.index_count + casters) / 3
-    }
-
-    fn draw_ranges(
+    fn draw_ranges<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        meshes: &[GpuMesh],
+        arena: &GeometryArena,
         pipeline: &wgpu::RenderPipeline,
-        ranges: &[(usize, std::ops::Range<u32>)],
-        shadow: bool,
-    ) -> u32 {
-        let mut draws = 0;
-        for (mesh_idx, range) in ranges {
-            if range.is_empty() {
+        ranges: impl Iterator<Item = (&'a GpuMesh, std::ops::Range<u32>, std::ops::Range<u32>)>,
+    ) -> (u32, u32) {
+        let (mut draws, mut tris) = (0, 0);
+        for (mesh, indices, instances) in ranges {
+            if instances.is_empty() {
                 continue;
             }
             if draws == 0 {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(1, self.buffer.slice(..));
             }
-            let mesh = &meshes[*mesh_idx];
-            pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-            pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(if shadow { mesh.shadow.clone() } else { 0..mesh.index_count }, 0, range.clone());
+            tris += indices.len() as u32 / 3 * instances.len() as u32;
+            arena.draw(pass, mesh, indices, instances);
             draws += 1;
         }
-        draws
+        (draws, tris)
     }
 }
 
@@ -368,11 +297,10 @@ pub struct Renderer {
     hud_pipeline: wgpu::RenderPipeline,
 
     // Uploaded procedural meshes indexed by MeshId as usize
-    meshes: Vec<GpuMesh>,
+    arena: GeometryArena,
 
-    // Dynamic instance batching
-    pending_instances: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
-    far_pending: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
+    // Dynamic instance batching, per mesh and detail level
+    pending_instances: [[Vec<InstanceRaw>; MAX_LODS]; MeshId::ALL_COUNT],
     shadow_pending: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
     packed_instances: Vec<InstanceRaw>,
     draw_batches: Vec<DrawBatch>,
@@ -392,6 +320,8 @@ pub struct Renderer {
     // Per-frame culling & mode state
     frustum: Frustum,
     camera_pos: Vec3,
+    /// Geometric error allowed per meter of distance (see `LOD_ERROR_PX`).
+    lod_slope: f32,
     shadow_center: Vec3,
     culled_count: u32,
     graphics_mode: GraphicsMode,
@@ -399,7 +329,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, meshes: &[MeshData]) -> Self {
+    pub async fn new(window: Arc<Window>, meshes: &[OptimizedMesh]) -> Self {
         let win_size = window.inner_size();
         let width = win_size.width.max(1);
         let height = win_size.height.max(1);
@@ -845,12 +775,8 @@ impl Renderer {
             cache: None,
         });
 
-        // Upload static meshes
-        let gpu_meshes = meshes
-            .iter()
-            .enumerate()
-            .map(|(i, m)| GpuMesh::upload(&device, i, m))
-            .collect();
+        let downlevel = adapter.get_downlevel_capabilities().flags;
+        let arena = GeometryArena::new(&device, meshes, downlevel.contains(wgpu::DownlevelFlags::BASE_VERTEX));
 
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
         let zombies = CreatureBatch::new(&device, "zombie_instances", MeshId::ZombieUnified, MeshId::ZombieLod);
@@ -884,12 +810,11 @@ impl Renderer {
             bloom_blur_v_pipeline,
             bloom_composite_pipeline,
             hud_pipeline,
-            meshes: gpu_meshes,
-            pending_instances: std::array::from_fn(|_| Vec::new()),
-            far_pending: std::array::from_fn(|_| Vec::new()),
+            arena,
+            pending_instances: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             shadow_pending: std::array::from_fn(|_| Vec::new()),
             packed_instances: Vec::with_capacity(INITIAL_INSTANCE_CAPACITY),
-            draw_batches: Vec::with_capacity(MeshId::ALL_COUNT),
+            draw_batches: Vec::with_capacity(MeshId::ALL_COUNT * MAX_LODS),
             shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
@@ -900,6 +825,7 @@ impl Renderer {
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
             camera_pos: Vec3::ZERO,
+            lod_slope: 0.0,
             shadow_center: Vec3::ZERO,
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
@@ -944,7 +870,7 @@ impl Renderer {
         flash_dir: Vec3,
         muzzle_intensity: f32,
     ) {
-        for bucket in self.pending_instances.iter_mut().chain(&mut self.far_pending) {
+        for bucket in self.pending_instances.iter_mut().flatten() {
             bucket.clear();
         }
         for bucket in &mut self.shadow_pending {
@@ -958,6 +884,10 @@ impl Renderer {
         self.camera_pos = camera_pos;
         self.shadow_center = camera_target;
         self.graphics_mode = graphics_mode;
+        // The length of the second row of view-projection is cot(fov_y / 2).
+        let cot = view_proj.row(1).truncate().length();
+        let pixels_per_radian = cot * self.size.1 as f32 * 0.5;
+        self.lod_slope = self.by_mode(LOD_ERROR_PX) / pixels_per_radian.max(1.0);
 
         let preset = lighting_preset(time_of_day, map_id);
         self.clear_color = preset.fog_color;
@@ -1020,15 +950,17 @@ impl Renderer {
     pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh_idx = mesh as usize;
         if radius <= 0.0 || self.frustum.contains_sphere(center, radius) {
-            // Small props switch earlier, large ones later: roughly constant screen-space error.
-            let lod = self.by_mode(PROP_LOD_DIST) * (0.25 + 0.5 * radius).min(1.6);
             let d2 = center.distance_squared(self.camera_pos);
             if radius > 0.0 && radius * radius < d2 * MIN_ANGULAR_RADIUS * MIN_ANGULAR_RADIUS {
                 self.culled_count += 1;
-            } else if d2 > lod * lod {
-                self.far_pending[mesh_idx].push(instance);
             } else {
-                self.pending_instances[mesh_idx].push(instance);
+                let lod = if radius > 0.0 {
+                    let surface = (d2.sqrt() - radius).max(0.0) * self.lod_slope;
+                    pick_lod(&self.arena.meshes[mesh_idx].lods, surface * surface / instance_scale_sq(&instance))
+                } else {
+                    0
+                };
+                self.pending_instances[mesh_idx][lod].push(instance);
             }
         } else {
             self.culled_count += 1;
@@ -1058,34 +990,41 @@ impl Renderer {
 
     pub fn submit_uncullable(&mut self, mesh: MeshId, instance: InstanceRaw) {
         let mesh_idx = mesh as usize;
-        self.pending_instances[mesh_idx].push(instance);
+        self.pending_instances[mesh_idx][0].push(instance);
         if casts_shadow(mesh_idx) {
             self.shadow_pending[mesh_idx].push(instance);
         }
     }
 
     pub fn submit_zombie(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
-        let (visible, near, shadow) = self.classify_creature(center, radius);
-        push_creature(&mut self.zombies, inst, visible, near, shadow);
+        let mesh = self.zombies.mesh_far;
+        let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
+        push_creature(&mut self.zombies, inst, visible, level, shadow);
     }
 
     pub fn submit_xenomorph(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
-        let (visible, near, shadow) = self.classify_creature(center, radius);
-        push_creature(&mut self.xenos, inst, visible, near, shadow);
+        let mesh = self.xenos.mesh_far;
+        let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
+        push_creature(&mut self.xenos, inst, visible, level, shadow);
     }
 
-    /// Returns (inside frustum, closer than the LOD distance, inside the shadow map).
-    fn classify_creature(&mut self, center: Vec3, radius: f32) -> (bool, bool, bool) {
+    /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
+    /// shadow map).
+    fn classify_creature(&mut self, mesh_far: usize, scale: f32, center: Vec3, radius: f32) -> (bool, Option<usize>, bool) {
         let visible = radius <= 0.0 || self.frustum.contains_sphere(center, radius);
         if !visible {
             self.culled_count += 1;
         }
-        let lod = self.by_mode(CREATURE_LOD_DIST);
-        let near = center.distance_squared(self.camera_pos) < lod * lod;
+        let switch = self.by_mode(CREATURE_LOD_DIST);
+        let d2 = center.distance_squared(self.camera_pos);
+        let level = (d2 >= switch * switch).then(|| {
+            let allowed = (d2.sqrt() - radius).max(0.0) * self.lod_slope / scale;
+            pick_lod(&self.arena.meshes[mesh_far].lods, allowed * allowed)
+        });
         let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
         let shadow = (center.x - self.shadow_center.x).abs() <= extent
             && (center.z - self.shadow_center.z).abs() <= extent;
-        (visible, near, shadow)
+        (visible, level, shadow)
     }
 
     /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
@@ -1116,24 +1055,18 @@ impl Renderer {
         self.draw_batches.clear();
         self.shadow_batches.clear();
 
-        for slot in 0..MeshId::ALL_COUNT * 2 {
-            let (mesh_idx, far) = (slot / 2, slot % 2 == 1);
-            let bucket = if far { &self.far_pending[mesh_idx] } else { &self.pending_instances[mesh_idx] };
-            if bucket.is_empty() {
-                continue;
+        // Finest level first, which is roughly front to back.
+        for lod in 0..MAX_LODS {
+            for mesh_idx in 0..MeshId::ALL_COUNT {
+                let bucket = &self.pending_instances[mesh_idx][lod];
+                if bucket.is_empty() {
+                    continue;
+                }
+                let start = self.packed_instances.len() as u32;
+                self.packed_instances.extend_from_slice(bucket);
+                let end = self.packed_instances.len() as u32;
+                self.draw_batches.push(DrawBatch { mesh_idx, lod, start, end });
             }
-            if mesh_idx >= self.meshes.len() || self.meshes[mesh_idx].index_count == 0 {
-                continue;
-            }
-            let start = self.packed_instances.len() as u32;
-            self.packed_instances.extend_from_slice(bucket);
-            let end = self.packed_instances.len() as u32;
-            self.draw_batches.push(DrawBatch {
-                mesh_idx,
-                far,
-                start,
-                end,
-            });
         }
 
         let main_instances = self.packed_instances.len();
@@ -1143,18 +1076,10 @@ impl Renderer {
             if bucket.is_empty() {
                 continue;
             }
-            if mesh_idx >= self.meshes.len() || self.meshes[mesh_idx].index_count == 0 {
-                continue;
-            }
             let start = self.packed_instances.len() as u32;
             self.packed_instances.extend_from_slice(bucket);
             let end = self.packed_instances.len() as u32;
-            self.shadow_batches.push(DrawBatch {
-                mesh_idx,
-                far: false,
-                start,
-                end,
-            });
+            self.shadow_batches.push(DrawBatch { mesh_idx, lod: 0, start, end });
         }
 
         let total_packed = self.packed_instances.len();
@@ -1196,7 +1121,7 @@ impl Renderer {
             });
 
         let mut draw_calls = 0_u32;
-        let mut triangles = self.zombies.triangles(&self.meshes) + self.xenos.triangles(&self.meshes);
+        let mut triangles = 0_u32;
 
         // Pass 1: Shadow map depth pass
         {
@@ -1216,25 +1141,26 @@ impl Renderer {
             });
 
             shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+            self.arena.bind(&mut shadow_pass);
             if !self.shadow_batches.is_empty() {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
                 shadow_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
                 for batch in &self.shadow_batches {
-                    let mesh = &self.meshes[batch.mesh_idx];
-                    shadow_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                    shadow_pass.set_index_buffer(
-                        mesh.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint16,
-                    );
-                    shadow_pass.draw_indexed(mesh.shadow.clone(), 0, batch.start..batch.end);
+                    let mesh = &self.arena.meshes[batch.mesh_idx];
+                    self.arena.draw(&mut shadow_pass, mesh, mesh.shadow.clone(), batch.start..batch.end);
                     triangles += mesh.shadow.len() as u32 / 3 * (batch.end - batch.start);
                     draw_calls += 1;
                 }
             }
 
-            draw_calls += self.zombies.draw_shadow(&mut shadow_pass, &self.meshes, &self.zombie_shadow_pipeline);
-            draw_calls += self.xenos.draw_shadow(&mut shadow_pass, &self.meshes, &self.xeno_shadow_pipeline);
+            for (calls, tris) in [
+                self.zombies.draw_shadow(&mut shadow_pass, &self.arena, &self.zombie_shadow_pipeline),
+                self.xenos.draw_shadow(&mut shadow_pass, &self.arena, &self.xeno_shadow_pipeline),
+            ] {
+                draw_calls += calls;
+                triangles += tris;
+            }
         }
 
         // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
@@ -1272,8 +1198,14 @@ impl Renderer {
             });
 
             main_pass.set_bind_group(0, &self.scene_bind_group, &[]);
-            draw_calls += self.zombies.draw(&mut main_pass, &self.meshes, &pipes.zombie);
-            draw_calls += self.xenos.draw(&mut main_pass, &self.meshes, &pipes.xeno);
+            self.arena.bind(&mut main_pass);
+            for (calls, tris) in [
+                self.zombies.draw(&mut main_pass, &self.arena, &pipes.zombie),
+                self.xenos.draw(&mut main_pass, &self.arena, &pipes.xeno),
+            ] {
+                draw_calls += calls;
+                triangles += tris;
+            }
             // Front-to-back friendly order: animated creatures, then props, terrain LAST.
             // The terrain covers most of the screen; drawing it after everything else lets
             // early-Z reject every ground pixel hidden under props/creatures (no double shading).
@@ -1283,27 +1215,22 @@ impl Renderer {
 
                 for terrain_pass in [false, true] {
                     for batch in &self.draw_batches {
-                        let is_terrain = batch.mesh_idx == MeshId::Terrain as usize
-                            || batch.mesh_idx == MeshId::TerrainAlien as usize;
-                        if is_terrain != terrain_pass {
+                        let mesh = &self.arena.meshes[batch.mesh_idx];
+                        if mesh.chunks.is_empty() == terrain_pass {
                             continue;
                         }
-                        let mesh = &self.meshes[batch.mesh_idx];
-                        main_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                        main_pass.set_index_buffer(
-                            mesh.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        if is_terrain {
-                            let (calls, tris) = draw_terrain_chunks(&mut main_pass, &self.frustum, batch.start..batch.end);
+                        let instances = batch.start..batch.end;
+                        if terrain_pass {
+                            let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope };
+                            let (calls, tris) = draw_terrain_chunks(&mut main_pass, &self.arena, mesh, &view, instances);
                             draw_calls += calls;
                             triangles += tris;
-                            continue;
+                        } else {
+                            let range = mesh.lods[batch.lod].range.clone();
+                            triangles += range.len() as u32 / 3 * (batch.end - batch.start);
+                            self.arena.draw(&mut main_pass, mesh, range, instances);
+                            draw_calls += 1;
                         }
-                        let range = if batch.far { mesh.far.clone() } else { 0..mesh.index_count };
-                        triangles += range.len() as u32 / 3 * (batch.end - batch.start);
-                        main_pass.draw_indexed(range, 0, batch.start..batch.end);
-                        draw_calls += 1;
                     }
                 }
             }
@@ -1465,33 +1392,43 @@ impl Renderer {
     }
 }
 
-#[inline]
-/// Draws only the terrain chunks inside the frustum, merging neighbors of a row into one call.
-fn draw_terrain_chunks(pass: &mut wgpu::RenderPass<'_>, frustum: &Frustum, instances: std::ops::Range<u32>) -> (u32, u32) {
-    let side = TERRAIN_SIZE / CHUNKS as f32;
-    let per_chunk = (CHUNK_QUADS * CHUNK_QUADS * 6) as u32;
+struct TerrainView<'a> {
+    frustum: &'a Frustum,
+    eye: Vec3,
+    lod_slope: f32,
+}
+
+/// Draws the terrain chunks inside the frustum at their own detail level, merging ranges that
+/// are contiguous in the index buffer into one call. Returns (draw calls, triangles).
+fn draw_terrain_chunks(
+    pass: &mut wgpu::RenderPass<'_>,
+    arena: &GeometryArena,
+    mesh: &GpuMesh,
+    view: &TerrainView<'_>,
+    instances: std::ops::Range<u32>,
+) -> (u32, u32) {
     let (mut calls, mut tris) = (0, 0);
     let mut run: Option<std::ops::Range<u32>> = None;
-    for k in 0..CHUNKS * CHUNKS {
-        let c = |i: usize| (i as f32 + 0.5) * side - TERRAIN_SIZE * 0.5;
-        // Heights stay within 0..3 m, so this sphere bounds the whole chunk.
-        if !frustum.contains_sphere(Vec3::new(c(k % CHUNKS), 1.0, c(k / CHUNKS)), side * 0.75) {
+    for chunk in &mesh.chunks {
+        let center = (chunk.min + chunk.max) * 0.5;
+        if !view.frustum.contains_sphere(center, chunk.max.distance(center)) {
             continue;
         }
-        tris += per_chunk / 3;
-        let first = k as u32 * per_chunk;
+        let d2 = view.eye.distance_squared(view.eye.clamp(chunk.min, chunk.max));
+        let range = chunk.lods[pick_lod(&chunk.lods, d2 * view.lod_slope * view.lod_slope)].range.clone();
+        tris += range.len() as u32 / 3 * instances.len() as u32;
         match &mut run {
-            Some(r) if r.end == first => r.end += per_chunk,
+            Some(r) if r.end == range.start => r.end = range.end,
             _ => {
-                if let Some(r) = run.replace(first..first + per_chunk) {
-                    pass.draw_indexed(r, 0, instances.clone());
+                if let Some(r) = run.replace(range) {
+                    arena.draw(pass, mesh, r, instances.clone());
                     calls += 1;
                 }
             }
         }
     }
     if let Some(r) = run {
-        pass.draw_indexed(r, 0, instances);
+        arena.draw(pass, mesh, r, instances);
         calls += 1;
     }
     (calls, tris)
@@ -1799,12 +1736,11 @@ fn create_creature_buffer(device: &wgpu::Device, label: &str, capacity: usize) -
 }
 
 #[inline]
-fn push_creature(batch: &mut CreatureBatch, inst: ZombieInstanceRaw, visible: bool, near: bool, shadow: bool) {
+fn push_creature(batch: &mut CreatureBatch, inst: ZombieInstanceRaw, visible: bool, level: Option<usize>, shadow: bool) {
     if visible {
-        if near {
-            batch.near.push(inst);
-        } else {
-            batch.far.push(inst);
+        match level {
+            Some(level) => batch.far[level].push(inst),
+            None => batch.near.push(inst),
         }
     }
     if shadow {
