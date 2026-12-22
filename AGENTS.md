@@ -29,7 +29,7 @@ src/
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # assets (glTF embebidos de assets/models), builder (loft, biseles, blobs, AO horneado), optimize (LOD por error y sombra, meshopt),
 │   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain,
-│   │                        #   vehicles (helicóptero, lancha), carrier, jungle, antarctica,
+│   │                        #   vehicles (helicópteros, V-22, lancha), carrier, jungle, antarctica,
 │   │                        #   city (NEON SQUARE y BLACKSTORM), beasts (dinosaurios, calamar, máquinas), flat (builder facetado)
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
@@ -54,7 +54,8 @@ src/
     ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
     ├── arrival.rs           # Cinemática de LV-2: nave nodriza, colonia, refinería
     ├── insertion.rs         # Llegada del escuadrón en dos helicópteros (`plan` por mapa)
-    ├── vehicles.rs          # Helicópteros y lancha manejables, con escuadra a bordo (OPEN SEA)
+    ├── vehicles.rs          # Black Hawk, Little Bird, V-22 y lancha: manejo, piloto automático y escuadra a bordo (OPEN SEA)
+    ├── sea_route.rs         # Rutas de la lancha alrededor del portaaviones y las islas
     ├── civilians.rs         # Civiles de LV-2 y evento de contaminación
     ├── ballistics.rs        # Zonas de impacto (cabeza, torso, piernas)
     ├── nav.rs               # Búsqueda de caminos con campos de flujo compartidos
@@ -94,6 +95,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - `sandbox/lv2_tour.txt` recorre LV-2. `aim N head|torso|legs`, `sights on|off`, `fire`, `key`, `mouse X Y [left|right]`, `cam command`, `allies N [rifle|smg|gunner|medic]`, `wound N` y `drone gun|missile` prueban combate y escuadrón.
 - Sin argumentos el juego abre en LV-2; `earth`, `lv426`, `city`, `blackstorm`, `lv2`, `carrier`, `jungle` o `antarctica` eligen otro mapa. Con `--script` o cualquier otro argumento arranca en EARTH.
 - `sandbox/city_tour.txt`, `blackstorm_tour.txt`, `carrier_tour.txt`, `jungle_tour.txt` y `antarctica_tour.txt` recorren esos mapas; `sandbox/bench_big_maps.txt` mide los cuatro mapas grandes.
+- Vehículos en modo comando (`V`): click elige, click derecho envía (o hace subir a los soldados si apunta a un vehículo), `Z` carga o descarga, `H` frena.
 - Vehículos en OPEN SEA: `X` sube o baja, `Z` embarca o desembarca la escuadra, `W/S` avanza, `A/D` gira, `Q/E` ladea, `Espacio` sube y `Shift` baja.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
@@ -105,7 +107,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl` (`mesh/beasts.rs` con `anim_beast.wgsl`); `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
 - `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por frame.
-- `MAT_WATER` es agua animada sin textura (mar y río).
+- `MAT_WATER` es la superficie del agua (mar y río): se mezcla al final, sobre todo lo opaco. Con `light_count.y = 1` (OPEN SEA) es transparente: `submerge` tiñe cada píxel con y < 0 según los metros de agua que lo tapan. `MAT_SEABED` es el fondo y `MAT_RIPPLE` la textura de olas.
 - Una malla nueva recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambian los props del mundo, llamar a `invalidate_static_shadows`.
 - Marine, infected, stalker, barrel, crate, sandbags, brood pod and rock come from `assets/models/*.glb`. Edit them in
