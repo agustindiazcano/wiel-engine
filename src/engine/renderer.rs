@@ -34,6 +34,10 @@ const LOD_ERROR_PX: [f32; 2] = [1.5, 0.8];
 /// Instances whose bounding radius covers less than this fraction of the distance are skipped
 /// (about 3 px at 720p).
 const MIN_ANGULAR_RADIUS: f32 = 0.009;
+/// Below the lowest terrain point: nothing under it receives a shadow.
+const GROUND_FLOOR: f32 = -0.2;
+/// Reach of the shadow filter around the exact shadow of a caster.
+const SHADOW_FILTER_MARGIN: f32 = 0.25;
 /// Pebbles and small debris do not cast shadows: they are thinner than a few shadow texels.
 const MIN_CASTER_RADIUS: f32 = 0.60;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
@@ -331,6 +335,7 @@ pub struct Renderer {
     /// Geometric error allowed per meter of distance (see `LOD_ERROR_PX`).
     lod_slope: f32,
     shadow_center: Vec3,
+    sun_dir: Vec3,
     culled_count: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
@@ -848,6 +853,7 @@ impl Renderer {
             camera_pos: Vec3::ZERO,
             lod_slope: 0.0,
             shadow_center: Vec3::ZERO,
+            sun_dir: default_preset.sun_dir,
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
             clear_color: default_preset.fog_color,
@@ -912,6 +918,7 @@ impl Renderer {
 
         let preset = lighting_preset(time_of_day, map_id);
         self.clear_color = preset.fog_color;
+        self.sun_dir = preset.sun_dir;
 
         let light_view_proj = compute_snapped_light_view_proj(self.shadow_center, preset.sun_dir);
         self.shadow_key = (light_view_proj, map_id);
@@ -982,7 +989,7 @@ impl Renderer {
     /// Submits an instance that may move from one frame to the next.
     pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
         self.submit_visible(mesh, instance, center, radius);
-        if self.casts_into_shadow_map(mesh, center, radius) {
+        if self.casts_into_shadow_map(mesh, center, radius) && self.shadow_reaches_view(center, radius) {
             push_caster(&mut self.dynamic_casters, mesh, instance);
         }
     }
@@ -1016,6 +1023,12 @@ impl Renderer {
             0
         };
         self.pending_instances[mesh_idx][lod].push(instance);
+    }
+
+    /// Whether a moving caster's shadow can be on screen. Static casters skip this test, since
+    /// their cached map outlives the current view.
+    fn shadow_reaches_view(&self, center: Vec3, radius: f32) -> bool {
+        radius <= 0.0 || shadow_in_view(&self.frustum, self.sun_dir, center, radius)
     }
 
     fn casts_into_shadow_map(&self, mesh: MeshId, center: Vec3, radius: f32) -> bool {
@@ -1067,7 +1080,7 @@ impl Renderer {
             let allowed = (d2.sqrt() - radius).max(0.0) * self.lod_slope / scale;
             pick_lod(&self.arena.meshes[mesh_far].lods, allowed * allowed)
         });
-        let shadow = in_shadow_box(self.shadow_center, center, radius);
+        let shadow = in_shadow_box(self.shadow_center, center, radius) && self.shadow_reaches_view(center, radius);
         (visible, level, shadow)
     }
 
@@ -1546,6 +1559,13 @@ fn in_shadow_box(box_center: Vec3, center: Vec3, radius: f32) -> bool {
     (center.x - box_center.x).abs() <= extent && (center.z - box_center.z).abs() <= extent
 }
 
+/// Sweeps a caster's bounding sphere away from the sun until it is wholly below the ground and
+/// tests the swept volume against the view frustum. `sun_dir` points to the sun, above the horizon.
+fn shadow_in_view(frustum: &Frustum, sun_dir: Vec3, center: Vec3, radius: f32) -> bool {
+    let length = (center.y + radius - GROUND_FLOOR).max(0.0) / sun_dir.y;
+    frustum.intersects_capsule(center, center - sun_dir * length, radius + SHADOW_FILTER_MARGIN)
+}
+
 fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
     let up = if sun_dir.y.abs() > 0.99 {
         Vec3::Z
@@ -1986,6 +2006,54 @@ mod shader_tests {
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use glam::{Mat4, Vec3};
+
+    use super::{shadow_in_view, snap_shadow_center, GROUND_FLOOR, SHADOW_CELL};
+    use crate::engine::math::Frustum;
+    use crate::engine::mesh::terrain_height;
+
+    /// Looks straight down at a 20 m square of ground around the origin.
+    fn top_down() -> Frustum {
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 30.0, 0.0), Vec3::ZERO, Vec3::NEG_Z);
+        let proj = Mat4::orthographic_rh(-10.0, 10.0, -10.0, 10.0, 1.0, 40.0);
+        Frustum::from_view_proj(proj * view)
+    }
+
+    #[test]
+    fn casters_off_screen_keep_shadows_that_fall_into_view() {
+        let sun = Vec3::new(1.0, 0.3, 0.0).normalize();
+        let casts = |x, y| shadow_in_view(&top_down(), sun, Vec3::new(x, y, 0.0), 1.0);
+        assert!(casts(0.0, 1.0), "on screen");
+        // 5 m up, a low sun throws the shadow about 17 to 23 m toward -x.
+        assert!(casts(25.0, 5.0), "off screen toward the sun");
+        assert!(!casts(40.0, 5.0), "shadow ends before the view");
+        assert!(!casts(-25.0, 5.0), "shadow points away from the view");
+        assert!(casts(-10.9, 5.0), "sphere touches the edge");
+        let side = Vec3::new(0.0, 1.0, 14.0);
+        assert!(!shadow_in_view(&top_down(), sun, side, 1.0), "beside the view");
+    }
+
+    #[test]
+    fn ground_floor_is_below_the_terrain() {
+        for i in -700..=700 {
+            for j in -700..=700 {
+                assert!(terrain_height(i as f32 * 0.1, j as f32 * 0.1) >= GROUND_FLOOR);
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_center_stays_within_half_a_cell() {
+        for i in -100..=100 {
+            let target = Vec3::new(i as f32 * 0.37, 2.5, i as f32 * -0.53);
+            let off = snap_shadow_center(target) - target;
+            assert!(off.x.abs() <= SHADOW_CELL * 0.5 && off.z.abs() <= SHADOW_CELL * 0.5);
         }
     }
 }
