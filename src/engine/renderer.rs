@@ -26,7 +26,6 @@ const SHADOW_FAR: f32 = 140.0;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// About 2 mm of depth resolution over the shadow box.
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
-const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_CREATURE_CAPACITY: usize = 512;
 /// Beyond this distance creatures switch to their low-poly mesh (TOASTER, PHOTOREAL).
@@ -287,6 +286,8 @@ pub struct Renderer {
     /// Light matrix and map of the current frame, and those `static_shadow` was drawn with.
     shadow_key: (Mat4, MapId),
     static_shadow_key: Option<(Mat4, MapId)>,
+    /// `Rg11b10Ufloat` where renderable (half the bandwidth), else `Rgba16Float`.
+    hdr_format: wgpu::TextureFormat,
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_sampler: wgpu::Sampler,
     bloom: BloomResources,
@@ -363,12 +364,19 @@ impl Renderer {
 
         let adapter = request_adapter_with_fallback(&instance, &surface).await;
 
+        let rg11b10 = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+        let hdr_format = if rg11b10.is_empty() {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            wgpu::TextureFormat::Rg11b10Ufloat
+        };
+
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("toaster_engine_device"),
-                    required_features: wgpu::Features::empty(),
+                    required_features: rg11b10,
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
@@ -645,7 +653,7 @@ impl Renderer {
                 },
             ],
         });
-        let bloom = create_bloom_resources(&device, &bloom_bgl, &bloom_sampler, width, height);
+        let bloom = create_bloom_resources(&device, &bloom_bgl, &bloom_sampler, hdr_format, width, height);
 
         // Shaders: every module is `common + vertex stage + fragment stage` (no duplicated WGSL).
         let shader = |label: &str, src: &'static str| {
@@ -719,7 +727,7 @@ impl Renderer {
             }
         };
         let toaster = scene_set(&toaster_shaders, surface_format);
-        let photoreal = scene_set(&photoreal_shaders, HDR_FORMAT);
+        let photoreal = scene_set(&photoreal_shaders, hdr_format);
 
         // Fullscreen HDR bloom post-process pipelines
         let bloom_pipeline_layout =
@@ -734,7 +742,7 @@ impl Renderer {
             &bloom_shader,
             "bloom_bright_pipeline",
             "fs_bright",
-            HDR_FORMAT,
+            hdr_format,
         );
         let bloom_blur_h_pipeline = create_fullscreen_pipeline(
             &device,
@@ -742,7 +750,7 @@ impl Renderer {
             &bloom_shader,
             "bloom_blur_h_pipeline",
             "fs_blur_h",
-            HDR_FORMAT,
+            hdr_format,
         );
         let bloom_blur_v_pipeline = create_fullscreen_pipeline(
             &device,
@@ -750,7 +758,7 @@ impl Renderer {
             &bloom_shader,
             "bloom_blur_v_pipeline",
             "fs_blur_v",
-            HDR_FORMAT,
+            hdr_format,
         );
         let bloom_composite_pipeline = create_fullscreen_pipeline(
             &device,
@@ -802,6 +810,7 @@ impl Renderer {
             static_shadow,
             shadow_key: (Mat4::IDENTITY, MapId::EarthOutpost),
             static_shadow_key: None,
+            hdr_format,
             bloom_bgl,
             bloom_sampler,
             bloom,
@@ -861,6 +870,7 @@ impl Renderer {
             &self.device,
             &self.bloom_bgl,
             &self.bloom_sampler,
+            self.hdr_format,
             width,
             height,
         );
@@ -1637,6 +1647,7 @@ fn create_shadow_map(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsa
 fn create_hdr_view(
     device: &wgpu::Device,
     label: &str,
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
 ) -> wgpu::TextureView {
@@ -1650,7 +1661,7 @@ fn create_hdr_view(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: HDR_FORMAT,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
@@ -1689,6 +1700,7 @@ fn create_bloom_resources(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
+    format: wgpu::TextureFormat,
     width: u32,
     height: u32,
 ) -> BloomResources {
@@ -1697,9 +1709,9 @@ fn create_bloom_resources(
     let hw = (w / 2).max(1);
     let hh = (h / 2).max(1);
 
-    let hdr_view = create_hdr_view(device, "hdr_scene_texture", w, h);
-    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", hw, hh);
-    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", hw, hh);
+    let hdr_view = create_hdr_view(device, "hdr_scene_texture", format, w, h);
+    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", format, hw, hh);
+    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", format, hw, hh);
 
     // Keep unused bloom_tex distinct from each pass's active color attachment to satisfy wgpu hazards.
     let bright_bg = create_bloom_bind_group(
