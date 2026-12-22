@@ -28,7 +28,7 @@ const COLOR_WEIGHT: f32 = 0.05;
 const TERRAIN_NORMAL_WEIGHT: f32 = 0.05;
 const TERRAIN_COLOR_WEIGHT: f32 = 0.20;
 /// Cumulative triangle ratios of the terrain chunk levels.
-const TERRAIN_RATIOS: [f32; 0] = [];
+const TERRAIN_RATIOS: [f32; 2] = [0.40, 0.18];
 /// Shadow level error: one shadow texel, less for creatures (thin limbs).
 const SHADOW_ERROR: f32 = 0.08;
 const CREATURE_SHADOW_ERROR: f32 = 0.05;
@@ -486,6 +486,7 @@ mod tests {
                 let border = |lod: &Lod| triangles(m, lod).flatten().copied().filter(on_border).collect::<HashSet<u16>>();
                 let full = border(&chunk.lods[0]);
                 assert_eq!(full.len(), 4 * CHUNK_QUADS);
+                assert!(chunk.lods.len() >= 3, "{id:?}: terrain needs coarse levels");
                 assert!(chunk.lods.iter().all(|l| border(l) == full), "{id:?} cracks");
             }
         }
