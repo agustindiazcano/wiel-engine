@@ -22,11 +22,12 @@ src/
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
-│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
+│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), optimize (LOD por error y sombra, meshopt),
 │   │                        #   soldier, weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── textures.rs          # 15 materiales PBR procedurales 512x512 (capa del array == id de material)
-│   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
+│   ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
+│   ├── renderer.rs          # Forward Renderer en wgpu (sombras estáticas en caché, main pass, HUD 2D)
 │   └── shaders/
 │       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
 │       ├── vs_static.wgsl   # Vértices estáticos instanciados + sombra (viento en follaje)
@@ -67,7 +68,8 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 ## Reglas para Modelos y Materiales
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl`; `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
-- Una malla nueva recibe LOD lejano y de sombra automáticos (`mesh/lod.rs`). Si es muy fina, agregarla a `keeps_full_detail`.
+- Una malla nueva recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
+- Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambian los props del mundo, llamar a `invalidate_static_shadows`.
 
 ## Principios de Ingeniería y Performance ("Lenguaje Máquina")
 Todo agente o desarrollador que trabaje en este repo debe respetar estas reglas:

@@ -524,10 +524,7 @@ impl AllyManager {
 fn submit_part(renderer: &mut Renderer, mesh: MeshId, model: Mat4, color: [f32; 4], center: Vec3) {
     renderer.submit(
         mesh,
-        InstanceRaw {
-            model: model.to_cols_array_2d(),
-            color,
-        },
+        InstanceRaw::new(model, color),
         center,
         1.35,
     );

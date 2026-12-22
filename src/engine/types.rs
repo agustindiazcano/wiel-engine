@@ -178,23 +178,53 @@ impl Vertex {
     }
 }
 
-/// Per-instance GPU data: 4x4 model matrix + RGBA tint/flash color.
-/// 80 bytes per instance.
+/// Per-instance GPU data: the first three rows of the affine model matrix and an RGBA tint.
+/// The tint is half float because emissive alpha exceeds 1. 56 bytes per instance.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct InstanceRaw {
-    pub model: [[f32; 4]; 4],
-    pub color: [f32; 4],
+    rows: [[f32; 4]; 3],
+    color: [u16; 4],
 }
 
+const _: () = assert!(std::mem::size_of::<InstanceRaw>() == 56);
+
 impl InstanceRaw {
-    pub const ATTRIBS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    pub const ATTRIBS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
         3 => Float32x4,
         4 => Float32x4,
         5 => Float32x4,
-        6 => Float32x4,
-        7 => Float32x4,
+        6 => Float16x4,
     ];
+
+    /// `model` must be affine: its last row is dropped.
+    #[inline]
+    pub fn new(model: glam::Mat4, color: [f32; 4]) -> Self {
+        Self {
+            rows: [model.row(0).to_array(), model.row(1).to_array(), model.row(2).to_array()],
+            color: color.map(f32_to_f16),
+        }
+    }
+
+    #[inline]
+    pub fn translation(&self) -> glam::Vec3 {
+        glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
+    }
+
+    /// Largest axis scale (column length) of the model matrix.
+    #[inline]
+    pub fn max_scale(&self) -> f32 {
+        let [a, b, c] = self.rows.map(|r| glam::Vec3::new(r[0] * r[0], r[1] * r[1], r[2] * r[2]));
+        (a + b + c).max_element().sqrt()
+    }
+
+    /// Scales the local Y axis (the second column of the model matrix).
+    #[inline]
+    pub fn scale_local_y(&mut self, k: f32) {
+        for row in &mut self.rows {
+            row[1] *= k;
+        }
+    }
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
@@ -203,6 +233,26 @@ impl InstanceRaw {
             attributes: &Self::ATTRIBS,
         }
     }
+}
+
+/// IEEE binary32 to binary16, round to nearest even.
+#[inline]
+fn f32_to_f16(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let abs = bits & 0x7fff_ffff;
+    let half = if abs > 0x7f80_0000 {
+        0x7e00 // NaN
+    } else if abs >= 0x4780_0000 {
+        0x7c00 // overflow to infinity
+    } else if abs < 0x3880_0000 {
+        // Below 2^-14: subnormal, in units of 2^-24.
+        (f32::from_bits(abs) * 16_777_216.0).round_ties_even() as u16
+    } else {
+        // Rebias the exponent (127 -> 15) and round the 13 dropped mantissa bits.
+        ((abs - 0x3800_0000 + 0x0fff + ((abs >> 13) & 1)) >> 13) as u16
+    };
+    sign | half
 }
 
 /// Compact 32-byte GPU-animated zombie instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
@@ -250,18 +300,20 @@ pub struct SceneUniform {
     pub map_params: [f32; 4],     // x = map id
 }
 
-/// Lightweight 2D HUD vertex (screen NDC -1..1, RGBA color).
+/// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct HudVertex {
     pub pos: [f32; 2],
-    pub color: [f32; 4],
+    pub color: [u8; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<HudVertex>() == 12);
 
 impl HudVertex {
     pub const ATTRIBS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![
         0 => Float32x2,
-        1 => Float32x4,
+        1 => Unorm8x4,
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
@@ -343,4 +395,40 @@ pub struct RenderStats {
     pub culled_instances: u32,
     /// Triangles submitted in the main and shadow passes.
     pub triangles: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat4, Quat, Vec3, Vec4};
+
+    #[test]
+    fn instance_keeps_the_affine_transform() {
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::new(2.0, 0.5, -1.5),
+            Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.3),
+            Vec3::new(4.0, -2.0, 9.0),
+        );
+        let mut inst = InstanceRaw::new(model, [1.0; 4]);
+        let p = Vec4::new(0.3, 1.2, -0.8, 1.0);
+        let world = Vec3::from(inst.rows.map(|r| Vec4::from(r).dot(p)));
+        assert!(world.abs_diff_eq((model * p).truncate(), 1e-5));
+        assert_eq!(inst.translation(), Vec3::new(4.0, -2.0, 9.0));
+
+        inst.scale_local_y(0.25);
+        let shrunk = model * Mat4::from_scale(Vec3::new(1.0, 0.25, 1.0));
+        let world = Vec3::from(inst.rows.map(|r| Vec4::from(r).dot(p)));
+        assert!(world.abs_diff_eq((shrunk * p).truncate(), 1e-5));
+    }
+
+    #[test]
+    fn half_floats() {
+        assert_eq!(f32_to_f16(0.0), 0x0000);
+        assert_eq!(f32_to_f16(1.0), 0x3c00);
+        assert_eq!(f32_to_f16(0.5), 0x3800);
+        assert_eq!(f32_to_f16(2.8), 0x419a);
+        assert_eq!(f32_to_f16(-2.0), 0xc000);
+        assert_eq!(f32_to_f16(1e6), 0x7c00);
+        assert_eq!(f32_to_f16(2.0_f32.powi(-24)), 0x0001);
+    }
 }

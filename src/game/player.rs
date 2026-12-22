@@ -492,7 +492,7 @@ impl Player {
                 (0.07 + self.muzzle_flash * if fps { 0.11 } else { 0.20 }, [1.0, 0.85, 0.28, 2.4])
             };
             let m = soldier::flash_matrix(weapon_mat, weapon, size, self.muzzle_flash * 3.1);
-            renderer.submit(MeshId::Particle, InstanceRaw { model: m.to_cols_array_2d(), color }, weapon_mat.w_axis.truncate(), 1.6);
+            renderer.submit(MeshId::Particle, InstanceRaw::new(m, color), weapon_mat.w_axis.truncate(), 1.6);
         }
     }
 }

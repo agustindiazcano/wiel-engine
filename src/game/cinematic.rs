@@ -236,10 +236,7 @@ impl DropshipCinematic {
         let model = Mat4::from_rotation_translation(rot, self.ship_pos);
         renderer.submit(
             MeshId::Dropship,
-            InstanceRaw {
-                model: model.to_cols_array_2d(),
-                color: LIVERY,
-            },
+            InstanceRaw::new(model, LIVERY),
             self.ship_pos + Vec3::Y * 2.5,
             9.5,
         );
@@ -250,11 +247,11 @@ impl DropshipCinematic {
                 let m = Mat4::from_scale_rotation_translation(Vec3::new(1.1, 0.25, 1.1), rot, c);
                 renderer.submit(
                     MeshId::Particle,
-                    InstanceRaw {
-                        model: m.to_cols_array_2d(),
+                    InstanceRaw::new(
+                        m,
                         // HDR alpha > 1 => emissive core that blooms in PHOTOREAL
-                        color: [1.0, 0.62, 0.28, 1.0 + 2.2 * self.thrust],
-                    },
+                        [1.0, 0.62, 0.28, 1.0 + 2.2 * self.thrust],
+                    ),
                     c,
                     1.5,
                 );

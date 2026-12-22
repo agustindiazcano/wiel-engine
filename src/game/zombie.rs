@@ -52,13 +52,14 @@ pub struct ZombieManager {
 
     pub map_id: MapId,
     pub grid: SpatialGrid,
+    /// Set when entries were added or removed outside `update`'s own rebuild.
+    grid_stale: bool,
     pub wave: u32,
     pub kills: u32,
     pub spawn_timer: f32,
     pub to_spawn: u32,
     pub total_wave_zombies: u32,
     pub wave_pause: f32,
-    query_buf: Vec<usize>,
 }
 
 impl Default for ZombieManager {
@@ -97,13 +98,13 @@ impl ZombieManager {
 
             map_id: MapId::EarthOutpost,
             grid: SpatialGrid::new(2.5),
+            grid_stale: true,
             wave: 0,
             kills: 0,
             spawn_timer: 0.0,
             to_spawn: 0,
             total_wave_zombies: 0,
             wave_pause: 0.0,
-            query_buf: Vec::with_capacity(32),
         };
         mgr.start_next_wave();
         mgr
@@ -137,6 +138,7 @@ impl ZombieManager {
         self.alive_cached = 0;
 
         self.grid.clear();
+        self.grid_stale = true;
         self.wave = 0;
         self.kills = 0;
         self.spawn_timer = 0.0;
@@ -416,6 +418,19 @@ impl ZombieManager {
         self.attack_cooldown.push(rng.gen_range(0.0..0.3));
 
         self.alive_cached += 1;
+        self.grid_stale = true;
+    }
+
+    /// Indexes the alive zombies at their current positions.
+    fn rebuild_grid(&mut self) {
+        self.grid.clear();
+        for i in 0..self.death_timer.len() {
+            if self.death_timer[i] < 0.0 {
+                self.grid.insert(i, Vec2::new(self.pos_x[i], self.pos_z[i]));
+            }
+        }
+        self.grid.finalize();
+        self.grid_stale = false;
     }
 
     /// Updates spawning, SpatialGrid rebuild, steering + separation, collision resolution,
@@ -451,15 +466,12 @@ impl ZombieManager {
             }
         }
 
-        // Rebuild spatial grid with alive zombies for O(1) separation & bullet checks.
-        self.grid.clear();
-        let len = self.death_timer.len();
-        for i in 0..len {
-            if self.death_timer[i] < 0.0 {
-                self.grid.insert(i, Vec2::new(self.pos_x[i], self.pos_z[i]));
-            }
+        // The grid from the end of the previous tick stays valid unless zombies were added since.
+        // Zombies killed since then are skipped by their `death_timer`.
+        if self.grid_stale {
+            self.rebuild_grid();
         }
-        self.grid.finalize();
+        let len = self.death_timer.len();
 
         // Compute steering & separation forces over tightly packed SoA slices.
         let mut total_player_damage = 0.0;
@@ -486,17 +498,11 @@ impl ZombieManager {
 
             // O(1) spatial grid neighbor query for crowd separation
             let sep_radius = radius * 2.35;
-            self.query_buf.clear();
-            self.grid.query_radius(pos, sep_radius, &mut self.query_buf);
-
             let mut sep_x = 0.0_f32;
             let mut sep_z = 0.0_f32;
-            for &j in &self.query_buf {
-                if j == i || j >= len {
-                    continue;
-                }
-                if self.death_timer[j] >= 0.0 {
-                    continue;
+            self.grid.for_each_in_radius(pos, sep_radius, |j| {
+                if j == i || j >= len || self.death_timer[j] >= 0.0 {
+                    return;
                 }
                 let dx = px - self.pos_x[j];
                 let dz = pz - self.pos_z[j];
@@ -512,7 +518,7 @@ impl ZombieManager {
                     sep_x += angle.cos() * 0.5;
                     sep_z += angle.sin() * 0.5;
                 }
-            }
+            });
 
             let to_player = player_pos - pos;
             let dist_to_player = to_player.length();
@@ -592,13 +598,7 @@ impl ZombieManager {
         }
 
         // Re-sync grid after movement & removals so bullet raycasts right after update stay exact.
-        self.grid.clear();
-        for i in 0..self.death_timer.len() {
-            if self.death_timer[i] < 0.0 {
-                self.grid.insert(i, Vec2::new(self.pos_x[i], self.pos_z[i]));
-            }
-        }
-        self.grid.finalize();
+        self.rebuild_grid();
 
         total_player_damage
     }
@@ -629,18 +629,15 @@ impl ZombieManager {
         for s in 0..=steps {
             let frac = (s as f32 / steps as f32) * max_t;
             let sample = a + seg * frac;
-            self.query_buf.clear();
-            self.grid.query_radius(sample, 2.35, &mut self.query_buf);
-
-            for &idx in &self.query_buf {
+            self.grid.for_each_in_radius(sample, 2.35, |idx| {
                 if idx >= len || self.death_timer[idx] >= 0.0 {
-                    continue;
+                    return;
                 }
 
                 let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
                 let t = ((z_pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
                 if t >= best_t {
-                    continue;
+                    return;
                 }
                 let closest = a + seg * t;
                 let hit_radius = self.radius[idx] + 0.16;
@@ -648,7 +645,7 @@ impl ZombieManager {
                     best_t = t;
                     best_idx = Some(idx);
                 }
-            }
+            });
             // Early exit once we've marched safely past the closest confirmed hit.
             if best_idx.is_some() && frac > best_t + 0.08 {
                 break;
@@ -698,24 +695,21 @@ impl ZombieManager {
         out_hits.clear();
         let fwd = dir_xz.normalize_or(Vec2::Y);
         let center = origin + fwd * (range * 0.5);
-        self.query_buf.clear();
-        self.grid.query_radius(center, range * 0.65 + 1.5, &mut self.query_buf);
-
         let len = self.death_timer.len();
         let range_sq = range * range;
-        for &idx in &self.query_buf {
+        self.grid.for_each_in_radius(center, range * 0.65 + 1.5, |idx| {
             if idx >= len || self.death_timer[idx] >= 0.0 {
-                continue;
+                return;
             }
             let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
             let to_z = z_pos - origin;
             let dist_sq = to_z.length_squared();
             if dist_sq > range_sq || dist_sq < 1e-5 {
-                continue;
+                return;
             }
             let to_dir = to_z / dist_sq.sqrt();
             if to_dir.dot(fwd) < cos_half_angle {
-                continue;
+                return;
             }
             let kind = self.kind[idx];
             self.hp[idx] -= damage;
@@ -735,7 +729,7 @@ impl ZombieManager {
                 killed,
                 kind,
             });
-        }
+        });
     }
 
     /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
@@ -835,4 +829,53 @@ fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
         diff += std::f32::consts::TAU;
     }
     a + diff * t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every alive zombie is found once at its position, and no index is out of range.
+    fn assert_grid_matches(mgr: &ZombieManager) {
+        let mut seen = vec![0u32; mgr.death_timer.len()];
+        mgr.grid.for_each_in_radius(Vec2::ZERO, 200.0, |i| seen[i] += 1);
+        for (i, &n) in seen.iter().enumerate() {
+            assert_eq!(n, u32::from(mgr.death_timer[i] < 0.0), "zombie {i}");
+            if n == 1 {
+                let pos = Vec2::new(mgr.pos_x[i], mgr.pos_z[i]);
+                let mut found = false;
+                mgr.grid.for_each_in_radius(pos, 0.0, |j| found |= j == i);
+                assert!(found, "zombie {i} not in its cell");
+            }
+        }
+    }
+
+    #[test]
+    fn grid_follows_spawns_kills_and_removals() {
+        let world = World::generate(MapId::EarthOutpost);
+        let player = Vec2::ZERO;
+        let mut mgr = ZombieManager::new();
+        mgr.to_spawn = 0;
+        mgr.debug_spawn(60, &world, player);
+        assert!(mgr.grid_stale);
+        mgr.update(0.016, player, 0.5, true, &world);
+        assert!(!mgr.grid_stale);
+        assert_grid_matches(&mgr);
+
+        let mut hits = Vec::new();
+        mgr.damage_in_cone(player, Vec2::Y, 100.0, 0.0, 1e6, &mut hits);
+        assert!(!hits.is_empty() && mgr.alive_count() > 0);
+
+        // Run past the corpse lifetime so the dead are swap-removed.
+        for _ in 0..200 {
+            mgr.update(0.016, player, 0.5, true, &world);
+            assert_grid_matches(&mgr);
+        }
+        assert_eq!(mgr.death_timer.len() as u32, mgr.alive_count());
+
+        mgr.reset();
+        mgr.to_spawn = 0;
+        mgr.update(0.016, player, 0.5, true, &world);
+        assert_grid_matches(&mgr);
+    }
 }

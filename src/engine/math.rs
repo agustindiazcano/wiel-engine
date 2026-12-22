@@ -49,10 +49,7 @@ impl Transform {
     }
 
     pub fn to_instance(&self, color: [f32; 4]) -> InstanceRaw {
-        InstanceRaw {
-            model: self.to_matrix().to_cols_array_2d(),
-            color,
-        }
+        InstanceRaw::new(self.to_matrix(), color)
     }
 }
 
@@ -230,5 +227,10 @@ impl Frustum {
             }
         }
         true
+    }
+
+    /// `false` only if the capsule of `radius` around segment `a`-`b` is outside one of the planes.
+    pub fn intersects_capsule(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
+        self.planes.iter().all(|plane| plane.truncate().dot(a).max(plane.truncate().dot(b)) + plane.w >= -radius)
     }
 }

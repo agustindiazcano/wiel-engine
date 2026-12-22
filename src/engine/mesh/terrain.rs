@@ -9,7 +9,12 @@ use crate::engine::types::*;
 /// Nearly flat (`~0.0`) inside radius 16m around the origin so the central combat
 /// area feels crisp and clean, with gentle rolling berms/hills (up to ~1.6m) further out.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
-    let r = (x * x + z * z).sqrt();
+    let r2 = x * x + z * z;
+    // The blend mask below is zero up to 15 m.
+    if r2 <= 15.0 * 15.0 {
+        return 0.0;
+    }
+    let r = r2.sqrt();
     // Smoothstep transition from flat central arena (<= 15m) into rolling berms
     let t = ((r - 15.0) / 18.0).clamp(0.0, 1.0);
     let mask = t * t * (3.0 - 2.0 * t);

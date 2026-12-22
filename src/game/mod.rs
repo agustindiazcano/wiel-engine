@@ -6,6 +6,8 @@ pub mod menu;
 pub mod player;
 pub mod shop;
 pub mod soldier;
+#[cfg(test)]
+mod terrain_tests;
 pub mod weapons;
 pub mod world;
 pub mod zombie;
@@ -42,6 +44,8 @@ pub struct Game {
     pub elapsed: f32,
     muzzle_light_timer: f32,
     last_wave: u32,
+    /// Props changed since the last rendered frame.
+    world_changed: bool,
     ally_shots_buf: Vec<AllyShot>,
     flame_hits_buf: Vec<BulletHit>,
     screen_w: f32,
@@ -80,6 +84,7 @@ impl Game {
             should_exit: false,
             elapsed: 0.0,
             muzzle_light_timer: 0.0,
+            world_changed: false,
             last_wave,
             ally_shots_buf: Vec::with_capacity(16),
             flame_hits_buf: Vec::with_capacity(32),
@@ -142,6 +147,7 @@ impl Game {
     }
 
     pub fn restart(&mut self) {
+        self.world_changed = true;
         self.player.reset();
         self.allies.reset();
         self.zombies.reset();
@@ -550,6 +556,9 @@ impl Game {
         };
         let muzzle_intensity = (self.muzzle_light_timer / 0.085).clamp(0.0, 1.0);
 
+        if std::mem::take(&mut self.world_changed) {
+            renderer.invalidate_static_shadows();
+        }
         renderer.begin_frame(
             eye,
             target,
@@ -705,10 +714,7 @@ impl Game {
         );
         renderer.submit(
             MeshId::Cylinder,
-            InstanceRaw {
-                model: m.to_cols_array_2d(),
-                color: [0.2, 1.2, 0.35, 1.0 + 1.2 * k],
-            },
+            InstanceRaw::new(m, [0.2, 1.2, 0.35, 1.0 + 1.2 * k]),
             self.order_marker,
             r + 0.5,
         );

@@ -161,7 +161,7 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
     let s = pose(p);
     let center = p.ground + Vec3::new(0.0, 0.9, 0.0);
     let mut part = |mesh: MeshId, model: Mat4| {
-        renderer.submit(mesh, InstanceRaw { model: model.to_cols_array_2d(), color: p.tint }, center, CULL_RADIUS);
+        renderer.submit(mesh, InstanceRaw::new(model, p.tint), center, CULL_RADIUS);
     };
     part(MeshId::HumanoidBody, s.body);
     part(MeshId::HumanoidFace, s.head);
@@ -181,10 +181,10 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
 pub fn submit_viewmodel(renderer: &mut Renderer, view: Mat4, weapon_local: Mat4, weapon: WeaponKind, reload: f32, tint: [f32; 4]) -> Mat4 {
     let arms = arms(&weapon_local, weapon, reload, Vec3::new(-0.23, -0.34, 0.02), Vec3::new(0.13, -0.40, 0.14));
     for (mesh, m) in ARM_MESHES.into_iter().zip(arms) {
-        renderer.submit_uncullable(mesh, InstanceRaw { model: (view * m).to_cols_array_2d(), color: tint });
+        renderer.submit_uncullable(mesh, InstanceRaw::new(view * m, tint));
     }
     let world = view * weapon_local;
-    renderer.submit_uncullable(weapon.mesh(), InstanceRaw { model: world.to_cols_array_2d(), color: tint });
+    renderer.submit_uncullable(weapon.mesh(), InstanceRaw::new(world, tint));
     world
 }
 
