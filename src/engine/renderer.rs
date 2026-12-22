@@ -15,6 +15,10 @@ use crate::engine::types::{
 
 const SHADOW_MAP_SIZE: u32 = 1024;
 const SHADOW_HALF_EXTENT: f32 = 42.0;
+/// The shadow box follows the camera target in steps of this size, so static casters can be cached.
+const SHADOW_CELL: f32 = 4.0;
+/// Height of the shadow box center.
+const SHADOW_CENTER_Y: f32 = 1.0;
 const SHADOW_DIST: f32 = 65.0;
 const SHADOW_NEAR: f32 = 1.0;
 const SHADOW_FAR: f32 = 140.0;
@@ -269,7 +273,14 @@ pub struct Renderer {
 
     // Depth, shadow & offscreen HDR/bloom resources
     depth_view: wgpu::TextureView,
+    shadow_map: wgpu::Texture,
     shadow_view: wgpu::TextureView,
+    /// Depth of the static casters alone, copied into `shadow_map` every frame. `None` on GL,
+    /// where depth copies are unreliable and static casters are drawn every frame instead.
+    static_shadow: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Light matrix and map of the current frame, and those `static_shadow` was drawn with.
+    shadow_key: (Mat4, MapId),
+    static_shadow_key: Option<(Mat4, MapId)>,
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_sampler: wgpu::Sampler,
     bloom: BloomResources,
@@ -296,7 +307,9 @@ pub struct Renderer {
 
     // Dynamic instance batching, per mesh and detail level
     pending_instances: [[Vec<InstanceRaw>; MAX_LODS]; MeshId::ALL_COUNT],
-    shadow_pending: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
+    /// Moving casters, and static ones gathered only in frames that draw them.
+    dynamic_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
+    static_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
     packed_instances: Vec<InstanceRaw>,
     draw_batches: Vec<DrawBatch>,
     shadow_batches: Vec<DrawBatch>,
@@ -395,7 +408,15 @@ impl Renderer {
         surface.configure(&device, &config);
 
         let depth_view = create_depth_view(&device, width, height);
-        let shadow_view = create_shadow_view(&device);
+        let copy_depth = adapter.get_info().backend != wgpu::Backend::Gl;
+        let static_shadow = copy_depth.then(|| {
+            create_shadow_map(&device, "static_shadow_map", wgpu::TextureUsages::COPY_SRC)
+        });
+        let (shadow_map, shadow_view) = create_shadow_map(
+            &device,
+            "shadow_map",
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
         let proc_textures = ProceduralTextures::generate(&device, &queue);
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -788,7 +809,11 @@ impl Renderer {
             config,
             size: (width, height),
             depth_view,
+            shadow_map,
             shadow_view,
+            static_shadow,
+            shadow_key: (Mat4::IDENTITY, MapId::EarthOutpost),
+            static_shadow_key: None,
             bloom_bgl,
             bloom_sampler,
             bloom,
@@ -807,7 +832,8 @@ impl Renderer {
             hud_pipeline,
             arena,
             pending_instances: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
-            shadow_pending: std::array::from_fn(|_| Vec::new()),
+            dynamic_casters: std::array::from_fn(|_| Vec::new()),
+            static_casters: std::array::from_fn(|_| Vec::new()),
             packed_instances: Vec::with_capacity(INITIAL_INSTANCE_CAPACITY),
             draw_batches: Vec::with_capacity(MeshId::ALL_COUNT * MAX_LODS),
             shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
@@ -868,7 +894,7 @@ impl Renderer {
         for bucket in self.pending_instances.iter_mut().flatten() {
             bucket.clear();
         }
-        for bucket in &mut self.shadow_pending {
+        for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters) {
             bucket.clear();
         }
         self.zombies.clear();
@@ -877,7 +903,7 @@ impl Renderer {
         self.culled_count = 0;
         self.frustum = frustum;
         self.camera_pos = camera_pos;
-        self.shadow_center = camera_target;
+        self.shadow_center = snap_shadow_center(camera_target);
         self.graphics_mode = graphics_mode;
         // The length of the second row of view-projection is cot(fov_y / 2).
         let cot = view_proj.row(1).truncate().length();
@@ -887,7 +913,8 @@ impl Renderer {
         let preset = lighting_preset(time_of_day, map_id);
         self.clear_color = preset.fog_color;
 
-        let light_view_proj = compute_snapped_light_view_proj(camera_target, preset.sun_dir);
+        let light_view_proj = compute_snapped_light_view_proj(self.shadow_center, preset.sun_dir);
+        self.shadow_key = (light_view_proj, map_id);
         let norm_flash_dir = if flash_dir.length_squared() > 1e-6 {
             flash_dir.normalize()
         } else {
@@ -942,38 +969,59 @@ impl Renderer {
             .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
-    pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
-        let mesh_idx = mesh as usize;
-        if radius <= 0.0 || self.frustum.contains_sphere(center, radius) {
-            let d2 = center.distance_squared(self.camera_pos);
-            if radius > 0.0 && radius * radius < d2 * MIN_ANGULAR_RADIUS * MIN_ANGULAR_RADIUS {
-                self.culled_count += 1;
-            } else {
-                let lod = if radius > 0.0 {
-                    let mesh = &self.arena.meshes[mesh_idx];
-                    let scale = instance.max_scale();
-                    // Culling radii are generous, so the mesh's own bound decides the detail.
-                    let surface = (d2.sqrt() - radius.min(mesh.radius * scale)).max(0.0) * self.lod_slope / scale;
-                    pick_lod(&mesh.lods, surface * surface)
-                } else {
-                    0
-                };
-                self.pending_instances[mesh_idx][lod].push(instance);
-            }
-        } else {
-            self.culled_count += 1;
-        }
+    /// Forgets the cached static shadows. Call before `begin_frame` when world props change.
+    pub fn invalidate_static_shadows(&mut self) {
+        self.static_shadow_key = None;
+    }
 
-        if casts_shadow(mesh_idx) && !(radius > 0.0 && radius < MIN_CASTER_RADIUS) {
-            let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
-            if (center.x - self.shadow_center.x).abs() <= extent
-                && (center.z - self.shadow_center.z).abs() <= extent
-            {
-                // Conifer shadows are soft blobs at 8 cm per texel: the LOD tree is enough.
-                let caster = if mesh == MeshId::Tree { MeshId::TreeLod as usize } else { mesh_idx };
-                self.shadow_pending[caster].push(instance);
-            }
+    /// Whether this frame has to rasterize the static casters.
+    fn draws_static_casters(&self) -> bool {
+        self.static_shadow.is_none() || self.static_shadow_key != Some(self.shadow_key)
+    }
+
+    /// Submits an instance that may move from one frame to the next.
+    pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+        self.submit_visible(mesh, instance, center, radius);
+        if self.casts_into_shadow_map(mesh, center, radius) {
+            push_caster(&mut self.dynamic_casters, mesh, instance);
         }
+    }
+
+    /// Submits an instance that never changes: its shadow is cached.
+    pub fn submit_static(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+        self.submit_visible(mesh, instance, center, radius);
+        if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
+            push_caster(&mut self.static_casters, mesh, instance);
+        }
+    }
+
+    fn submit_visible(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+            self.culled_count += 1;
+            return;
+        }
+        let d2 = center.distance_squared(self.camera_pos);
+        if radius > 0.0 && radius * radius < d2 * MIN_ANGULAR_RADIUS * MIN_ANGULAR_RADIUS {
+            self.culled_count += 1;
+            return;
+        }
+        let mesh_idx = mesh as usize;
+        let lod = if radius > 0.0 {
+            let mesh = &self.arena.meshes[mesh_idx];
+            let scale = instance.max_scale();
+            // Culling radii are generous, so the mesh's own bound decides the detail.
+            let surface = (d2.sqrt() - radius.min(mesh.radius * scale)).max(0.0) * self.lod_slope / scale;
+            pick_lod(&mesh.lods, surface * surface)
+        } else {
+            0
+        };
+        self.pending_instances[mesh_idx][lod].push(instance);
+    }
+
+    fn casts_into_shadow_map(&self, mesh: MeshId, center: Vec3, radius: f32) -> bool {
+        casts_shadow(mesh as usize)
+            && !(radius > 0.0 && radius < MIN_CASTER_RADIUS)
+            && in_shadow_box(self.shadow_center, center, radius)
     }
 
     /// Camera position of the current frame, for distance-based detail selection.
@@ -990,7 +1038,7 @@ impl Renderer {
         let mesh_idx = mesh as usize;
         self.pending_instances[mesh_idx][0].push(instance);
         if casts_shadow(mesh_idx) {
-            self.shadow_pending[mesh_idx].push(instance);
+            self.dynamic_casters[mesh_idx].push(instance);
         }
     }
 
@@ -1019,9 +1067,7 @@ impl Renderer {
             let allowed = (d2.sqrt() - radius).max(0.0) * self.lod_slope / scale;
             pick_lod(&self.arena.meshes[mesh_far].lods, allowed * allowed)
         });
-        let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
-        let shadow = (center.x - self.shadow_center.x).abs() <= extent
-            && (center.z - self.shadow_center.z).abs() <= extent;
+        let shadow = in_shadow_box(self.shadow_center, center, radius);
         (visible, level, shadow)
     }
 
@@ -1069,15 +1115,18 @@ impl Renderer {
 
         let main_instances = self.packed_instances.len();
 
-        for mesh_idx in 0..MeshId::ALL_COUNT {
-            let bucket = &self.shadow_pending[mesh_idx];
-            if bucket.is_empty() {
-                continue;
+        let mut dynamic_batches = 0;
+        for casters in [&self.dynamic_casters, &self.static_casters] {
+            dynamic_batches = self.shadow_batches.len();
+            for (mesh_idx, bucket) in casters.iter().enumerate() {
+                if bucket.is_empty() {
+                    continue;
+                }
+                let start = self.packed_instances.len() as u32;
+                self.packed_instances.extend_from_slice(bucket);
+                let end = self.packed_instances.len() as u32;
+                self.shadow_batches.push(DrawBatch { mesh_idx, lod: 0, start, end });
             }
-            let start = self.packed_instances.len() as u32;
-            self.packed_instances.extend_from_slice(bucket);
-            let end = self.packed_instances.len() as u32;
-            self.shadow_batches.push(DrawBatch { mesh_idx, lod: 0, start, end });
         }
 
         let total_packed = self.packed_instances.len();
@@ -1121,43 +1170,41 @@ impl Renderer {
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
 
-        // Pass 1: Shadow map depth pass
+        // Pass 1: shadow map. Static casters come from the cache (or are drawn here on GL), moving
+        // ones on top.
         {
-            let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow_pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            shadow_pass.set_bind_group(0, &self.shadow_bind_group, &[]);
-            self.arena.bind(&mut shadow_pass);
-            if !self.shadow_batches.is_empty() {
-                shadow_pass.set_pipeline(&self.shadow_pipeline);
-                shadow_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-
-                for batch in &self.shadow_batches {
-                    let mesh = &self.arena.meshes[batch.mesh_idx];
-                    self.arena.draw(&mut shadow_pass, mesh, mesh.shadow.clone(), batch.start..batch.end);
-                    triangles += mesh.shadow.len() as u32 / 3 * (batch.end - batch.start);
-                    draw_calls += 1;
+            let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
+            let has_dynamic = !dynamic.is_empty()
+                || !self.zombies.shadow.is_empty()
+                || !self.xenos.shadow.is_empty();
+            if let Some((cache, cache_view)) = &self.static_shadow {
+                if self.draws_static_casters() {
+                    let mut pass = self.begin_shadow_pass(&mut encoder, cache_view, wgpu::LoadOp::Clear(1.0));
+                    let (calls, tris) = self.draw_casters(&mut pass, statics);
+                    draw_calls += calls;
+                    triangles += tris;
                 }
+                encoder.copy_texture_to_texture(
+                    cache.as_image_copy(),
+                    self.shadow_map.as_image_copy(),
+                    self.shadow_map.size(),
+                );
             }
-
-            for (calls, tris) in [
-                self.zombies.draw_shadow(&mut shadow_pass, &self.arena, &self.zombie_shadow_pipeline),
-                self.xenos.draw_shadow(&mut shadow_pass, &self.arena, &self.xeno_shadow_pipeline),
-            ] {
-                draw_calls += calls;
-                triangles += tris;
+            if has_dynamic || self.static_shadow.is_none() {
+                let (load, statics) = match self.static_shadow {
+                    Some(_) => (wgpu::LoadOp::Load, &[][..]),
+                    None => (wgpu::LoadOp::Clear(1.0), statics),
+                };
+                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, load);
+                for (calls, tris) in [
+                    self.draw_casters(&mut pass, statics),
+                    self.draw_casters(&mut pass, dynamic),
+                    self.zombies.draw_shadow(&mut pass, &self.arena, &self.zombie_shadow_pipeline),
+                    self.xenos.draw_shadow(&mut pass, &self.arena, &self.xeno_shadow_pipeline),
+                ] {
+                    draw_calls += calls;
+                    triangles += tris;
+                }
             }
         }
 
@@ -1332,6 +1379,7 @@ impl Renderer {
         };
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.static_shadow_key = Some(self.shadow_key);
 
         if let Some((path, buf, w, h, padded)) = capture {
             let slice = buf.slice(..);
@@ -1369,6 +1417,43 @@ impl Renderer {
             culled_instances: self.culled_count,
             triangles,
         })
+    }
+
+    fn begin_shadow_pass<'e>(
+        &self,
+        encoder: &'e mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        load: wgpu::LoadOp<f32>,
+    ) -> wgpu::RenderPass<'e> {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow_pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+        self.arena.bind(&mut pass);
+        pass
+    }
+
+    /// Returns (draw calls, triangles).
+    fn draw_casters(&self, pass: &mut wgpu::RenderPass<'_>, batches: &[DrawBatch]) -> (u32, u32) {
+        let mut triangles = 0;
+        if !batches.is_empty() {
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+            for batch in batches {
+                let mesh = &self.arena.meshes[batch.mesh_idx];
+                self.arena.draw(pass, mesh, mesh.shadow.clone(), batch.start..batch.end);
+                triangles += mesh.shadow.len() as u32 / 3 * (batch.end - batch.start);
+            }
+        }
+        (batches.len() as u32, triangles)
     }
 
     fn ensure_instance_capacity(&mut self, required: usize) {
@@ -1441,6 +1526,24 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::HiveTendrils as usize
         && mesh_idx != MeshId::BarbedWire as usize
         && mesh_idx != MeshId::Rubble as usize
+}
+
+fn push_caster(casters: &mut [Vec<InstanceRaw>; MeshId::ALL_COUNT], mesh: MeshId, instance: InstanceRaw) {
+    // Conifer shadows are soft blobs at 8 cm per texel: the LOD tree is enough.
+    let caster = if mesh == MeshId::Tree { MeshId::TreeLod } else { mesh };
+    casters[caster as usize].push(instance);
+}
+
+/// Camera target snapped to the `SHADOW_CELL` grid, at most half a cell away per axis.
+fn snap_shadow_center(target: Vec3) -> Vec3 {
+    let snap = |v: f32| (v / SHADOW_CELL).round() * SHADOW_CELL;
+    Vec3::new(snap(target.x), SHADOW_CENTER_Y, snap(target.z))
+}
+
+/// Whether a caster's bounding sphere overlaps the area covered by the shadow map.
+fn in_shadow_box(box_center: Vec3, center: Vec3, radius: f32) -> bool {
+    let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
+    (center.x - box_center.x).abs() <= extent && (center.z - box_center.z).abs() <= extent
 }
 
 fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
@@ -1516,9 +1619,10 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn create_shadow_view(device: &wgpu::Device) -> wgpu::TextureView {
+/// A shadow map. `usage` is added to `RENDER_ATTACHMENT`.
+fn create_shadow_map(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsages) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("shadow_map_texture"),
+        label: Some(label),
         size: wgpu::Extent3d {
             width: SHADOW_MAP_SIZE,
             height: SHADOW_MAP_SIZE,
@@ -1528,10 +1632,11 @@ fn create_shadow_view(device: &wgpu::Device) -> wgpu::TextureView {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
         view_formats: &[],
     });
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 fn create_hdr_view(

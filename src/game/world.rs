@@ -619,7 +619,7 @@ impl World {
                 MeshId::Tree if far(tree_lod) => MeshId::TreeLod,
                 m => m,
             };
-            renderer.submit(mesh, prop.instance, prop.center, prop.radius);
+            renderer.submit_static(mesh, prop.instance, prop.center, prop.radius);
         }
 
         // Grass shrinks into the ground over the last 30% of its radius instead of popping.
@@ -632,7 +632,7 @@ impl World {
             let k = ((1.0 - d2.sqrt() / grass_dist) / 0.3).min(1.0);
             let mut inst = *g;
             inst.scale_local_y(k);
-            renderer.submit(MeshId::GrassPatch, inst, c, 1.9);
+            renderer.submit_static(MeshId::GrassPatch, inst, c, 1.9);
         }
     }
 }
