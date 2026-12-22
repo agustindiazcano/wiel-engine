@@ -7,6 +7,7 @@ pub mod menu;
 pub mod player;
 pub mod shop;
 pub mod soldier;
+pub mod sound;
 #[cfg(test)]
 mod terrain_tests;
 pub mod weapons;
@@ -29,7 +30,10 @@ use crate::game::effects::Effects;
 use crate::game::menu::{MenuAction, PauseMenu};
 use crate::game::player::Player;
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, SOLDIER_COST, XP_AMOUNT, XP_COST};
+use crate::game::sound::bank::Sfx;
+use crate::game::sound::Soundscape;
 use crate::game::world::World;
+use crate::game::weapons::WeaponKind;
 use crate::game::zombie::{BulletHit, ZombieKind, ZombieManager};
 
 pub struct Game {
@@ -55,6 +59,7 @@ pub struct Game {
     pub cinematic: DropshipCinematic,
     /// OPERATION BLACKSTORM opening, storm ceiling and lightning.
     pub storm: StormDirector,
+    pub sound: Soundscape,
     /// Debug console: player ignores incoming damage.
     pub god_mode: bool,
     /// Sandbox captures without HUD.
@@ -98,6 +103,7 @@ impl Game {
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
             storm: StormDirector::new(),
+            sound: Soundscape::new(),
             god_mode: false,
             hide_hud: false,
             pending_skip: false,
@@ -216,6 +222,16 @@ impl Game {
     }
 
     pub fn update(&mut self, raw_dt: f32, screen_w: f32, screen_h: f32) {
+        self.step(raw_dt, screen_w, screen_h);
+        self.update_sound(raw_dt.clamp(0.0, 0.05));
+    }
+
+    /// Opens the sound device. Without this call the game is silent.
+    pub fn start_sound(&mut self) {
+        self.sound.audio.start(sound::bank::build);
+    }
+
+    fn step(&mut self, raw_dt: f32, screen_w: f32, screen_h: f32) {
         let dt = raw_dt.clamp(0.0, 0.05);
         self.screen_w = screen_w.max(1.0);
         self.screen_h = screen_h.max(1.0);
@@ -243,7 +259,12 @@ impl Game {
 
         // Pause Menu handling
         if self.menu.open {
-            match self.menu.update(&self.input, self.screen_w, self.screen_h) {
+            let before = (self.menu.selected, self.menu.volume, self.menu.muted);
+            let action = self.menu.update(&self.input, self.screen_w, self.screen_h);
+            if before != (self.menu.selected, self.menu.volume, self.menu.muted) || action != MenuAction::None {
+                self.sound.click();
+            }
+            match action {
                 MenuAction::Resume => {
                     self.menu.open = false;
                 }
@@ -431,12 +452,14 @@ impl Game {
         if !was_dashing && self.player.dash_timer > 0.0 {
             self.effects
                 .spawn_dash_dust(self.player.position, self.player.dash_dir);
+            self.sound.play(Sfx::Dash, self.player.world_pos());
         }
 
         // Resolve player shot (Flamethrower cone OR ballistic raycast)
         if let Some(shot) = shot {
             self.muzzle_light_timer = if shot.is_flame { 0.14 } else { 0.085 };
             self.camera.add_shake(shot.shake, 0.07);
+            self.sound.gunshot(self.player.inventory.active, shot.muzzle_world);
 
             if shot.is_flame {
                 self.effects.spawn_flame_jet(shot.muzzle_world, shot.dir_3d);
@@ -456,6 +479,7 @@ impl Game {
                     let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
                     let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
                     self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
+                    self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, true);
                     if hit.killed {
                         any_kill = true;
                         let (g, xp) = Self::kill_reward(hit.kind);
@@ -481,6 +505,7 @@ impl Game {
                     let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
                     self.effects.spawn_tracer(shot.muzzle_world, hit_world, true);
                     self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
+                    self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, false);
                     self.effects.trigger_hit_marker(hit.killed);
 
                     if hit.killed {
@@ -499,6 +524,7 @@ impl Game {
                     let hit_world = Vec3::new(hit_xz.x, hit_y, hit_xz.y);
                     self.effects.spawn_tracer(shot.muzzle_world, hit_world, false);
                     self.effects.spawn_sparks(hit_world, -shot.dir_xz, 7);
+                    self.sound.play(Sfx::HitWall, hit_world);
                 } else {
                     let end_world = Vec3::new(
                         shot.end_xz.x,
@@ -521,6 +547,7 @@ impl Game {
         for i in 0..self.ally_shots_buf.len() {
             let ashot = self.ally_shots_buf[i].clone();
             self.effects.spawn_muzzle_flash(ashot.muzzle_world, ashot.dir_xz);
+            self.sound.gunshot(WeaponKind::AssaultRifle, ashot.muzzle_world);
             let obs_t = self.world.raycast_obstacles(ashot.start_xz, ashot.end_xz);
             let max_t = obs_t.unwrap_or(1.0);
             if let Some(hit) = self.zombies.raycast_and_hit(
@@ -534,6 +561,7 @@ impl Game {
                 let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
                 self.effects.spawn_tracer(ashot.muzzle_world, hit_world, true);
                 self.effects.spawn_hit(hit_world, ashot.dir_xz, hit.killed, hit.kind.is_machine());
+                self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, false);
                 if hit.killed {
                     let (g, xp) = Self::kill_reward(hit.kind);
                     self.player.add_reward(g, xp);
@@ -561,6 +589,7 @@ impl Game {
             let died = self.player.take_damage(dmg_taken);
             self.effects
                 .trigger_damage((dmg_taken / 28.0).clamp(0.28, 0.95));
+            self.sound.play(Sfx::Hurt, self.player.eye_world_pos());
             self.camera.add_shake(if died { 0.85 } else { 0.34 }, 0.22);
             let p_world = self.player.world_pos() + Vec3::new(0.0, 1.0, 0.0);
             self.effects

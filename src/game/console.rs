@@ -13,6 +13,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 use glam::{Vec2, Vec3};
 
+use crate::engine::audio::write_wav;
+use crate::game::sound::bank::{self, Loop, Sfx};
 use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
 use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
 use crate::game::soldier::Outfit;
@@ -44,6 +46,9 @@ commands (one per line, '#' comments):
   omit PART..                  cost tests: leave out terrain grass props characters creatures sky pixels
   god on|off                   ignore player damage
   hud on|off                   show or hide the HUD (clean captures)
+  volume 0-100                 sound level (0 = mute)
+  soundcheck                   output level and mixing cost since the last call
+  dumpsounds DIR               write every synthesized sound as WAV
   freeze on|off                pause simulation (rendering continues)
   timescale F                  simulation speed multiplier
   fixeddt SECONDS|off          fixed simulation step (deterministic runs)
@@ -445,6 +450,30 @@ impl DebugConsole {
                     rounds: rounds as usize,
                 });
                 return true;
+            }
+            "volume" => {
+                let v = num(1).unwrap_or(70.0).clamp(0.0, 100.0);
+                game.menu.volume = (v / 10.0).round() as u8;
+                game.menu.muted = v <= 0.0;
+            }
+            "soundcheck" => {
+                let (peak, load) = game.sound.audio.meter();
+                println!("[console] sound peak={peak:.3} mix_load={:.2}%", load * 100.0);
+            }
+            "dumpsounds" => {
+                let Some(dir) = parts.get(1).map(std::path::Path::new) else {
+                    println!("[console] usage: dumpsounds DIR");
+                    return false;
+                };
+                let bank = bank::build();
+                let shots = bank.shots.iter().zip(Sfx::ALL).map(|(v, s)| (format!("{s:?}"), v));
+                let loops = bank.loops.iter().zip(Loop::ALL).map(|(v, l)| (format!("Loop{l:?}"), v));
+                let result = std::fs::create_dir_all(dir)
+                    .and_then(|_| shots.chain(loops).try_for_each(|(name, v)| write_wav(&dir.join(name + ".wav"), v)));
+                match result {
+                    Ok(()) => println!("[console] sounds written to {}", dir.display()),
+                    Err(e) => println!("[console] cannot write sounds: {e}"),
+                }
             }
             "omit" => {
                 let bit = |name: &&str| SKIP_NAMES.iter().position(|n| n == name).map_or(0, |i| 1 << i);

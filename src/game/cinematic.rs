@@ -69,6 +69,16 @@ impl DropshipCinematic {
         }
     }
 
+    /// Position of the ship and power of its engines (0..1).
+    pub fn engine(&self) -> (Vec3, f32) {
+        (self.ship_pos, self.thrust)
+    }
+
+    /// Before touchdown.
+    pub fn airborne(&self) -> bool {
+        self.t < T_HOVER_END
+    }
+
     fn landed_pos() -> Vec3 {
         Vec3::new(
             DROPSHIP_PAD.x,

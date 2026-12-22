@@ -5,18 +5,20 @@ use crate::engine::input::InputState;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{GraphicsMode, MapId, TimeOfDay};
 
-const ITEM_COUNT: usize = 6;
+const ITEM_COUNT: usize = 7;
 const EXIT_INDEX: usize = ITEM_COUNT - 1;
+const SOUND_INDEX: usize = 3;
+const MAX_VOLUME: u8 = 10;
 
 const PANEL_W: f32 = 0.54;
-const PANEL_H: f32 = 0.68;
+const PANEL_H: f32 = 0.746;
 const PANEL_X: f32 = 0.5 - PANEL_W * 0.5;
-const PANEL_Y: f32 = 0.16;
+const PANEL_Y: f32 = 0.127;
 
 const BTN_W: f32 = 0.46;
 const BTN_H: f32 = 0.056;
 const BTN_X: f32 = 0.5 - BTN_W * 0.5;
-const BTN_START_Y: f32 = 0.320;
+const BTN_START_Y: f32 = 0.287;
 const BTN_STEP_Y: f32 = 0.066;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -36,6 +38,9 @@ pub struct PauseMenu {
     pub graphics_mode: GraphicsMode,
     pub time_of_day: TimeOfDay,
     pub map_id: MapId,
+    /// 0..=MAX_VOLUME.
+    pub volume: u8,
+    pub muted: bool,
 }
 
 impl Default for PauseMenu {
@@ -52,7 +57,20 @@ impl PauseMenu {
             graphics_mode: GraphicsMode::Toaster,
             time_of_day: TimeOfDay::Day,
             map_id: MapId::EarthOutpost,
+            volume: 7,
+            muted: std::env::args().any(|a| a == "--mute"),
         }
+    }
+
+    /// Output level of the sound. Squared, because loudness is not linear.
+    pub fn gain(&self) -> f32 {
+        let v = self.volume as f32 / MAX_VOLUME as f32;
+        if self.muted { 0.0 } else { v * v }
+    }
+
+    fn change_volume(&mut self, up: bool) {
+        self.muted = false;
+        self.volume = if up { (self.volume + 1).min(MAX_VOLUME) } else { self.volume.saturating_sub(1) };
     }
 
     /// Opens or closes the pause menu and resets selection to the top item.
@@ -81,16 +99,20 @@ impl PauseMenu {
                 self.time_of_day = self.time_of_day.next();
                 MenuAction::None
             }
-            3 => {
+            SOUND_INDEX => {
+                self.muted = !self.muted;
+                MenuAction::None
+            }
+            4 => {
                 self.map_id = self.map_id.next();
                 self.open = false;
                 MenuAction::ChangeMap(self.map_id)
             }
-            4 => {
+            5 => {
                 self.open = false;
                 MenuAction::Restart
             }
-            5 => MenuAction::Exit,
+            EXIT_INDEX => MenuAction::Exit,
             _ => MenuAction::None,
         }
     }
@@ -107,14 +129,28 @@ impl PauseMenu {
                 TimeOfDay::Sunset => "TIME OF DAY: SUNSET",
                 TimeOfDay::Night => "TIME OF DAY: NIGHT",
             },
-            3 => match self.map_id {
+            SOUND_INDEX if self.muted => "SOUND: OFF  (ENTER: ON)",
+            SOUND_INDEX => [
+                "SOUND: 0%",
+                "SOUND: 10%  (ENTER: OFF)",
+                "SOUND: 20%  (ENTER: OFF)",
+                "SOUND: 30%  (ENTER: OFF)",
+                "SOUND: 40%  (ENTER: OFF)",
+                "SOUND: 50%  (ENTER: OFF)",
+                "SOUND: 60%  (ENTER: OFF)",
+                "SOUND: 70%  (ENTER: OFF)",
+                "SOUND: 80%  (ENTER: OFF)",
+                "SOUND: 90%  (ENTER: OFF)",
+                "SOUND: 100%  (ENTER: OFF)",
+            ][self.volume.min(MAX_VOLUME) as usize],
+            4 => match self.map_id {
                 MapId::EarthOutpost => "MAP: EARTH OUTPOST  (NEXT: LV-426)",
                 MapId::AlienHive => "MAP: LV-426 ALIEN HIVE  (NEXT: NEON SQUARE)",
                 MapId::NeonCity => "MAP: NEON SQUARE  (NEXT: BLACKSTORM)",
                 MapId::Blackstorm => "MAP: BLACKSTORM FRONT  (NEXT: EARTH)",
             },
-            4 => "RESTART BATTLE",
-            5 => "EXIT GAME",
+            5 => "RESTART BATTLE",
+            EXIT_INDEX => "EXIT GAME",
             _ => "",
         }
     }
@@ -148,6 +184,7 @@ impl PauseMenu {
                         self.time_of_day.next()
                     };
                 }
+                SOUND_INDEX => self.change_volume(right),
                 _ => {}
             }
         }
@@ -236,7 +273,7 @@ impl PauseMenu {
             renderer,
             "TOASTER ENGINE 3D",
             0.5,
-            0.200,
+            0.167,
             0.0155,
             0.038,
             accent_amber,
@@ -245,16 +282,16 @@ impl PauseMenu {
             renderer,
             "PAUSE & GRAPHICS SETTINGS",
             0.5,
-            0.254,
+            0.221,
             0.0080,
             0.019,
             [0.74, 0.77, 0.64, 0.95],
         );
 
         // Header divider
-        renderer.submit_hud_rect(PANEL_X + 0.03, 0.294, PANEL_W - 0.06, 0.003, divider);
+        renderer.submit_hud_rect(PANEL_X + 0.03, 0.261, PANEL_W - 0.06, 0.003, divider);
 
-        // 5 interactive tactical buttons
+        // Interactive tactical buttons
         let btn_char_w = 0.0080;
         let btn_char_h = 0.0205;
         for i in 0..ITEM_COUNT {
@@ -331,7 +368,7 @@ impl PauseMenu {
         }
 
         // Footer divider
-        renderer.submit_hud_rect(PANEL_X + 0.03, 0.722, PANEL_W - 0.06, 0.003, divider);
+        renderer.submit_hud_rect(PANEL_X + 0.03, 0.755, PANEL_W - 0.06, 0.003, divider);
 
         // Live hint explaining active graphics mode
         let (mode_hint, mode_color) = match self.graphics_mode {
@@ -344,14 +381,14 @@ impl PauseMenu {
                 [0.96, 0.68, 0.28, 0.96],
             ),
         };
-        draw_text_centered(renderer, mode_hint, 0.5, 0.744, 0.0074, 0.0185, mode_color);
+        draw_text_centered(renderer, mode_hint, 0.5, 0.777, 0.0074, 0.0185, mode_color);
 
         // Bottom control hint
         draw_text_centered(
             renderer,
             "ESC RESUME  -  ARROWS/MOUSE SELECT  -  ENTER CONFIRM",
             0.5,
-            0.792,
+            0.825,
             0.0068,
             0.017,
             [0.62, 0.64, 0.56, 0.90],

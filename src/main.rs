@@ -64,6 +64,7 @@ impl ApplicationHandler for App {
         if let Some(map) = map_from_args() {
             game.switch_map(map);
         }
+        game.start_sound();
 
         self.state = Some(AppState {
             window,

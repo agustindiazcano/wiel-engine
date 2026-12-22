@@ -148,6 +148,8 @@ pub struct ZombieManager {
     pub to_spawn: u32,
     pub total_wave_zombies: u32,
     pub wave_pause: f32,
+    /// A hostile that struck the player in the last update.
+    pub last_attack: Option<(ZombieKind, Vec2)>,
 }
 
 impl Default for ZombieManager {
@@ -193,6 +195,7 @@ impl ZombieManager {
             to_spawn: 0,
             total_wave_zombies: 0,
             wave_pause: 0.0,
+            last_attack: None,
         };
         mgr.start_next_wave();
         mgr
@@ -564,6 +567,7 @@ impl ZombieManager {
         player_alive: bool,
         world: &World,
     ) -> f32 {
+        self.last_attack = None;
         // Wave spawning cadence scales up so huge hordes flood in smoothly.
         if self.to_spawn > 0 {
             self.spawn_timer -= dt;
@@ -696,6 +700,7 @@ impl ZombieManager {
             {
                 total_player_damage += damage;
                 self.attack_cooldown[i] = pr.cooldown;
+                self.last_attack = Some((kind, new_pos));
             }
         }
 
@@ -837,6 +842,16 @@ impl ZombieManager {
                 kind,
             });
         });
+    }
+
+    /// The first living hostile within `range` of `pos`, searching from a random entry (`pick` 0..1).
+    pub fn near(&self, pick: f32, pos: Vec2, range: f32) -> Option<(ZombieKind, Vec2)> {
+        let len = self.death_timer.len();
+        let start = (pick * len as f32) as usize;
+        (0..len).map(|k| (start + k) % len).find_map(|i| {
+            let p = Vec2::new(self.pos_x[i], self.pos_z[i]);
+            (self.death_timer[i] < 0.0 && p.distance_squared(pos) < range * range).then_some((self.kind[i], p))
+        })
     }
 
     /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
