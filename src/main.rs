@@ -60,8 +60,9 @@ impl ApplicationHandler for App {
         let meshes = build_all_meshes();
         let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &meshes));
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
-        // `--map lv426|city|blackstorm` starts directly on that map (with its cinematic).
-        if let Some(map) = map_from_args() {
+        // `lv426`, `city`... start on that map. A game without arguments opens with LV-2.
+        let playing = std::env::args().len() == 1;
+        if let Some(map) = map_from_args().or(playing.then_some(crate::engine::types::MapId::Refinery)) {
             game.switch_map(map);
         }
         game.start_sound();
@@ -290,10 +291,11 @@ fn main() {
     event_loop.run_app(&mut app).expect("event loop error");
 }
 
-/// Optional start map from the command line (`lv426`, `city`, `blackstorm`, `lv2`).
+/// Optional start map from the command line (`earth`, `lv426`, `city`, `blackstorm`, `lv2`).
 fn map_from_args() -> Option<crate::engine::types::MapId> {
     use crate::engine::types::MapId;
     std::env::args().find_map(|a| match a.to_ascii_lowercase().as_str() {
+        "earth" => Some(MapId::EarthOutpost),
         "lv426" => Some(MapId::AlienHive),
         "city" | "neon" => Some(MapId::NeonCity),
         "blackstorm" => Some(MapId::Blackstorm),

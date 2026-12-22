@@ -130,7 +130,8 @@ fn space_sky(dir: vec3<f32>) -> vec3<f32> {
         return col;
     }
     let c = normalize(vec3<f32>(-0.30, -0.34, 0.90));
-    let l = scene.sun_dir.xyz;
+    // The day side faces the ships; the sun itself stays where it lights the hangar.
+    let l = normalize(vec3<f32>(0.72, 0.52, -0.46));
     let along = dot(dir, c);
     let miss2 = 1.0 - along * along;
     if (along <= 0.0) {
@@ -151,7 +152,7 @@ fn space_sky(dir: vec3<f32>) -> vec3<f32> {
         let haze = exp((radius - sqrt(miss2)) * 26.0);
         col = col + vec3<f32>(0.90, 0.55, 0.32) * haze * side * 0.7;
     }
-    let sun = max(dot(dir, l), 0.0);
+    let sun = max(dot(dir, scene.sun_dir.xyz), 0.0);
     return col + vec3<f32>(1.0, 0.95, 0.88) * (pow(sun, 1800.0) * 12.0 + pow(sun, 60.0) * 0.10);
 }
 
