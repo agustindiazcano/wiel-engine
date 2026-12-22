@@ -4,6 +4,7 @@
 
 ## Ritmo de frames y costo de GPU (2026-12-22)
 - Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER da 59 a 60 FPS con caídas aisladas (peor frame, 21 a 50 ms); PHOTOREAL, 31 a 49 según cantidad de enemigos y temperatura. Los FPS promedio no subieron: lo que mejoró es la regularidad del movimiento. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
+- Comparación con Three.js en la GPU real (`bench/realmap`): motor 64 FPS, Three afinado 58, Three típico 39. El p99 del motor es peor (43 ms contra 24). Es una escena quieta: falta medir con unidades, física e IA, donde el autor espera una brecha mucho mayor.
 - Siguiente paso: llevar PHOTOREAL a 60 FPS sin tocar la imagen (ver `PENDING.md`).
 
 ## Integración de todas las ramas (2026-12-21)

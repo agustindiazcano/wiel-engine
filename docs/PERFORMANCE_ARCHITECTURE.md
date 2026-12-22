@@ -89,7 +89,21 @@ without wgpu's runtime checks.
 
 ## Compared with Three.js
 
-This is an argument from architecture. Nothing here was benchmarked against Three.js.
+Measured on one frame of the real map (UHD 620, 1920x1009, TOASTER, `bench/realmap`): engine 64 FPS, Three.js with
+the engine's own shaders, LOD and culling 58 FPS, a typical Three.js scene 39 FPS. The worst frames are longer in the
+engine (p99 43 ms against 24 ms). In this static frame most of the gain comes from LOD, culling, cached shadows and
+shaders, not from the language. The table explains where the costs differ.
+
+**What that test leaves out.** The frame has the real map and its textures, but no units, physics, AI or animation, so
+it is limited by the GPU and hides most of the CPU cost of a game.
+
+- Measured: with 18 allies in a firefight the engine spends 0.14 ms on simulation and 0.84 ms on submission per frame
+  (TOASTER, release). The typical Three.js scene already spends 1.9 ms on submission alone, with nothing moving.
+- Project author's experience, not measured here: finished Three.js games become much heavier than the Rust engine once
+  they have physics, textures and units.
+- Expected reason: per-object scene graph work, animation mixers and garbage collection grow with the number of units.
+- Still to do: the same firefight in both, with 50, 200 and 500 animated units, physics and AI, comparing CPU time,
+  FPS and p99. Until then the size of the gap in a full game is unknown.
 
 | Cost | Three.js | This engine |
 |---|---|---|

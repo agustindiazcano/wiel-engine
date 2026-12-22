@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+#[path = "scene_dump.rs"]
+mod scene_dump;
+
 use glam::{Mat4, Vec3};
 use wgpu::util::StagingBelt;
 
@@ -400,6 +403,9 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
+    /// Debug console: export the next frame to this folder (see `scene_dump.rs`).
+    pub dump_request: Option<std::path::PathBuf>,
+    dump_all: Vec<(usize, InstanceRaw)>,
     /// CPU time of the blocking or driver-heavy steps of the last frame.
     pub timings: FrameTimings,
     /// Parts of the main pass left out for cost measurements (console `omit`, see `SKIP_NAMES`).
@@ -892,6 +898,8 @@ impl Renderer {
 
         Self {
             screenshot_request: None,
+            dump_request: None,
+            dump_all: Vec::new(),
             skip: 0,
             variants: Vec::new(),
             variant: None,
@@ -1158,6 +1166,9 @@ impl Renderer {
     }
 
     fn submit_visible(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+        if self.dump_request.is_some() {
+            self.dump_all.push((mesh as usize, instance));
+        }
         if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
             self.culled_count += 1;
             return;
@@ -1204,6 +1215,9 @@ impl Renderer {
 
     pub fn submit_uncullable(&mut self, mesh: MeshId, instance: InstanceRaw) {
         let mesh_idx = mesh as usize;
+        if self.dump_request.is_some() {
+            self.dump_all.push((mesh_idx, instance));
+        }
         self.pending_instances[mesh_idx][0].push(instance);
         if casts_shadow(mesh_idx) {
             self.dynamic_casters[mesh_idx].push(instance);
@@ -1340,6 +1354,12 @@ impl Renderer {
         for (i, l) in self.lights[..self.light_len].iter().enumerate() {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+        }
+        if let Some(dir) = self.dump_request.take() {
+            match self.dump_scene(&dir) {
+                Ok(()) => println!("[console] scene written to {}", dir.display()),
+                Err(e) => println!("[console] scene export failed: {e}"),
+            }
         }
         let t_acquire = std::time::Instant::now();
         let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
@@ -1763,6 +1783,16 @@ fn draw_terrain_chunks(
     instances: std::ops::Range<u32>,
 ) -> (u32, u32) {
     let (mut calls, mut tris) = (0, 0);
+    visible_terrain_ranges(mesh, view, |range| {
+        tris += range.len() as u32 / 3 * instances.len() as u32;
+        arena.draw(pass, mesh, range, instances.clone());
+        calls += 1;
+    });
+    (calls, tris)
+}
+
+/// Index ranges of the visible chunks, contiguous ones merged.
+fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl FnMut(std::ops::Range<u32>)) {
     let mut run: Option<std::ops::Range<u32>> = None;
     for chunk in &mesh.chunks {
         let center = (chunk.min + chunk.max) * 0.5;
@@ -1771,22 +1801,18 @@ fn draw_terrain_chunks(
         }
         let d2 = view.eye.distance_squared(view.eye.clamp(chunk.min, chunk.max));
         let range = chunk.lods[pick_lod(&chunk.lods, d2 * view.lod_slope * view.lod_slope)].range.clone();
-        tris += range.len() as u32 / 3 * instances.len() as u32;
         match &mut run {
             Some(r) if r.end == range.start => r.end = range.end,
             _ => {
                 if let Some(r) = run.replace(range) {
-                    arena.draw(pass, mesh, r, instances.clone());
-                    calls += 1;
+                    draw(r);
                 }
             }
         }
     }
     if let Some(r) = run {
-        arena.draw(pass, mesh, r, instances);
-        calls += 1;
+        draw(r);
     }
-    (calls, tris)
 }
 
 fn casts_shadow(mesh_idx: usize) -> bool {

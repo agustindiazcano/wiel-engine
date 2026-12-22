@@ -21,6 +21,12 @@ pub struct GpuMesh {
     base_vertex: u32,
 }
 
+impl GpuMesh {
+    pub fn base_vertex(&self) -> u32 {
+        self.base_vertex
+    }
+}
+
 pub struct GeometryArena {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,

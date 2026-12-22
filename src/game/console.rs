@@ -38,6 +38,7 @@ commands (one per line, '#' comments):
   frames N                     let N frames run
   screenshot PATH.png          save the next presented frame
   stats                        print telemetry
+  dumpscene DIR                export the frame for bench/realmap
   bench SECONDS [FILE.csv]     frame pacing, CPU and (with --gpu-timing) GPU pass times
   abshaders ROUNDS DIR..       GPU time of shader folders, interleaved (use --gpu-timing --novsync)
   omit PART..                  cost tests: leave out terrain grass props characters creatures sky pixels
@@ -458,6 +459,13 @@ impl DebugConsole {
             "screenshot" => {
                 let path = parts.get(1).copied().unwrap_or("screenshot.png");
                 renderer.screenshot_request = Some(PathBuf::from(path));
+                self.wait_frames = 1;
+                return true;
+            }
+            "dumpscene" => {
+                // Cached shadow casters are only listed on the frame that redraws them.
+                renderer.invalidate_static_shadows();
+                renderer.dump_request = Some(PathBuf::from(parts.get(1).copied().unwrap_or("scene_dump")));
                 self.wait_frames = 1;
                 return true;
             }
