@@ -34,7 +34,8 @@ fn fs_bright(in: FsOut) -> @location(0) vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(src_tex));
     let off = texel;
 
-    // 4-tap box downsample with Karis weighting to suppress specular fireflies.
+    // Each tap averages 2x2 source texels, so the quarter-resolution target covers all 4x4.
+    // Karis weighting suppresses specular fireflies.
     let c0 = textureSampleLevel(src_tex, src_sampler, in.uv + vec2<f32>(-off.x, -off.y), 0.0).rgb;
     let c1 = textureSampleLevel(src_tex, src_sampler, in.uv + vec2<f32>( off.x, -off.y), 0.0).rgb;
     let c2 = textureSampleLevel(src_tex, src_sampler, in.uv + vec2<f32>(-off.x,  off.y), 0.0).rgb;
@@ -58,33 +59,24 @@ fn fs_bright(in: FsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(bright, 1.0);
 }
 
-fn gaussian_blur_9(uv: vec2<f32>, dir: vec2<f32>) -> vec3<f32> {
-    var sum = textureSampleLevel(src_tex, src_sampler, uv, 0.0).rgb * 0.22702703;
-    let d1 = dir * 1.0;
-    let d2 = dir * 2.0;
-    let d3 = dir * 3.0;
-    let d4 = dir * 4.0;
-    sum = sum + (textureSampleLevel(src_tex, src_sampler, uv + d1, 0.0).rgb
-               + textureSampleLevel(src_tex, src_sampler, uv - d1, 0.0).rgb) * 0.19459459;
-    sum = sum + (textureSampleLevel(src_tex, src_sampler, uv + d2, 0.0).rgb
-               + textureSampleLevel(src_tex, src_sampler, uv - d2, 0.0).rgb) * 0.12162162;
-    sum = sum + (textureSampleLevel(src_tex, src_sampler, uv + d3, 0.0).rgb
-               + textureSampleLevel(src_tex, src_sampler, uv - d3, 0.0).rgb) * 0.05405405;
-    sum = sum + (textureSampleLevel(src_tex, src_sampler, uv + d4, 0.0).rgb
-               + textureSampleLevel(src_tex, src_sampler, uv - d4, 0.0).rgb) * 0.01621622;
-    return sum;
+// Binomial 1-4-6-4-1 in 3 fetches: each side tap sits between two texels and lets the sampler
+// weigh them. Its variance of one quarter-resolution texel gives an on-screen sigma near 4.5 px.
+fn blur_5(uv: vec2<f32>, step: vec2<f32>) -> vec3<f32> {
+    let side = textureSampleLevel(src_tex, src_sampler, uv + step * 1.2, 0.0).rgb
+             + textureSampleLevel(src_tex, src_sampler, uv - step * 1.2, 0.0).rgb;
+    return textureSampleLevel(src_tex, src_sampler, uv, 0.0).rgb * 0.375 + side * 0.3125;
 }
 
 @fragment
 fn fs_blur_h(in: FsOut) -> @location(0) vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(src_tex));
-    return vec4<f32>(gaussian_blur_9(in.uv, vec2<f32>(texel.x * 1.25, 0.0)), 1.0);
+    return vec4<f32>(blur_5(in.uv, vec2<f32>(texel.x, 0.0)), 1.0);
 }
 
 @fragment
 fn fs_blur_v(in: FsOut) -> @location(0) vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(src_tex));
-    return vec4<f32>(gaussian_blur_9(in.uv, vec2<f32>(0.0, texel.y * 1.25)), 1.0);
+    return vec4<f32>(blur_5(in.uv, vec2<f32>(0.0, texel.y)), 1.0);
 }
 
 fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {

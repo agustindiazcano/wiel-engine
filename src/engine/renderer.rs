@@ -1706,12 +1706,12 @@ fn create_bloom_resources(
 ) -> BloomResources {
     let w = width.max(1);
     let h = height.max(1);
-    let hw = (w / 2).max(1);
-    let hh = (h / 2).max(1);
+    let qw = (w / 4).max(1);
+    let qh = (h / 4).max(1);
 
     let hdr_view = create_hdr_view(device, "hdr_scene_texture", format, w, h);
-    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", format, hw, hh);
-    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", format, hw, hh);
+    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", format, qw, qh);
+    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", format, qw, qh);
 
     // Keep unused bloom_tex distinct from each pass's active color attachment to satisfy wgpu hazards.
     let bright_bg = create_bloom_bind_group(
