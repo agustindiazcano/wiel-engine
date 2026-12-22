@@ -1,4 +1,4 @@
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use rand::Rng;
 use winit::keyboard::KeyCode;
 
@@ -7,6 +7,7 @@ use crate::engine::input::InputState;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
+use crate::game::soldier::{self, SoldierPose};
 use crate::game::weapons::{Inventory, WeaponKind};
 use crate::game::world::World;
 
@@ -404,7 +405,7 @@ impl Player {
                 let spread_y = rng.gen_range(-max_spread..max_spread);
                 let dir_3d = (base_fwd + cam_r * spread_x + cam_u * spread_y).normalize_or(base_fwd);
                 let dir_xz = Vec2::new(dir_3d.x, dir_3d.z).normalize_or(Vec2::Y);
-                let muzzle_world = camera.eye_position() + base_fwd * 0.65 + cam_r * 0.22 - Vec3::Y * 0.16;
+                let muzzle_world = camera.eye_position() + base_fwd * 0.65 + cam_r * 0.14 - Vec3::Y * 0.12;
                 let start_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
                 let end_xz = start_xz + dir_xz * stats.range;
                 (muzzle_world, start_xz, end_xz, dir_xz, dir_3d)
@@ -413,13 +414,8 @@ impl Player {
                 let shot_yaw = self.yaw + spread;
                 let dir_xz = Vec2::new(shot_yaw.sin(), shot_yaw.cos()).normalize();
                 let dir_3d = Vec3::new(dir_xz.x, 0.0, dir_xz.y);
-                let fwd = self.forward_xz();
-                let right = Vec2::new(fwd.y, -fwd.x);
-                let muzzle_xz = self.position
-                    + fwd * (0.34 + self.inventory.active.muzzle_local()[1] * stats.visual_scale[2])
-                    + right * 0.24;
-                let ground_y = terrain_height(self.position.x, self.position.y);
-                let muzzle_world = Vec3::new(muzzle_xz.x, ground_y + 1.15, muzzle_xz.y);
+                let muzzle_world = soldier::muzzle_world(self.world_pos(), self.yaw, self.inventory.active);
+                let muzzle_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
                 let end_xz = muzzle_xz + dir_xz * stats.range;
                 (muzzle_world, muzzle_xz, end_xz, dir_xz, dir_3d)
             };
@@ -442,214 +438,63 @@ impl Player {
 
     pub fn render(&self, renderer: &mut Renderer, camera: &TacticalCamera) {
         let stats = self.inventory.active_stats();
-        let weapon_scale = Vec3::from_array(stats.visual_scale);
-        let weapon_mesh = self.inventory.active.mesh();
-        let [muzzle_y, muzzle_z] = self.inventory.active.muzzle_local();
+        let weapon = self.inventory.active;
         let flash_col = [1.65, 0.35, 0.25, 1.0];
+        let stride = (self.velocity.length() / Self::WALK_SPEED).clamp(0.0, 1.35);
+        let fps = camera.is_fps();
 
-        if camera.is_fps() {
+        let weapon_mat = if fps {
             if !self.alive {
                 return;
             }
-            let eye = camera.eye_position();
             let fwd = camera.fps_forward().normalize_or(Vec3::Z);
             let right = camera.fps_right().normalize_or(Vec3::X);
             let up = right.cross(fwd).normalize_or(Vec3::Y);
+            // Eye space (-right, up, forward): determinant +1 keeps front-face winding.
+            let view = Mat4::from_cols((-right).extend(0.0), up.extend(0.0), fwd.extend(0.0), camera.eye_position().extend(1.0));
 
-            let speed = self.velocity.length();
-            let stride = (speed / Self::WALK_SPEED).clamp(0.0, 1.35);
-            let bob = (self.walk_phase * 2.0).sin() * 0.014 * stride;
-            let sway = self.walk_phase.sin() * 0.010 * stride;
-            let kick_back = self.recoil_kick * 0.06;
-            let kick_up = self.recoil_kick * 0.08;
-
-            let vm_pos =
-                eye + fwd * (0.48 - kick_back) + right * (0.24 + sway) - up * (0.20 + bob);
-
-            // Orthonormal basis with local +Z pointing along barrel (fwd), +Y along up, +X = -right
-            // so determinant is +1 (preserving CCW front-face winding) for any yaw convention.
-            let pitch_kick = Quat::from_axis_angle(right, kick_up);
-            let k_fwd = (pitch_kick * fwd).normalize_or(fwd);
-            let k_up = (pitch_kick * up).normalize_or(up);
-            let basis = Mat4::from_cols(
-                (-right).extend(0.0),
-                k_up.extend(0.0),
-                k_fwd.extend(0.0),
-                vm_pos.extend(1.0),
-            );
-            let rifle_mat = basis * Mat4::from_scale(weapon_scale);
-            let vm_col = lerp_col(stats.visual_color, flash_col, self.hit_flash * 0.5);
-            renderer.submit_uncullable(
-                weapon_mesh,
-                InstanceRaw {
-                    model: rifle_mat.to_cols_array_2d(),
-                    color: vm_col,
+            let bob = (self.walk_phase * 2.0).sin() * 0.010 * stride;
+            let sway = self.walk_phase.sin() * 0.008 * stride;
+            let dip = (self.reload_progress() * std::f32::consts::PI).sin().max(0.0);
+            let base = match weapon {
+                WeaponKind::Pistol => Vec3::new(-0.105, -0.155, 0.42),
+                WeaponKind::Flamethrower | WeaponKind::M249 => Vec3::new(-0.150, -0.225, 0.34),
+                _ => Vec3::new(-0.125, -0.190, 0.34),
+            };
+            let local = Mat4::from_translation(base + Vec3::new(sway, -bob - dip * 0.07, -self.recoil_kick * 0.045))
+                * Mat4::from_rotation_x(-self.recoil_kick * 0.05 - dip * 0.35)
+                * Mat4::from_rotation_z(dip * 0.45);
+            soldier::submit_viewmodel(renderer, view, local, weapon, self.reload_progress(), lerp_col([1.0; 4], flash_col, self.hit_flash * 0.5))
+        } else {
+            let tint = if self.alive { lerp_col([1.0; 4], flash_col, self.hit_flash) } else { [0.62, 0.55, 0.54, 1.0] };
+            soldier::submit_soldier(
+                renderer,
+                &SoldierPose {
+                    ground: self.world_pos(),
+                    yaw: self.yaw,
+                    stride,
+                    phase: self.walk_phase,
+                    move_angle: self.velocity.x.atan2(self.velocity.y) - self.yaw,
+                    lean: if self.dash_timer > 0.0 { 0.38 } else { 0.10 * stride },
+                    recoil: self.recoil_kick,
+                    reload: self.reload_progress(),
+                    death: self.death_progress,
+                    weapon,
+                    tint,
                 },
-            );
-
-            if self.muzzle_flash > 0.05 {
-                let s = if stats.is_flame {
-                    0.22 + self.muzzle_flash * 0.24
-                } else {
-                    0.12 + self.muzzle_flash * 0.16
-                };
-                let flash_hdr = if stats.is_flame {
-                    [1.0, 0.52, 0.10, 2.8]
-                } else {
-                    [1.0, 0.85, 0.28, 2.4]
-                };
-                let flash_mat = basis
-                    * Mat4::from_translation(Vec3::new(
-                        0.0,
-                        muzzle_y * weapon_scale.y,
-                        muzzle_z * weapon_scale.z,
-                    ))
-                    * Mat4::from_rotation_z(self.muzzle_flash * 3.1)
-                    * Mat4::from_scale(Vec3::new(s, s, s * 1.8));
-                renderer.submit_uncullable(
-                    MeshId::Particle,
-                    InstanceRaw {
-                        model: flash_mat.to_cols_array_2d(),
-                        color: flash_hdr,
-                    },
-                );
-            }
-            return;
-        }
-
-        // Third-person articulated soldier
-        let base_y = terrain_height(self.position.x, self.position.y);
-        let root_pos = Vec3::new(self.position.x, base_y, self.position.y);
-        let yaw_rot = Quat::from_rotation_y(self.yaw);
-
-        let death_tilt = self.death_progress * std::f32::consts::FRAC_PI_2;
-        let death_sink = self.death_progress * 0.12;
-
-        let speed = self.velocity.length();
-        let stride = if self.alive {
-            (speed / Self::WALK_SPEED).clamp(0.0, 1.35)
-        } else {
-            0.0
-        };
-        let swing = self.walk_phase.sin() * 0.65 * stride;
-        let bob = (self.walk_phase * 2.0).abs().sin() * 0.055 * stride;
-        let lean = if self.dash_timer > 0.0 {
-            0.38
-        } else {
-            0.09 * stride
+            )
         };
 
-        let root_rot = yaw_rot * Quat::from_rotation_x(-death_tilt);
-        let root = Mat4::from_rotation_translation(
-            root_rot,
-            root_pos + Vec3::new(0.0, bob - death_sink, 0.0),
-        );
-
-        let flash = self.hit_flash;
-        let tint = |base: [f32; 4]| -> [f32; 4] {
-            if !self.alive {
-                [base[0] * 0.45, base[1] * 0.42, base[2] * 0.42, 1.0]
-            } else {
-                lerp_col(base, flash_col, flash)
-            }
-        };
-
-        let uniform_col = tint([0.30, 0.39, 0.23, 1.0]);
-        let helmet_col = tint([0.21, 0.27, 0.17, 1.0]);
-        let trousers_col = tint([0.22, 0.24, 0.19, 1.0]);
-        let skin_arm_col = tint([0.28, 0.36, 0.21, 1.0]);
-        let rifle_col = tint(stats.visual_color);
-
-        let center = root_pos + Vec3::new(0.0, 0.9, 0.0);
-
-        // Torso (mesh is centered at y=0, height ~0.70m, sits atop 0.65m legs)
-        let torso_mat = root
-            * Mat4::from_translation(Vec3::new(0.0, 0.97, 0.0))
-            * Mat4::from_rotation_x(lean)
-            * Mat4::from_scale(Vec3::new(1.02, 1.0, 0.92));
-        submit_part(renderer, MeshId::HumanoidBody, torso_mat, uniform_col, center);
-
-        // Helmeted head (mesh centered at y=0, height ~0.34m)
-        let head_mat = root
-            * Mat4::from_translation(Vec3::new(0.0, 1.50, lean * 0.22))
-            * Mat4::from_rotation_x(lean * 0.3)
-            * Mat4::from_scale(Vec3::splat(1.02));
-        submit_part(renderer, MeshId::HumanoidFace, head_mat, tint(SKIN_COL), center);
-        submit_part(renderer, MeshId::HumanoidHead, head_mat, helmet_col, center);
-
-        // Left & right legs (mesh pivot is at top y=0, extends down to -0.65)
-        let leg_scale = Vec3::new(0.94, 1.0, 0.94);
-        let left_leg = root
-            * Mat4::from_translation(Vec3::new(-0.16, 0.65, 0.0))
-            * Mat4::from_rotation_x(swing)
-            * Mat4::from_scale(leg_scale);
-        let right_leg = root
-            * Mat4::from_translation(Vec3::new(0.16, 0.65, 0.0))
-            * Mat4::from_rotation_x(-swing)
-            * Mat4::from_scale(leg_scale);
-        submit_part(renderer, MeshId::HumanoidLeg, left_leg, trousers_col, center);
-        submit_part(renderer, MeshId::HumanoidLeg, right_leg, trousers_col, center);
-
-        // Arms raised from shoulders aiming the weapon forward along +Z
-        let kick = self.recoil * 0.09;
-        let arm_scale = Vec3::new(0.76, 0.88, 0.76);
-        let right_arm = root
-            * Mat4::from_translation(Vec3::new(0.28, 1.22, 0.02 - kick))
-            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.12)
-            * Mat4::from_scale(arm_scale);
-        let left_arm = root
-            * Mat4::from_translation(Vec3::new(-0.24, 1.20, 0.04 - kick * 0.7))
-            * Mat4::from_rotation_y(0.56)
-            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
-            * Mat4::from_scale(arm_scale);
-        submit_part(renderer, MeshId::HumanoidArm, right_arm, skin_arm_col, center);
-        submit_part(renderer, MeshId::HumanoidArm, left_arm, skin_arm_col, center);
-
-        // Weapon pointing forward along local +Z (origin at pistol grip, muzzle at +0.92 * scale.z)
-        let rifle_mat = root
-            * Mat4::from_translation(Vec3::new(0.24, 1.12, 0.34 - kick))
-            * Mat4::from_scale(weapon_scale);
-        submit_part(renderer, weapon_mesh, rifle_mat, rifle_col, center);
-
-        // Crisp emissive muzzle flash octahedron right at muzzle brake
         if self.muzzle_flash > 0.05 && self.alive {
-            let s = if stats.is_flame {
-                0.24 + self.muzzle_flash * 0.28
+            let (size, color) = if stats.is_flame {
+                (0.16 + self.muzzle_flash * 0.24, [1.0, 0.52, 0.10, 2.8])
             } else {
-                0.18 + self.muzzle_flash * 0.24
+                (0.07 + self.muzzle_flash * if fps { 0.11 } else { 0.20 }, [1.0, 0.85, 0.28, 2.4])
             };
-            let flash_hdr = if stats.is_flame {
-                [1.0, 0.52, 0.10, 2.8]
-            } else {
-                [1.0, 0.85, 0.28, 2.4]
-            };
-            let flash_mat = root
-                * Mat4::from_translation(Vec3::new(
-                    0.24,
-                    1.12 + muzzle_y * weapon_scale.y,
-                    0.34 - kick + muzzle_z * weapon_scale.z,
-                ))
-                * Mat4::from_rotation_z(self.muzzle_flash * 3.1)
-                * Mat4::from_scale(Vec3::new(s, s, s * 1.9));
-            submit_part(renderer, MeshId::Particle, flash_mat, flash_hdr, center);
+            let m = soldier::flash_matrix(weapon_mat, weapon, size, self.muzzle_flash * 3.1);
+            renderer.submit(MeshId::Particle, InstanceRaw { model: m.to_cols_array_2d(), color }, weapon_mat.w_axis.truncate(), 1.6);
         }
     }
-}
-
-/// Linear skin tone for the face mesh (not tinted by uniform colors).
-pub const SKIN_COL: [f32; 4] = [0.62, 0.42, 0.31, 1.0];
-
-#[inline]
-fn submit_part(renderer: &mut Renderer, mesh: MeshId, model: Mat4, color: [f32; 4], center: Vec3) {
-    renderer.submit(
-        mesh,
-        InstanceRaw {
-            model: model.to_cols_array_2d(),
-            color,
-        },
-        center,
-        1.35,
-    );
 }
 
 #[inline]

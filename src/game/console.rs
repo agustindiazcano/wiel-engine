@@ -296,8 +296,9 @@ impl DebugConsole {
             "stats" => {
                 let p = game.player.position;
                 println!(
-                    "[console] stats fps={fps:.1} draw_calls={} instances={} culled={} map={:?} gfx={:?} tod={:?} wave={} zombies={} kills={} allies={} selected={} player=({:.1},{:.1}) hp={:.0} gold={} cinematic={} frozen={}",
+                    "[console] stats fps={fps:.1} draw_calls={} tris={} instances={} culled={} map={:?} gfx={:?} tod={:?} wave={} zombies={} kills={} allies={} selected={} player=({:.1},{:.1}) hp={:.0} gold={} cinematic={} frozen={}",
                     stats.draw_calls,
+                    stats.triangles,
                     stats.total_instances,
                     stats.culled_instances,
                     game.map_id(),

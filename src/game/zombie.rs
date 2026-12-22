@@ -790,7 +790,7 @@ impl ZombieManager {
                 let g = (base_g * mul).clamp(0.0, 255.0).round() as u8;
                 let b = (base_b * mul).clamp(0.0, 255.0).round() as u8;
 
-                // CRITICAL: negative scale triggers 4-legged quadruped sprint posture in xeno.wgsl!
+                // CRITICAL: negative scale triggers 4-legged quadruped sprint posture in anim_xeno.wgsl!
                 let packed_scale = if kind == ZombieKind::Runner {
                     -scale
                 } else {
@@ -804,10 +804,10 @@ impl ZombieManager {
                 renderer.submit_xenomorph(inst, cull_center, cull_radius);
             } else {
                 let (base_r, base_g, base_b) = match self.kind[i] {
-                    ZombieKind::Shambler => (0.35_f32, 0.48_f32, 0.27_f32),
-                    ZombieKind::Warrior => (0.28_f32, 0.34_f32, 0.38_f32),
-                    ZombieKind::Runner => (0.58_f32, 0.28_f32, 0.24_f32),
-                    ZombieKind::Brute => (0.31_f32, 0.21_f32, 0.37_f32),
+                    ZombieKind::Shambler => (0.80_f32, 0.86_f32, 0.70_f32),
+                    ZombieKind::Warrior => (0.62_f32, 0.70_f32, 0.80_f32),
+                    ZombieKind::Runner => (0.95_f32, 0.66_f32, 0.58_f32),
+                    ZombieKind::Brute => (0.66_f32, 0.54_f32, 0.66_f32),
                 };
                 let mul = self.tint_var[i] * fade * 255.0;
                 let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;

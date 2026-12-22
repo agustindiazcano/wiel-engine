@@ -1,43 +1,20 @@
-struct SceneUniform {
-    view_proj: mat4x4<f32>,
-    light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    sun_dir: vec4<f32>,
-    sun_color: vec4<f32>,
-    fog_color: vec4<f32>,
-};
+// Xenomorph skeleton. Part ids (normal.w): 0 torso, 1 head, 2/3 arms, 4/5 legs, 6 tail root,
+// 7 tail tip. Pivots must match mesh/xeno.rs. Negative scale selects the quadruped Runner gait.
 
-@group(0) @binding(0)
-var<uniform> scene: SceneUniform;
-
-struct VertexInput {
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec4<f32>, // xyz = normal, w = part_id / 127.0
-};
-
-struct ZombieInstanceInput {
-    @location(3) pos_scale: vec4<f32>,   // xyz = world base pos, w = signed scale (< 0.0 => quadruped Runner)
+struct CreatureInstance {
+    @location(3) pos_scale: vec4<f32>,   // xyz = world base pos, w = signed scale (< 0 => quadruped Runner)
     @location(4) anim_params: vec3<f32>, // x = yaw (rad), y = walk_phase (rad), z = death_t (0..1)
+    @location(5) inst_color: vec4<f32>,  // rgb = linear tint, a = hit_flash (0..1)
 };
 
-fn rot_x(v: vec3<f32>, angle: f32) -> vec3<f32> {
-    let c = cos(angle);
-    let s = sin(angle);
-    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
-}
+struct Posed {
+    p: vec3<f32>,
+    n: vec3<f32>,
+};
 
-fn rot_y(v: vec3<f32>, angle: f32) -> vec3<f32> {
-    let c = cos(angle);
-    let s = sin(angle);
-    return vec3<f32>(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
-}
-
-@vertex
-fn vs_main(vert: VertexInput, inst: ZombieInstanceInput) -> @builtin(position) vec4<f32> {
+fn animate(vert: VertexInput, inst: CreatureInstance) -> Posed {
     let part = i32(round(vert.normal.w * 127.0));
     let is_quad = inst.pos_scale.w < 0.0;
-    let scale = abs(inst.pos_scale.w);
-    let yaw = inst.anim_params.x;
     let walk_phase = inst.anim_params.y;
     let death_t = inst.anim_params.z;
 
@@ -55,6 +32,7 @@ fn vs_main(vert: VertexInput, inst: ZombieInstanceInput) -> @builtin(position) v
     let body_drop = select(0.0, 0.28, is_quad);
 
     var p = vert.pos;
+    var n = vert.normal.xyz;
 
     if (part == 4 || part == 5) {
         let side = select(-0.16, 0.16, part == 5);
@@ -64,10 +42,14 @@ fn vs_main(vert: VertexInput, inst: ZombieInstanceInput) -> @builtin(position) v
             let gallop_leg = -sin(walk_phase + select(0.0, 0.16, part == 5)) * 0.85 * alive_mult;
             let rel = p - pivot;
             let crouched = vec3<f32>(rel.x, rel.y * 0.72, rel.z);
-            p = pivot + rot_x(crouched, 0.42 + gallop_leg);
+            let angle = 0.42 + gallop_leg;
+            p = pivot + rot_x(crouched, angle);
+            n = rot_x(n, angle);
             p.y = p.y - body_drop + bob * 0.5;
         } else {
-            p = pivot + rot_x(p - pivot, sign_s * swing * 0.62);
+            let angle = sign_s * swing * 0.62;
+            p = pivot + rot_x(p - pivot, angle);
+            n = rot_x(n, angle);
         }
     } else if (part == 2 || part == 3) {
         let side = select(-0.30, 0.30, part == 3);
@@ -75,23 +57,34 @@ fn vs_main(vert: VertexInput, inst: ZombieInstanceInput) -> @builtin(position) v
         let pivot = vec3<f32>(side, 1.32, 0.04);
         if (is_quad) {
             let gallop_arm = sin(walk_phase + 0.6 + select(0.0, 0.15, part == 3)) * 0.75 * alive_mult;
-            p = pivot + rot_x(p - pivot, -lean + gallop_arm);
+            let angle = -lean + gallop_arm;
+            p = pivot + rot_x(p - pivot, angle);
+            n = rot_x(n, angle);
         } else {
-            p = pivot + rot_x(p - pivot, -0.85 + sign_s * swing * 0.35);
+            let angle = -0.85 + sign_s * swing * 0.35;
+            p = pivot + rot_x(p - pivot, angle);
+            n = rot_x(n, angle);
         }
         p = hip_pivot + rot_x(p - hip_pivot, lean);
+        n = rot_x(n, lean);
         p.y = p.y - body_drop + bob;
     } else if (part == 6 || part == 7) {
         let yaw1 = sin(walk_phase * 1.65) * 0.48 * alive_mult;
-        let pitch1 = cos(walk_phase * 1.3) * 0.22 * alive_mult;
+        // Dying: cancel the body fall so the tail drops flat behind the corpse.
+        let pitch1 = cos(walk_phase * 1.3) * 0.22 * alive_mult - death_t * 1.42;
 
         if (part == 7) {
             let yaw2 = sin(walk_phase * 1.65 - 1.1) * 0.72 * alive_mult;
             let pitch2 = cos(walk_phase * 1.3 - 0.8) * 0.35 * alive_mult;
-            p = tail_mid + rot_y(rot_x(p - tail_mid, pitch2), yaw2);
+            let d2 = p - tail_mid;
+            p = tail_mid + rot_y(rot_x(d2, pitch2), yaw2);
+            n = rot_y(rot_x(n, pitch2), yaw2);
         }
 
-        p = tail_root + rot_y(rot_x(p - tail_root, pitch1), yaw1);
+        let d1 = p - tail_root;
+        p = tail_root + rot_y(rot_x(d1, pitch1), yaw1);
+        n = rot_y(rot_x(n, pitch1), yaw1);
+
         let attached_root = hip_pivot + rot_x(tail_root - hip_pivot, lean);
         p = p + (attached_root - tail_root);
         p.y = p.y - body_drop + bob * 0.8;
@@ -99,17 +92,19 @@ fn vs_main(vert: VertexInput, inst: ZombieInstanceInput) -> @builtin(position) v
         if (part == 1) {
             let head_counter = select(-0.14, -0.82, is_quad);
             p = neck_pivot + rot_x(p - neck_pivot, head_counter);
+            n = rot_x(n, head_counter);
         }
         p = hip_pivot + rot_x(p - hip_pivot, lean);
+        n = rot_x(n, lean);
         p.y = p.y - body_drop + bob;
     }
 
     if (is_dying) {
         let fall_pivot = vec3<f32>(0.0, 0.14, 0.0);
-        p = fall_pivot + rot_x(p - fall_pivot, death_t * 1.48);
+        let fall_angle = death_t * 1.48;
+        p = fall_pivot + rot_x(p - fall_pivot, fall_angle);
+        n = rot_x(n, fall_angle);
         p.y = p.y - death_t * 0.05;
     }
-
-    let world_pos = inst.pos_scale.xyz + rot_y(p, yaw) * scale;
-    return scene.light_view_proj * vec4<f32>(world_pos, 1.0);
+    return Posed(p, n);
 }

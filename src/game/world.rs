@@ -3,7 +3,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::engine::math::{Aabb, Transform};
-use crate::engine::mesh::terrain_height;
+use crate::engine::mesh::{grass_cover, terrain_height};
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MapId, MeshId};
@@ -22,6 +22,8 @@ pub struct StaticProp {
 
 pub struct World {
     pub props: Vec<StaticProp>,
+    /// Grass patches (visual only), drawn within a short radius around the camera.
+    grass: Vec<InstanceRaw>,
     pub arena_half_size: f32,
     pub map_id: MapId,
     /// Per-map terrain albedo multiplier (keeps a single shared terrain mesh / VBO).
@@ -99,7 +101,7 @@ impl World {
             let barrel_pos = corner - dir * 2.1 + right * (if corner.x > 0.0 { 1.3 } else { -1.3 });
             push_prop(
                 &mut props,
-                MeshId::Cylinder,
+                MeshId::Barrel,
                 barrel_pos,
                 0.0,
                 Vec3::new(0.68, 1.02, 0.68),
@@ -122,7 +124,7 @@ impl World {
         );
         push_prop(
             &mut props,
-            MeshId::Cylinder,
+            MeshId::Barrel,
             Vec2::new(4.2, 2.4),
             0.0,
             Vec3::new(0.66, 0.98, 0.66),
@@ -223,7 +225,7 @@ impl World {
                 };
                 push_prop(
                     &mut props,
-                    MeshId::Cylinder,
+                    MeshId::Barrel,
                     center + b_off,
                     0.0,
                     Vec3::new(0.68, 1.0, 0.68),
@@ -315,12 +317,12 @@ impl World {
             Vec2::new(36.0, -4.0),
             Vec2::new(-37.0, 6.0),
         ];
-        for p in landmark_trees {
+        for (k, p) in landmark_trees.into_iter().enumerate() {
             let sxz = rng.gen_range(1.0..1.3);
             let sy = rng.gen_range(1.1..1.45);
             push_prop(
                 &mut props,
-                MeshId::Tree,
+                if k % 2 == 0 { MeshId::DeadTree } else { MeshId::Tree },
                 p,
                 rng.gen_range(0.0..std::f32::consts::TAU),
                 Vec3::new(sxz, sy, sxz),
@@ -332,10 +334,11 @@ impl World {
 
         // ------------------------------------------------------------------
         // 6. Points of interest: farmhouse ruins, watchtower, burned truck,
-        //    fuel depot and barbed-wire lines (all reuse existing meshes => 0 new draw calls
-        //    beyond instancing; colliders are folded into the same static CSR grid).
+        //    fuel depot and barbed-wire lines (colliders are folded into
+        //    the same static CSR grid).
         // ------------------------------------------------------------------
         add_earth_landmarks(&mut props, &mut rng);
+        add_earth_dressing(&mut props);
 
         Self::finalize(props, arena_half_size, MapId::EarthOutpost, [1.0, 1.0, 1.0, 1.0])
     }
@@ -397,7 +400,7 @@ impl World {
         }
         push_prop(
             &mut props,
-            MeshId::Cylinder,
+            MeshId::Barrel,
             DROPSHIP_PAD + Vec2::new(5.8, 5.0),
             0.0,
             Vec3::new(0.68, 1.0, 0.68),
@@ -424,13 +427,13 @@ impl World {
                 p,
                 rng.gen_range(0.0..tau),
                 Vec3::new(s, sy, s),
-                [0.48 * tint, 0.58 * tint, 0.58 * tint, 1.0],
+                [0.52 * tint, 0.62 * tint, 0.60 * tint, 1.0],
                 Some(Vec3::new(1.9 * s, 7.0 * sy, 1.9 * s)),
                 true,
             );
         }
 
-        // 4. Resin walls (reuse the ruin-wall silhouette, tinted wet obsidian-teal).
+        // 4. Secreted resin barricades.
         for i in 0..9 {
             let base_angle = (i as f32 / 9.0) * tau + 0.35;
             let dist = rng.gen_range(22.0..34.0);
@@ -443,11 +446,11 @@ impl World {
             let sy = rng.gen_range(1.0..1.4);
             push_prop(
                 &mut props,
-                MeshId::RuinWall,
+                MeshId::ResinWall,
                 p,
                 yaw,
                 Vec3::new(sx, sy, 1.0),
-                [0.46, 0.56, 0.58, 1.0],
+                [0.52, 0.62, 0.62, 1.0],
                 Some(Vec3::new(4.0 * sx, 2.4 * sy, 0.72)),
                 true,
             );
@@ -499,7 +502,7 @@ impl World {
                 p,
                 rng.gen_range(0.0..tau),
                 Vec3::new(s, sy, s),
-                [0.40 * tint, 0.50 * tint, 0.52 * tint, 1.0],
+                [0.44 * tint, 0.55 * tint, 0.56 * tint, 1.0],
                 collider,
                 collider.is_some(),
             );
@@ -516,12 +519,13 @@ impl World {
                 p,
                 rng.gen_range(0.0..tau),
                 Vec3::new(s, sy, s),
-                [0.32, 0.42, 0.45, 1.0],
+                [0.38, 0.50, 0.54, 1.0],
                 None,
                 false,
             );
         }
 
+        add_hive_dressing(&mut props);
         Self::finalize(props, arena_half_size, MapId::AlienHive, [1.0, 1.0, 1.0, 1.0])
     }
 
@@ -544,8 +548,10 @@ impl World {
         }
         collider_grid.finalize();
 
+        let grass = if map_id == MapId::EarthOutpost { scatter_grass(&props) } else { Vec::new() };
         Self {
             props,
+            grass,
             arena_half_size,
             map_id,
             terrain_tint,
@@ -606,12 +612,35 @@ impl World {
         };
         renderer.submit_uncullable(terrain, identity);
 
+        let eye = renderer.camera_pos();
+        let tree_lod = renderer.by_mode([26.0, 42.0]);
+        let grass_dist = renderer.by_mode([34.0, 52.0]);
         for prop in &self.props {
             // The dropship is drawn by the landing cinematic (it may still be airborne).
             if prop.mesh == MeshId::Dropship || prop.transform.scale == Vec3::ZERO {
                 continue;
             }
-            renderer.submit(prop.mesh, prop.instance, prop.center, prop.radius);
+            let far = |d: f32| prop.center.distance_squared(eye) > d * d;
+            let mesh = match prop.mesh {
+                MeshId::Tree if far(tree_lod) => MeshId::TreeLod,
+                m => m,
+            };
+            renderer.submit(mesh, prop.instance, prop.center, prop.radius);
+        }
+
+        // Grass shrinks into the ground over the last 30% of its radius instead of popping.
+        for g in &self.grass {
+            let c = Vec3::new(g.model[3][0], g.model[3][1], g.model[3][2]);
+            let d2 = c.distance_squared(eye);
+            if d2 > grass_dist * grass_dist {
+                continue;
+            }
+            let k = ((1.0 - d2.sqrt() / grass_dist) / 0.3).min(1.0);
+            let mut inst = *g;
+            for v in &mut inst.model[1] {
+                *v *= k;
+            }
+            renderer.submit(MeshId::GrassPatch, inst, c, 1.9);
         }
     }
 }
@@ -629,7 +658,7 @@ fn push_prop(
 ) {
     let base_y = terrain_height(xz.x, xz.y);
     let y = match mesh {
-        MeshId::Cylinder | MeshId::Box => base_y + 0.5 * scale.y,
+        MeshId::Barrel | MeshId::Cylinder | MeshId::Box => base_y + 0.5 * scale.y,
         _ => base_y,
     };
     let pos = Vec3::new(xz.x, y, xz.y);
@@ -646,8 +675,8 @@ fn push_prop(
     };
 
     let (center, radius, collider) = match mesh {
-        MeshId::Tree | MeshId::AlienHiveSpire => {
-            let h = if mesh == MeshId::Tree { 5.5 } else { 7.0 } * scale.y;
+        MeshId::Tree | MeshId::DeadTree | MeshId::AlienHiveSpire => {
+            let h = if mesh == MeshId::AlienHiveSpire { 7.0 } else { 5.5 } * scale.y;
             let r = 2.6 * scale.x.max(scale.z).max(h * 0.52);
             let col = local_box_size.map(|sz| Aabb {
                 min: Vec3::new(xz.x - sz.x * 0.5, base_y, xz.y - sz.z * 0.5),
@@ -726,7 +755,7 @@ fn add_earth_landmarks(props: &mut Vec<StaticProp>, rng: &mut StdRng) {
             (-right * 3.2, yaw + std::f32::consts::FRAC_PI_2, if k == 1 { 0.55 } else { 1.0 }),
         ];
         for (off, wyaw, sx) in walls {
-            push_prop(props, MeshId::RuinWall, c + off, wyaw, Vec3::new(1.6 * sx, 1.15, 1.0), col, Some(Vec3::new(6.4 * sx, 2.76, 0.72)), true);
+            push_prop(props, MeshId::HouseWall, c + off, wyaw, Vec3::new(1.6 * sx, 1.15, 1.0), col, Some(Vec3::new(6.4 * sx, 2.76, 0.72)), true);
         }
         // Collapsed roof slab leaning into the interior + rubble
         let base = terrain_height(c.x, c.y);
@@ -742,80 +771,158 @@ fn add_earth_landmarks(props: &mut Vec<StaticProp>, rng: &mut StdRng) {
             let off = Vec2::new(rng.gen_range(-2.2..2.2), rng.gen_range(-2.2..2.2));
             let p = c + off;
             let s = rng.gen_range(0.3..0.6);
-            push_visual(
-                props,
-                MeshId::Box,
-                Vec3::new(p.x, terrain_height(p.x, p.y) + s * 0.4, p.y),
-                Quat::from_euler(glam::EulerRot::YXZ, rng.gen_range(0.0..tau), rng.gen_range(-0.4..0.4), rng.gen_range(-0.4..0.4)),
-                Vec3::splat(s),
-                [0.62, 0.60, 0.56, 1.0],
-            );
+            let tilt = Quat::from_euler(glam::EulerRot::YXZ, rng.gen_range(0.0..tau), rng.gen_range(-0.4..0.4) * 0.2, rng.gen_range(-0.4..0.4) * 0.2);
+            push_visual(props, MeshId::Rubble, Vec3::new(p.x, terrain_height(p.x, p.y), p.y), tilt, Vec3::splat(s * 1.6), [1.0; 4]);
         }
     }
 
     // Wooden watchtower overlooking the outpost
     let tower = Vec2::new(-15.0, 13.0);
-    let tb = terrain_height(tower.x, tower.y);
-    let wood = [0.40, 0.28, 0.18, 1.0];
+    push_visual(props, MeshId::Watchtower, Vec3::new(tower.x, terrain_height(tower.x, tower.y), tower.y), Quat::IDENTITY, Vec3::ONE, [1.0; 4]);
+    if let Some(p) = props.last_mut() {
+        p.center.y += 3.6;
+        p.radius = 4.8;
+    }
+    // Invisible (zero-scale) leg colliders
     for (dx, dz) in [(-1.1_f32, -1.1_f32), (1.1, -1.1), (-1.1, 1.1), (1.1, 1.1)] {
-        let p = tower + Vec2::new(dx, dz);
-        push_prop(props, MeshId::Cylinder, p, 0.0, Vec3::new(0.22, 5.0, 0.22), wood, Some(Vec3::new(0.25, 5.0, 0.25)), false);
-    }
-    push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 4.6, tower.y), Quat::IDENTITY, Vec3::new(3.0, 0.2, 3.0), wood);
-    for (dx, dz, sx, sz) in [(0.0_f32, 1.45_f32, 3.0_f32, 0.1_f32), (0.0, -1.45, 3.0, 0.1), (1.45, 0.0, 0.1, 3.0), (-1.45, 0.0, 0.1, 3.0)] {
-        push_visual(props, MeshId::Box, Vec3::new(tower.x + dx, tb + 5.15, tower.y + dz), Quat::IDENTITY, Vec3::new(sx, 0.9, sz), wood);
-    }
-    push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 6.9, tower.y), Quat::from_rotation_y(0.785), Vec3::new(3.0, 0.15, 3.0), [0.30, 0.22, 0.15, 1.0]);
-    // Ladder
-    for k in 0..9 {
-        push_visual(props, MeshId::Box, Vec3::new(tower.x, tb + 0.4 + k as f32 * 0.5, tower.y + 1.6), Quat::IDENTITY, Vec3::new(0.7, 0.06, 0.06), wood);
+        push_prop(props, MeshId::Box, tower + Vec2::new(dx, dz), 0.0, Vec3::ZERO, [1.0; 4], Some(Vec3::new(0.25, 5.0, 0.25)), false);
     }
 
     // Burned-out truck on the main road
     let truck = Vec2::new(14.0, -21.0);
     let tyaw = 0.35_f32;
-    let trot = Quat::from_rotation_y(tyaw);
-    let tby = terrain_height(truck.x, truck.y);
-    let tp = |l: Vec3| Vec3::new(truck.x, tby, truck.y) + trot * l;
-    let burnt = [0.16, 0.14, 0.13, 1.0];
-    let rust = [0.36, 0.20, 0.12, 1.0];
-    push_prop(props, MeshId::Box, truck, tyaw, Vec3::new(2.3, 0.5, 6.0), burnt, Some(Vec3::new(2.3, 2.8, 6.0)), true);
-    push_visual(props, MeshId::Box, tp(Vec3::new(0.0, 1.55, 2.0)), trot, Vec3::new(2.2, 1.5, 1.8), rust); // cab
-    push_visual(props, MeshId::Box, tp(Vec3::new(0.0, 1.35, -1.0)), trot * Quat::from_rotation_x(0.05), Vec3::new(2.3, 1.1, 3.8), burnt); // cargo bed
-    for (wx, wz) in [(-1.15_f32, 2.0_f32), (1.15, 2.0), (-1.15, -1.8), (1.15, -1.8)] {
-        push_visual(props, MeshId::Box, tp(Vec3::new(wx, 0.45, wz)), trot, Vec3::new(0.35, 0.9, 0.9), [0.08, 0.08, 0.08, 1.0]);
-    }
+    // Supply crates scattered earlier must not clip into the wreck
+    props.retain(|p| p.mesh != MeshId::Crate || Vec2::new(p.center.x, p.center.z).distance(truck) > 4.0);
+    push_prop(props, MeshId::Truck, truck, tyaw, Vec3::ONE, [1.0; 4], Some(Vec3::new(2.3, 2.8, 6.0)), true);
 
     // Fuel depot: barrel cluster + jerry cans behind sandbags
     let depot = Vec2::new(-31.0, -9.0);
     for i in 0..9 {
         let off = Vec2::new((i % 3) as f32 * 0.8 - 0.8, (i / 3) as f32 * 0.8 - 0.8);
         let col = if i % 4 == 0 { [0.55, 0.15, 0.10, 1.0] } else { [0.22, 0.30, 0.18, 1.0] };
-        push_prop(props, MeshId::Cylinder, depot + off, 0.0, Vec3::new(0.66, 1.0, 0.66), col, Some(Vec3::new(0.66, 1.0, 0.66)), true);
+        push_prop(props, MeshId::Barrel, depot + off, 0.0, Vec3::new(0.66, 1.0, 0.66), col, Some(Vec3::new(0.66, 1.0, 0.66)), true);
     }
     for (off, y) in [(Vec2::new(0.0, 2.3), 0.0_f32), (Vec2::new(2.3, 0.0), 1.57)] {
         push_prop(props, MeshId::Sandbag, depot + off, y, Vec3::ONE, [1.0, 0.97, 0.92, 1.0], Some(Vec3::new(2.3, 1.0, 0.82)), false);
     }
 
-    // Barbed-wire fence lines (posts + strands) funnelling the northern approaches
-    let steel = [0.30, 0.30, 0.31, 1.0];
+    // Barbed-wire fence lines funnelling the northern approaches
     for (start, end) in [(Vec2::new(-10.0, 30.0), Vec2::new(6.0, 33.0)), (Vec2::new(30.0, 6.0), Vec2::new(33.0, -8.0))] {
         let d = end - start;
         let len = d.length();
         let dir = d / len;
         let fyaw = dir.x.atan2(dir.y);
         let posts = (len / 2.5) as i32;
-        for k in 0..=posts {
-            let p = start + dir * (k as f32 * len / posts as f32);
-            let py = terrain_height(p.x, p.y);
-            push_visual(props, MeshId::Box, Vec3::new(p.x, py + 0.6, p.y), Quat::from_rotation_y(fyaw), Vec3::new(0.08, 1.2, 0.08), [0.36, 0.26, 0.16, 1.0]);
+        for k in 0..posts {
+            let p = start + dir * ((k as f32 + 0.5) * len / posts as f32);
+            let ground = Vec3::new(p.x, terrain_height(p.x, p.y), p.y);
+            push_visual(props, MeshId::BarbedWire, ground, Quat::from_rotation_y(fyaw), Vec3::new(1.0, 1.0, len / posts as f32 / 2.5), [1.0; 4]);
         }
         let mid = start + d * 0.5;
-        let my = terrain_height(mid.x, mid.y);
-        for h in [0.35_f32, 0.75, 1.1] {
-            push_visual(props, MeshId::Box, Vec3::new(mid.x, my + h, mid.y), Quat::from_rotation_y(fyaw), Vec3::new(0.02, 0.02, len), steel);
-        }
         // Invisible (zero-scale) collider: fence blocks movement but not bullets
-        push_prop(props, MeshId::Box, mid, fyaw, Vec3::ZERO, steel, Some(Vec3::new(0.3, 1.2, len)), false);
+        push_prop(props, MeshId::Box, mid, fyaw, Vec3::ZERO, [1.0; 4], Some(Vec3::new(0.3, 1.2, len)), false);
+    }
+}
+
+/// Rotation that stands a prop on the local terrain slope with the given heading.
+fn on_slope(p: Vec2, yaw: f32) -> (Vec3, Quat) {
+    let h = |dx: f32, dz: f32| terrain_height(p.x + dx, p.y + dz);
+    let n = Vec3::new(h(-0.8, 0.0) - h(0.8, 0.0), 1.6, h(0.0, -0.8) - h(0.0, 0.8)).normalize();
+    (Vec3::new(p.x, h(0.0, 0.0), p.y), Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(yaw))
+}
+
+/// Projects a direction onto the square arena limit (52 m half size) plus a 1 m margin.
+fn past_rim(p: Vec2) -> Vec2 {
+    p * (53.0 / p.abs().max_element().max(1e-3))
+}
+
+/// Jittered-grid grass where the terrain painter also shows meadow, skipping prop footprints.
+fn scatter_grass(props: &[StaticProp]) -> Vec<InstanceRaw> {
+    let mut rng = StdRng::seed_from_u64(0x6EA5_5EED);
+    let mut out = Vec::with_capacity(1400);
+    let step = 1.9_f32;
+    let n = (54.0 / step) as i32;
+    for gx in -n..=n {
+        for gz in -n..=n {
+            let p = Vec2::new(gx as f32 + rng.gen_range(-0.45..0.45), gz as f32 + rng.gen_range(-0.45..0.45)) * step;
+            let (yaw, s, dry) = (rng.gen_range(0.0..std::f32::consts::TAU), rng.gen_range(0.75..1.25), rng.gen_range(0.82..1.12));
+            let cover = grass_cover(p.x, p.y);
+            if cover < 0.35 {
+                continue;
+            }
+            let blocked = props.iter().any(|q| {
+                q.collider.is_some_and(|c| {
+                    p.x > c.min.x - 0.7 && p.x < c.max.x + 0.7 && p.y > c.min.z - 0.7 && p.y < c.max.z + 0.7
+                })
+            });
+            if blocked {
+                continue;
+            }
+            let (pos, rot) = on_slope(p, yaw);
+            let model = glam::Mat4::from_scale_rotation_translation(Vec3::new(s, s * (0.55 + 0.6 * cover), s), rot, pos);
+            out.push(InstanceRaw { model: model.to_cols_array_2d(), color: [dry * 1.03, dry, dry * 0.92, 1.0] });
+        }
+    }
+    out
+}
+
+/// Visual-only debris and rocks. Uses its own RNG so gameplay layout stays bit-identical.
+fn add_earth_dressing(props: &mut Vec<StaticProp>) {
+    let tau = std::f32::consts::TAU;
+    let mut rng = StdRng::seed_from_u64(0x0DEB_1215);
+    // Rubble spilled at the foot of every ruined wall
+    let walls: Vec<(Vec3, Quat)> = props.iter().filter(|p| p.mesh == MeshId::RuinWall).map(|p| (p.transform.position, p.transform.rotation)).collect();
+    for (pos, rot) in walls {
+        let side = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
+        let o = pos + rot * Vec3::new(rng.gen_range(-1.6..1.6), 0.0, side * 0.55);
+        let (g, q) = on_slope(Vec2::new(o.x, o.z), rng.gen_range(0.0..tau));
+        push_visual(props, MeshId::Rubble, g, q, Vec3::splat(rng.gen_range(0.45..0.75)), [1.0; 4]);
+    }
+    for i in 0..70 {
+        let (a, r) = (rng.gen_range(0.0..tau), rng.gen_range(14.0..54.0_f32));
+        let p = Vec2::new(a.cos(), a.sin()) * r;
+        // Ankle-high stones inside the arena; boulders only past the playable edge
+        let s = if i % 4 == 0 { rng.gen_range(0.8..1.6) } else { rng.gen_range(0.10..0.28) };
+        let p = if s > 0.5 { past_rim(p) * rng.gen_range(1.02..1.15) } else { p };
+        let (g, q) = on_slope(p, rng.gen_range(0.0..tau));
+        let k = rng.gen_range(0.8..1.1);
+        push_visual(props, MeshId::Rock, g, q, Vec3::new(s, s * rng.gen_range(0.7..1.1), s), [k, k * 0.96, k * 0.88, 1.0]);
+    }
+}
+
+/// Visual-only hive growth: resin roots, basalt boulders and vaulted arches at the arena rim.
+fn add_hive_dressing(props: &mut Vec<StaticProp>) {
+    let tau = std::f32::consts::TAU;
+    let mut rng = StdRng::seed_from_u64(0x0A11_E4D0);
+    for i in 0..58 {
+        let a = i as f32 / 58.0 * tau + rng.gen_range(-0.2..0.2);
+        let p = Vec2::new(a.cos(), a.sin()) * rng.gen_range(19.0..50.0_f32);
+        let (g, q) = on_slope(p, rng.gen_range(0.0..tau));
+        let s = rng.gen_range(0.8..1.7);
+        if (p - DROPSHIP_PAD).length() > 11.0 {
+            push_visual(props, MeshId::HiveTendrils, g, q, Vec3::new(s, s * 0.9, s), [0.44, 0.54, 0.54, 1.0]);
+            if let Some(p) = props.last_mut() {
+                p.radius = 3.4 * s;
+            }
+        }
+    }
+    for i in 0..90 {
+        let p = Vec2::from_angle(rng.gen_range(0.0..tau)) * rng.gen_range(11.0..52.0_f32);
+        let s = if i % 5 == 0 { rng.gen_range(1.0..2.2) } else { rng.gen_range(0.10..0.32) };
+        let p = if s > 0.5 { past_rim(p) * rng.gen_range(1.02..1.15) } else { p };
+        let (g, q) = on_slope(p, rng.gen_range(0.0..tau));
+        push_visual(props, MeshId::Rock, g, q, Vec3::new(s, s * rng.gen_range(0.7..1.3), s), [0.55, 0.57, 0.62, 1.0]);
+    }
+    // Arches stand just past the square arena limit, so nobody can walk through their legs.
+    for i in 0..9 {
+        let a = i as f32 / 9.0 * tau + 0.2;
+        let p = past_rim(Vec2::from_angle(a)) * 1.04;
+        let ground = Vec3::new(p.x, terrain_height(p.x, p.y), p.y);
+        let s = rng.gen_range(1.1..1.6);
+        push_visual(props, MeshId::HiveArch, ground, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2 - a), Vec3::splat(s), [0.46, 0.57, 0.58, 1.0]);
+        if let Some(p) = props.last_mut() {
+            p.center.y += 2.5 * s;
+            p.radius = 5.2 * s;
+        }
     }
 }

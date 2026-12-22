@@ -5,6 +5,8 @@ use crate::engine::camera::TacticalCamera;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
+use crate::game::soldier::{self, SoldierPose};
+use crate::game::weapons::WeaponKind;
 use crate::game::world::World;
 use crate::game::zombie::ZombieManager;
 
@@ -412,9 +414,9 @@ impl AllyManager {
 
                     let angle_err = angle_diff(ally.yaw, target_yaw).abs();
                     if ally.fire_cooldown <= 0.0 && angle_err < 0.45 {
-                        let fwd = ally.forward_xz();
-                        let right = Vec2::new(fwd.y, -fwd.x);
-                        let muzzle_xz = ally.pos + fwd * 1.18 + right * 0.24;
+                        let ground = Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y), ally.pos.y);
+                        let muzzle_world = soldier::muzzle_world(ground, ally.yaw, WeaponKind::AssaultRifle);
+                        let muzzle_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
 
                         // Rough line-of-sight check so allies don't fire straight into walls.
                         let los_origin = if dist_sq < 1.8 { ally.pos } else { muzzle_xz };
@@ -427,8 +429,6 @@ impl AllyManager {
                             let spread = rng.gen_range(-0.025..0.025);
                             let shot_yaw = ally.yaw + spread;
                             let dir_xz = Vec2::new(shot_yaw.sin(), shot_yaw.cos()).normalize();
-                            let ground_y = terrain_height(ally.pos.x, ally.pos.y);
-                            let muzzle_world = Vec3::new(muzzle_xz.x, ground_y + 1.15, muzzle_xz.y);
                             let end_xz = muzzle_xz + dir_xz * ALLY_SHOT_RANGE;
 
                             out_shots.push(AllyShot {
@@ -467,120 +467,54 @@ impl AllyManager {
         }
     }
 
-    /// Renders articulated friendly soldiers with distinctive blue-steel helmets and olive-blue vests.
+    /// Renders articulated friendly soldiers with blue-gray fatigues.
     pub fn render(&self, renderer: &mut Renderer) {
         let flash_col = [1.60, 0.35, 0.25, 1.0];
 
         for (i, ally) in self.allies.iter().enumerate() {
-            let base_y = terrain_height(ally.pos.x, ally.pos.y);
-            let root_pos = Vec3::new(ally.pos.x, base_y, ally.pos.y);
-            let yaw_rot = Quat::from_rotation_y(ally.yaw);
-
+            let ground = Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y), ally.pos.y);
             let vel = self.velocities.get(i).copied().unwrap_or(Vec2::ZERO);
-            let speed = vel.length();
-            let stride = (speed / ALLY_WALK_SPEED).clamp(0.0, 1.25);
-            let swing = ally.walk_phase.sin() * 0.62 * stride;
-            let bob = (ally.walk_phase * 2.0).abs().sin() * 0.05 * stride;
-            let lean = 0.08 * stride;
-
-            let root = Mat4::from_rotation_translation(yaw_rot, root_pos + Vec3::new(0.0, bob, 0.0));
-            let flash = ally.hit_flash;
-
-            // Distinctive friendly palette: blue-steel helmet & olive-blue tactical vest.
-            let vest_col = lerp_col([0.21, 0.36, 0.44, 1.0], flash_col, flash);
-            let helmet_col = lerp_col([0.16, 0.34, 0.58, 1.0], flash_col, flash);
-            let trousers_col = lerp_col([0.17, 0.22, 0.29, 1.0], flash_col, flash);
-            let arm_col = lerp_col([0.24, 0.35, 0.40, 1.0], flash_col, flash);
-            let rifle_col = lerp_col([0.92, 0.96, 1.0, 1.0], flash_col, flash);
-
-            let center = root_pos + Vec3::new(0.0, 0.9, 0.0);
+            let stride = (vel.length() / ALLY_WALK_SPEED).clamp(0.0, 1.25);
+            let recoil = (ally.muzzle_timer / ALLY_MUZZLE_FLASH_DUR).clamp(0.0, 1.0);
 
             // Crisp glowing RTS selection ring under selected soldiers
             if ally.selected {
                 let ring_mat = Mat4::from_scale_rotation_translation(
                     Vec3::new(0.95, 0.04, 0.95),
                     Quat::IDENTITY,
-                    root_pos + Vec3::new(0.0, 0.04, 0.0),
+                    ground + Vec3::new(0.0, 0.04, 0.0),
                 );
                 submit_part(
                     renderer,
                     MeshId::Cylinder,
                     ring_mat,
                     [0.15, 1.3, 0.35, 1.8],
-                    center,
+                    ground,
                 );
             }
 
-            // Torso
-            let torso_mat = root
-                * Mat4::from_translation(Vec3::new(0.0, 0.97, 0.0))
-                * Mat4::from_rotation_x(lean)
-                * Mat4::from_scale(Vec3::new(1.0, 1.0, 0.91));
-            submit_part(renderer, MeshId::HumanoidBody, torso_mat, vest_col, center);
-
-            // Blue-steel helmeted head
-            let head_mat = root
-                * Mat4::from_translation(Vec3::new(0.0, 1.50, lean * 0.22))
-                * Mat4::from_rotation_x(lean * 0.3)
-                * Mat4::from_scale(Vec3::splat(1.02));
-            submit_part(
+            let weapon = WeaponKind::AssaultRifle;
+            let weapon_mat = soldier::submit_soldier(
                 renderer,
-                MeshId::HumanoidFace,
-                head_mat,
-                lerp_col(crate::game::player::SKIN_COL, flash_col, flash),
-                center,
+                &SoldierPose {
+                    ground,
+                    yaw: ally.yaw,
+                    stride,
+                    phase: ally.walk_phase,
+                    move_angle: vel.x.atan2(vel.y) - ally.yaw,
+                    lean: 0.09 * stride,
+                    recoil,
+                    reload: 0.0,
+                    death: 0.0,
+                    weapon,
+                    // Blue-gray fatigues tell the squad apart from the player.
+                    tint: lerp_col([0.72, 0.92, 1.18, 1.0], flash_col, ally.hit_flash),
+                },
             );
-            submit_part(renderer, MeshId::HumanoidHead, head_mat, helmet_col, center);
 
-            // Legs
-            let leg_scale = Vec3::new(0.93, 1.0, 0.93);
-            let left_leg = root
-                * Mat4::from_translation(Vec3::new(-0.16, 0.65, 0.0))
-                * Mat4::from_rotation_x(swing)
-                * Mat4::from_scale(leg_scale);
-            let right_leg = root
-                * Mat4::from_translation(Vec3::new(0.16, 0.65, 0.0))
-                * Mat4::from_rotation_x(-swing)
-                * Mat4::from_scale(leg_scale);
-            submit_part(renderer, MeshId::HumanoidLeg, left_leg, trousers_col, center);
-            submit_part(renderer, MeshId::HumanoidLeg, right_leg, trousers_col, center);
-
-            // Arms aiming rifle forward along +Z
-            let recoil = (ally.muzzle_timer / ALLY_MUZZLE_FLASH_DUR).clamp(0.0, 1.0);
-            let kick = recoil * 0.08;
-            let arm_scale = Vec3::new(0.75, 0.87, 0.75);
-            let right_arm = root
-                * Mat4::from_translation(Vec3::new(0.28, 1.22, 0.02 - kick))
-                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.12)
-                * Mat4::from_scale(arm_scale);
-            let left_arm = root
-                * Mat4::from_translation(Vec3::new(-0.24, 1.20, 0.04 - kick * 0.7))
-                * Mat4::from_rotation_y(0.56)
-                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2 + 0.18)
-                * Mat4::from_scale(arm_scale);
-            submit_part(renderer, MeshId::HumanoidArm, right_arm, arm_col, center);
-            submit_part(renderer, MeshId::HumanoidArm, left_arm, arm_col, center);
-
-            // Service rifle
-            let rifle_mat = root
-                * Mat4::from_translation(Vec3::new(0.24, 1.12, 0.34 - kick))
-                * Mat4::from_scale(Vec3::new(0.98, 0.98, 1.0));
-            submit_part(renderer, MeshId::WeaponRifle, rifle_mat, rifle_col, center);
-
-            // Emissive muzzle flash
             if ally.muzzle_timer > 0.0 {
-                let s = 0.15 + recoil * 0.22;
-                let flash_mat = root
-                    * Mat4::from_translation(Vec3::new(0.24, 1.18, 1.30))
-                    * Mat4::from_rotation_z(recoil * 3.1)
-                    * Mat4::from_scale(Vec3::new(s, s, s * 1.8));
-                submit_part(
-                    renderer,
-                    MeshId::Particle,
-                    flash_mat,
-                    [1.0, 0.86, 0.32, 2.3],
-                    center,
-                );
+                let m = soldier::flash_matrix(weapon_mat, weapon, 0.08 + recoil * 0.18, recoil * 3.1);
+                submit_part(renderer, MeshId::Particle, m, [1.0, 0.86, 0.32, 2.3], ground);
             }
         }
     }

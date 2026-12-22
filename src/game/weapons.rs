@@ -50,14 +50,25 @@ impl WeaponKind {
         }
     }
 
-    /// Muzzle position in weapon-local space (grip at origin, barrel along +Z).
+    /// Muzzle `[y, z]` in weapon-local space (grip at origin, barrel along +Z).
     pub fn muzzle_local(self) -> [f32; 2] {
         match self {
-            Self::Pistol => [0.035, 0.21],
-            Self::Smg => [0.05, 0.47],
-            Self::AssaultRifle => [0.065, 0.93],
-            Self::Flamethrower => [0.03, 0.82],
-            Self::M249 => [0.05, 1.03],
+            Self::Pistol => [0.035, 0.17],
+            Self::Smg => [0.05, 0.46],
+            Self::AssaultRifle => [0.065, 0.62],
+            Self::Flamethrower => [0.03, 0.80],
+            Self::M249 => [0.05, 0.78],
+        }
+    }
+
+    /// Where the support palm touches the weapon.
+    pub fn support_local(self) -> [f32; 3] {
+        match self {
+            Self::Pistol => [0.022, -0.060, 0.0],
+            Self::Smg => [0.0, 0.020, 0.21],
+            Self::AssaultRifle => [0.0, 0.035, 0.25],
+            Self::Flamethrower => [0.0, -0.040, 0.30],
+            Self::M249 => [0.0, 0.010, 0.28],
         }
     }
 

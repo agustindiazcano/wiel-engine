@@ -21,17 +21,20 @@ src/
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
-│   ├── mesh.rs              # Mallas procedurales: terrenos, soldado por partes, 5 armas, xenomorfo, dropship, colmena
+│   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
+│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
+│   │                        #   soldier, weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
-│   ├── textures.rs          # Texturas PBR procedurales (Texture2DArray + mipmaps CPU)
+│   ├── textures.rs          # 15 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
 │   └── shaders/
-│       ├── shadow.wgsl      # Depth pass instanciado (shadow map 1024x1024)
-│       ├── main.wgsl        # Iluminación direccional + PCF 3x3 (early-out) + hemisférica + niebla + ACES
-│       ├── photoreal.wgsl   # PBR GGX + POM + PCF Poisson 25 (early-out), UV en espacio de objeto
-│       ├── xeno*.wgsl       # Xenomorfo animado en GPU (cola, cuadrúpedo con escala negativa)
-│       ├── zombie*.wgsl     # Zombie animado en GPU
-│       └── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
+│       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
+│       ├── vs_static.wgsl   # Vértices estáticos instanciados + sombra (viento en follaje)
+│       ├── creature_vs.wgsl # Vértices de criaturas; usa animate() de anim_zombie.wgsl / anim_xeno.wgsl
+│       ├── fs_toaster.wgsl  # 1 fetch de textura + PCF 3x3 (early-out) + hemisférica + niebla + ACES
+│       ├── fs_photoreal.wgsl# PBR GGX + POM + PCF Poisson 25 (early-out)
+│       ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
+│       ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/
     ├── mod.rs               # Orquestación de juego, controles y loop
@@ -40,7 +43,8 @@ src/
     ├── console.rs           # Consola sandbox para agentes (scripts / stdin / capturas / bench)
     ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
     ├── weapons.rs / shop.rs / menu.rs
-    ├── player.rs            # Soldado articulado, movimiento WASD, apuntado, disparo, dash
+    ├── soldier.rs           # Pose de marine compartida (IK de brazos, pies al suelo) + brazos FPS
+    ├── player.rs            # Movimiento WASD, apuntado, disparo, dash
     ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
     └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
 docs/
@@ -56,8 +60,14 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
+- `stats` informa también `tris` (triángulos de los pases principal y de sombra).
 - Flujo recomendado: tocar shaders/mallas → `cargo build --release` → correr el tour → mirar los PNG en `sandbox/out/` (ignorado por git).
 - `bench` separa `cpu_update_ms`, `cpu_render_submit_ms` y `swapchain_wait_ms` (back-pressure de GPU): si domina este último, el cuello es la GPU.
+
+## Reglas para Modelos y Materiales
+- Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
+- Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl`; `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
+- Una malla nueva recibe LOD lejano y de sombra automáticos (`mesh/lod.rs`). Si es muy fina, agregarla a `keeps_full_detail`.
 
 ## Principios de Ingeniería y Performance ("Lenguaje Máquina")
 Todo agente o desarrollador que trabaje en este repo debe respetar estas reglas:

@@ -1,0 +1,141 @@
+//! Battlefield terrain: height function shared with gameplay, and the two painted ground meshes.
+
+use glam::Vec3;
+
+use super::builder::*;
+use crate::engine::types::*;
+
+/// Deterministic, smooth low-amplitude battlefield terrain height function.
+/// Nearly flat (`~0.0`) inside radius 16m around the origin so the central combat
+/// area feels crisp and clean, with gentle rolling berms/hills (up to ~1.6m) further out.
+pub fn terrain_height(x: f32, z: f32) -> f32 {
+    let r = (x * x + z * z).sqrt();
+    // Smoothstep transition from flat central arena (<= 15m) into rolling berms
+    let t = ((r - 15.0) / 18.0).clamp(0.0, 1.0);
+    let mask = t * t * (3.0 - 2.0 * t);
+
+    let h1 = (x * 0.048).sin() * (z * 0.044).cos();
+    let h2 = ((x * 0.095 + 1.3).sin() + (z * 0.088 - 0.7).cos()) * 0.5;
+    let h3 = (x * 0.031 - z * 0.037 + 0.5).sin();
+
+    // Gentle outer tactical bowl/ridge
+    let edge_t = ((r - 36.0) / 34.0).clamp(0.0, 1.0);
+    let bowl = edge_t * edge_t * 0.55;
+
+    let raw = (h1 * 0.48 + h2 * 0.26 + h3 * 0.22 + 0.42) * 0.78 + bowl;
+    raw * mask
+}
+
+/// Distance to the two crossing dirt roads of the Earth map (meters from each centerline).
+pub fn road_distance(x: f32, z: f32) -> (f32, f32) {
+    ((z + (x * 0.06).sin() * 2.5).abs(), (x - (z * 0.05).sin() * 3.0).abs())
+}
+
+/// 0..1 grass coverage: shared by the terrain painter and the grass scatter in `world.rs`.
+pub fn grass_cover(x: f32, z: f32) -> f32 {
+    let (a, b) = road_distance(x, z);
+    let road = smooth(2.6, 5.4, a.min(b * 1.2));
+    let patch = smooth(0.38, 0.60, fbm3(Vec3::new(x * 0.085, 3.0, z * 0.085), 4));
+    let worn = smooth(5.0, 19.0, (x * x + z * z).sqrt());
+    road * patch * worn
+}
+
+/// Terrain side in meters, chunk rows per side and grid quads per chunk side.
+pub const TERRAIN_SIZE: f32 = 140.0;
+pub const CHUNKS: usize = 10;
+pub const CHUNK_QUADS: usize = 16;
+
+/// 87 cm grid over 140 m. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
+/// material carries everything below 3 m.
+fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+    let n = CHUNKS * CHUNK_QUADS;
+    let size = TERRAIN_SIZE;
+    let step = size / n as f32;
+    let eps = 0.5_f32;
+    let mut vertices = Vec::with_capacity((n + 1) * (n + 1));
+    for gz in 0..=n {
+        let z = -size * 0.5 + gz as f32 * step;
+        for gx in 0..=n {
+            let x = -size * 0.5 + gx as f32 * step;
+            let y = terrain_height(x, z);
+            let normal = Vec3::new(
+                terrain_height(x - eps, z) - terrain_height(x + eps, z),
+                2.0 * eps,
+                terrain_height(x, z - eps) - terrain_height(x, z + eps),
+            )
+            .normalize();
+            vertices.push(Vertex::pack_full([x, y, z], normal.to_array(), color(x, y, z, normal), 0, mat));
+        }
+    }
+    let mut indices = Vec::with_capacity(n * n * 6);
+    let stride = (n + 1) as u16;
+    let q = CHUNK_QUADS as u16;
+    for chunk in 0..(CHUNKS * CHUNKS) as u16 {
+        let (cx, cz) = (chunk % CHUNKS as u16 * q, chunk / CHUNKS as u16 * q);
+        for k in 0..q * q {
+            let i00 = (cz + k / q) * stride + cx + k % q;
+            let (i10, i01, i11) = (i00 + 1, i00 + stride, i00 + stride + 1);
+            indices.extend_from_slice(&[i00, i01, i11, i00, i11, i10]);
+        }
+    }
+    MeshData { vertices, indices }
+}
+
+/// 0: temperate battlefield: meadow, leaf litter, rutted dirt roads, scorched craters.
+pub fn earth() -> MeshData {
+    let meadow = srgb(0.36, 0.39, 0.23);
+    let dry = srgb(0.51, 0.47, 0.31);
+    let litter = srgb(0.36, 0.30, 0.22);
+    let dirt = srgb(0.50, 0.42, 0.32);
+    let mud = srgb(0.31, 0.25, 0.19);
+    let ash = srgb(0.16, 0.15, 0.14);
+    grid(MAT_TERRAIN, |x, y, z, _| {
+        let p = Vec3::new(x, 0.0, z);
+        let (a, b) = road_distance(x, z);
+        let n1 = fbm3(p * 0.16 + Vec3::splat(5.0), 4);
+        let n2 = fbm3(p * 0.7, 3);
+        let r = (x * x + z * z).sqrt();
+
+        let bare = lerp_rgb(dirt, dry, smooth(0.35, 0.65, n1));
+        let mut c = lerp_rgb(bare, lerp_rgb(meadow, dry, smooth(0.42, 0.70, n1) * 0.7), grass_cover(x, z));
+        c = lerp_rgb(c, litter, smooth(41.0, 49.0, r + (n2 - 0.5) * 8.0) * 0.85);
+        // Roads: compacted dirt with wet wheel ruts and a grassy crown
+        let edge = (n2 - 0.5) * 1.6;
+        let road = smooth(3.6, 2.2, a + edge).max(smooth(3.1, 1.9, b + edge));
+        c = lerp_rgb(c, dirt, road * 0.9);
+        let rut = |d: f32| smooth(0.55, 0.15, (d - 1.15).abs());
+        c = lerp_rgb(c, mud, (rut(a) * smooth(5.0, 3.0, a)).max(rut(b) * smooth(5.0, 3.0, b)) * (0.45 + n2 * 0.6));
+        c = lerp_rgb(c, mud, smooth(0.02, -0.12, y) * 0.5);
+        // Shell craters: scorched center, pale ejecta ring
+        for (cx, cz, cr) in [(11.5f32, -4.5f32, 2.0f32), (-12.0, 4.0, 1.7), (3.0, 15.0, 2.3), (-7.5, -14.5, 1.9), (22.0, 12.0, 2.6), (-24.0, -14.0, 2.4)] {
+            let d = ((x - cx).powi(2) + (z - cz).powi(2)).sqrt() / cr + (n2 - 0.5) * 0.7;
+            c = lerp_rgb(c, dry, smooth(1.9, 1.2, d) * 0.35);
+            c = lerp_rgb(c, ash, smooth(1.15, 0.45, d) * 0.85);
+        }
+        mul_rgb(c, 0.80 + 0.40 * n2)
+    })
+}
+
+/// 18: LV-426: fractured basalt, ash drifts, resin creep spreading from the hive ring.
+pub fn alien() -> MeshData {
+    let basalt = srgb(0.37, 0.38, 0.40);
+    let ash = srgb(0.55, 0.53, 0.49);
+    let wet = srgb(0.20, 0.22, 0.24);
+    let creep = srgb(0.21, 0.27, 0.26);
+    grid(MAT_ROCK, |x, y, z, _| {
+        let p = Vec3::new(x, 0.0, z);
+        let n1 = fbm3(p * 0.11 + Vec3::splat(9.0), 4);
+        let n2 = fbm3(p * 0.6, 3);
+        let r = (x * x + z * z).sqrt();
+        let mut c = lerp_rgb(basalt, ash, smooth(0.50, 0.70, n1));
+        c = lerp_rgb(c, wet, smooth(0.46, 0.32, n1) * 0.85);
+        // Branching creep: domain-warped ridges that thicken toward the hive wall
+        let w = p + Vec3::new(fbm3(p * 0.25, 3), 0.0, fbm3(p * 0.25 + Vec3::splat(40.0), 3)) * 7.0;
+        let ridge = 1.0 - (fbm3(w * 0.16, 3) - 0.5).abs() * 9.0;
+        c = lerp_rgb(c, creep, (ridge.clamp(0.0, 1.0) * smooth(12.0, 36.0, r)).max(smooth(38.0, 50.0, r + (n2 - 0.5) * 10.0)) * 0.9);
+        // Landing pad scorch below the dropship thrusters
+        let pad = ((x.abs() - 5.1).powi(2) + (z + 17.0).powi(2)).sqrt();
+        c = lerp_rgb(c, srgb(0.13, 0.12, 0.12), smooth(3.6, 0.8, pad + (n2 - 0.5) * 2.0) * 0.85);
+        mul_rgb(c, (0.78 + 0.44 * n2) * (1.0 + y * 0.04))
+    })
+}

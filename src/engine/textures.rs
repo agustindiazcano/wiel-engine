@@ -1,106 +1,131 @@
-use crate::engine::types::{MAT_CLOTH, MAT_STONE, MAT_TERRAIN, MAT_WOOD};
+use std::f32::consts::TAU;
 
-const TEX_SIZE: usize = 256;
-const LAYER_COUNT: usize = 4;
-/// Full mip chain 256 -> 1 (9 levels). Without mips, minified samples alias into moire/noise.
-const MIP_LEVELS: u32 = 9;
+use crate::engine::types::*;
+
+const TEX_SIZE: usize = 512;
+const LAYER_COUNT: usize = MAT_COUNT;
+/// Full mip chain 512 -> 1 (10 levels). Without mips, minified samples alias into moire/noise.
+const MIP_LEVELS: u32 = 10;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
+/// Layers are independent, so they are synthesized in parallel (one thread per core).
 ///
-/// - `albedo_roughness_view`: `Rgba8Unorm` D2Array (4 layers):
-///   `rgb` = albedo detail modulation encoded around `0.5` (`mod = tex.rgb * 2.0`),
-///   `a`   = linear roughness (`0.0..1.0`).
-/// - `normal_height_view`: `Rgba8Unorm` D2Array (4 layers):
-///   `rg`  = tangent-space normal XY (`* 0.5 + 0.5`),
-///   `b`   = cavity ambient occlusion (`0.0..1.0`),
-///   `a`   = tileable relief height map (`0.0..1.0`) used for Parallax Occlusion Mapping.
+/// - `albedo_roughness_view`: `Rgba8Unorm` D2Array (one layer per `MAT_*`):
+///   `rgb` = albedo modulation encoded around `0.5` (`mod = tex.rgb * 2.0`), `a` = roughness.
+/// - `normal_height_view`: `Rgba8Unorm` D2Array:
+///   `rg` = tangent-space normal XY (`* 0.5 + 0.5`), `b` = cavity AO, `a` = height for POM.
 pub struct ProceduralTextures {
     pub albedo_roughness_view: wgpu::TextureView,
     pub normal_height_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
 }
 
-impl ProceduralTextures {
-    pub fn generate(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let pixels_per_layer = TEX_SIZE * TEX_SIZE;
-        let mut albedo_rough_data = vec![0u8; pixels_per_layer * 4 * LAYER_COUNT];
-        let mut normal_height_data = vec![0u8; pixels_per_layer * 4 * LAYER_COUNT];
+/// One synthesized texel.
+struct Texel {
+    /// Relief height, 0..1.
+    h: f32,
+    /// Albedo multiplier, 0..2.
+    rgb: [f32; 3],
+    rough: f32,
+}
 
-        // Reusable per-layer scratch buffers to avoid repeated allocations.
-        let mut height = vec![0.0f32; pixels_per_layer];
-        let mut ao = vec![1.0f32; pixels_per_layer];
-        let mut ar_layer = vec![[1.0f32; 4]; pixels_per_layer];
+type Synth = fn(f32, f32) -> Texel;
 
-        for layer in 0..LAYER_COUNT {
-            let normal_strength = match layer as u8 {
-                MAT_TERRAIN => {
-                    build_terrain(&mut height, &mut ar_layer);
-                    2.6
-                }
-                MAT_STONE => {
-                    build_stone(&mut height, &mut ar_layer);
-                    4.2
-                }
-                MAT_WOOD => {
-                    build_wood(&mut height, &mut ar_layer);
-                    3.4
-                }
-                MAT_CLOTH => {
-                    build_cloth(&mut height, &mut ar_layer);
-                    2.2
-                }
-                _ => {
-                    build_stone(&mut height, &mut ar_layer);
-                    3.0
-                }
-            };
+/// Per-layer synthesizer and normal strength, indexed by material id.
+fn synth_for(layer: u8) -> (Synth, f32) {
+    match layer {
+        MAT_TERRAIN => (soil, 3.4),
+        MAT_STONE => (brick, 5.0),
+        MAT_WOOD => (wood, 4.5),
+        MAT_CLOTH => (cloth, 1.3),
+        MAT_PLAIN => (polymer, 0.30),
+        MAT_PAINT => (paint, 2.2),
+        MAT_CONCRETE => (concrete, 4.0),
+        MAT_FOLIAGE => (foliage, 1.4),
+        MAT_RESIN => (resin, 7.0),
+        MAT_SKIN => (skin, 0.9),
+        MAT_GUNMETAL => (gunmetal, 0.16),
+        MAT_BARK => (bark, 6.0),
+        MAT_ROCK => (rock, 4.2),
+        MAT_CAMO => (camo, 0.9),
+        _ => (chitin, 3.0),
+    }
+}
 
-            compute_cavity_ao(&height, &mut ao);
+/// Writes one layer (level 0) into its `albedo_roughness` and `normal_height` slices.
+fn build_layer(layer: u8, ar_out: &mut [u8], nh_out: &mut [u8]) {
+    let (synth, strength) = synth_for(layer);
+    let inv = 1.0 / TEX_SIZE as f32;
+    let mask = TEX_SIZE - 1;
+    let mut height = vec![0.0f32; TEX_SIZE * TEX_SIZE];
+    for y in 0..TEX_SIZE {
+        for x in 0..TEX_SIZE {
+            let i = y * TEX_SIZE + x;
+            let t = synth(x as f32 * inv, y as f32 * inv);
+            height[i] = t.h.clamp(0.0, 1.0);
+            for c in 0..3 {
+                ar_out[i * 4 + c] = to_u8(t.rgb[c] * 0.5);
+            }
+            ar_out[i * 4 + 3] = to_u8(t.rough);
+        }
+    }
+    let at = |x: usize, y: usize| height[(y & mask) * TEX_SIZE + (x & mask)];
+    for y in 0..TEX_SIZE {
+        let (ym, yp) = (y + TEX_SIZE - 1, y + 1);
+        for x in 0..TEX_SIZE {
+            let (xm, xp) = (x + TEX_SIZE - 1, x + 1);
+            // Tileable 3x3 Sobel filter for tangent-space normals.
+            let dhdx = (at(xp, ym) + 2.0 * at(xp, y) + at(xp, yp)) - (at(xm, ym) + 2.0 * at(xm, y) + at(xm, yp));
+            let dhdy = (at(xm, yp) + 2.0 * at(x, yp) + at(xp, yp)) - (at(xm, ym) + 2.0 * at(x, ym) + at(xp, ym));
+            let (nx, ny) = (-dhdx * strength, -dhdy * strength);
+            let inv_len = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
 
-            let layer_byte_offset = layer * pixels_per_layer * 4;
-            for y in 0..TEX_SIZE {
-                let ym = (y + TEX_SIZE - 1) & (TEX_SIZE - 1);
-                let yp = (y + 1) & (TEX_SIZE - 1);
-                for x in 0..TEX_SIZE {
-                    let xm = (x + TEX_SIZE - 1) & (TEX_SIZE - 1);
-                    let xp = (x + 1) & (TEX_SIZE - 1);
+            // Cavity AO: how far this texel sits below its neighborhood at two radii.
+            let h = at(x, y);
+            let mut avg = 0.0;
+            for r in [4usize, 10] {
+                let (xl, yl) = (x + TEX_SIZE - r, y + TEX_SIZE - r);
+                avg += at(x + r, y) + at(xl, y) + at(x, y + r) + at(x, yl);
+                avg += at(x + r, y + r) + at(xl, yl) + at(x + r, yl) + at(xl, y + r);
+            }
+            let ao = (1.0 - (avg / 16.0 - h).max(0.0) * 1.9).clamp(0.25, 1.0);
 
-                    // Tileable 3x3 Sobel filter for crisp tangent-space normals.
-                    let h_tl = height[ym * TEX_SIZE + xm];
-                    let h_t = height[ym * TEX_SIZE + x];
-                    let h_tr = height[ym * TEX_SIZE + xp];
-                    let h_l = height[y * TEX_SIZE + xm];
-                    let h_r = height[y * TEX_SIZE + xp];
-                    let h_bl = height[yp * TEX_SIZE + xm];
-                    let h_b = height[yp * TEX_SIZE + x];
-                    let h_br = height[yp * TEX_SIZE + xp];
-
-                    let dhdx = (h_tr + 2.0 * h_r + h_br) - (h_tl + 2.0 * h_l + h_bl);
-                    let dhdy = (h_bl + 2.0 * h_b + h_br) - (h_tl + 2.0 * h_t + h_tr);
-
-                    let mut nx = -dhdx * normal_strength;
-                    let mut ny = -dhdy * normal_strength;
-                    let inv_len = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
-                    nx *= inv_len;
-                    ny *= inv_len;
-
-                    let idx = y * TEX_SIZE + x;
-                    let base = layer_byte_offset + idx * 4;
-                    let ar = ar_layer[idx];
-
-                    // Encode albedo modulation around 0.5 so values in 0.65..1.15 fit cleanly in Unorm8.
-                    albedo_rough_data[base] = to_u8(ar[0] * 0.5);
-                    albedo_rough_data[base + 1] = to_u8(ar[1] * 0.5);
-                    albedo_rough_data[base + 2] = to_u8(ar[2] * 0.5);
-                    albedo_rough_data[base + 3] = to_u8(ar[3]);
-
-                    normal_height_data[base] = to_u8(nx * 0.5 + 0.5);
-                    normal_height_data[base + 1] = to_u8(ny * 0.5 + 0.5);
-                    normal_height_data[base + 2] = to_u8(ao[idx]);
-                    normal_height_data[base + 3] = to_u8(height[idx]);
-                }
+            let o = (y * TEX_SIZE + x) * 4;
+            nh_out[o] = to_u8(nx * inv_len * 0.5 + 0.5);
+            nh_out[o + 1] = to_u8(ny * inv_len * 0.5 + 0.5);
+            nh_out[o + 2] = to_u8(ao);
+            nh_out[o + 3] = to_u8(h);
+            // Part of the cavity AO is baked into the albedo so TOASTER (one fetch) sees it too.
+            let k = 0.45 + 0.55 * ao;
+            for c in 0..3 {
+                ar_out[o + c] = (ar_out[o + c] as f32 * k) as u8;
             }
         }
+    }
+}
+
+impl ProceduralTextures {
+    pub fn generate(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let layer_bytes = TEX_SIZE * TEX_SIZE * 4;
+        let mut albedo_rough_data = vec![0u8; layer_bytes * LAYER_COUNT];
+        let mut normal_height_data = vec![0u8; layer_bytes * LAYER_COUNT];
+
+        let mut jobs: Vec<_> = albedo_rough_data
+            .chunks_mut(layer_bytes)
+            .zip(normal_height_data.chunks_mut(layer_bytes))
+            .enumerate()
+            .collect();
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LAYER_COUNT);
+        let queue_jobs = std::sync::Mutex::new(&mut jobs);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let job = queue_jobs.lock().unwrap().pop();
+                    let Some((layer, (ar, nh))) = job else { break };
+                    build_layer(layer as u8, ar, nh);
+                });
+            }
+        });
 
         let extent = wgpu::Extent3d {
             width: TEX_SIZE as u32,
@@ -228,247 +253,315 @@ fn tile_fbm(u: f32, v: f32, base_period: u32, octaves: u32, seed: u32) -> f32 {
     sum / norm
 }
 
-/// Fast local cavity ambient occlusion estimated from neighbor height average.
-fn compute_cavity_ao(height: &[f32], ao_out: &mut [f32]) {
-    let offsets: [(isize, isize); 8] = [
-        (-2, 0),
-        (2, 0),
-        (0, -2),
-        (0, 2),
-        (-4, -4),
-        (4, -4),
-        (-4, 4),
-        (4, 4),
-    ];
-    let mask = (TEX_SIZE - 1) as isize;
-    for y in 0..TEX_SIZE as isize {
-        for x in 0..TEX_SIZE as isize {
-            let h = height[(y as usize) * TEX_SIZE + (x as usize)];
-            let mut sum = 0.0f32;
-            for &(ox, oy) in &offsets {
-                let nx = ((x + ox) & mask) as usize;
-                let ny = ((y + oy) & mask) as usize;
-                sum += height[ny * TEX_SIZE + nx];
+/// Tileable Worley noise: returns (F1, F2, cell hash) with distances in cell units.
+fn worley(u: f32, v: f32, period: u32, seed: u32) -> (f32, f32, f32) {
+    worley_aniso(u, v, [period, period], seed)
+}
+
+/// Worley noise with independent cell counts along U and V.
+fn worley_aniso(u: f32, v: f32, period: [u32; 2], seed: u32) -> (f32, f32, f32) {
+    let (fx, fy) = (u * period[0] as f32, v * period[1] as f32);
+    let (ix, iy) = (fx.floor() as i32, fy.floor() as i32);
+    let (mut f1, mut f2, mut id) = (9.0f32, 9.0f32, 0.0);
+    for oy in -1..=1 {
+        for ox in -1..=1 {
+            let (cx, cy) = (ix + ox, iy + oy);
+            let (wx, wy) = (cx.rem_euclid(period[0] as i32) as u32, cy.rem_euclid(period[1] as i32) as u32);
+            let dx = cx as f32 + hash2(wx, wy, seed) - fx;
+            let dy = cy as f32 + hash2(wx, wy, seed ^ 0x9E37) - fy;
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+                id = hash2(wx, wy, seed ^ 0x51F1);
+            } else if d < f2 {
+                f2 = d;
             }
-            let avg = sum * (1.0 / 8.0);
-            let cavity = (avg - h).max(0.0);
-            let height_ao = lerp(0.68, 1.0, h);
-            ao_out[(y as usize) * TEX_SIZE + (x as usize)] =
-                (height_ao - cavity * 0.95).clamp(0.32, 1.0);
         }
     }
+    (f1, f2, id)
 }
 
-/// Layer 0: Mud / grass / pebble soil grain with damp glossy mud puddles.
-fn build_terrain(height: &mut [f32], ar: &mut [[f32; 4]]) {
-    let inv = 1.0 / TEX_SIZE as f32;
-    for y in 0..TEX_SIZE {
-        let v = y as f32 * inv;
-        for x in 0..TEX_SIZE {
-            let u = x as f32 * inv;
-            let macro_n = tile_fbm(u, v, 4, 4, 11);
-            let micro_n = tile_fbm(u, v, 16, 3, 37);
-            let pebble_n = tile_noise(u, v, 64, 73);
-            let grass_n = tile_fbm(u, v, 8, 3, 97);
-
-            // Damp puddles form inside low depressions.
-            let puddle = 1.0 - smoothstep(0.28, 0.44, macro_n);
-            let pebbles = smoothstep(0.70, 0.94, pebble_n) * (1.0 - puddle * 0.7);
-            let grass_patch = smoothstep(0.50, 0.74, grass_n) * (1.0 - puddle);
-
-            let mut h = macro_n * 0.56 + micro_n * 0.28 + pebbles * 0.20;
-            // Flatten standing water/mud puddle floor slightly so reflections shimmer cleanly.
-            h = lerp(h, 0.22 + micro_n * 0.04, puddle * 0.85);
-            h = h.clamp(0.0, 1.0);
-
-            // Earthy modulation in ~0.65..1.15.
-            let base_mod = lerp(0.74, 1.08, h * 0.65 + micro_n * 0.35);
-            let mut r = base_mod * lerp(1.04, 0.96, grass_patch);
-            let mut g = base_mod * lerp(0.99, 1.06, grass_patch);
-            let mut b = base_mod * lerp(0.91, 0.88, grass_patch);
-
-            // Slight pale dry edge on raised pebbles.
-            r += pebbles * 0.09;
-            g += pebbles * 0.08;
-            b += pebbles * 0.06;
-
-            // Darken damp mud puddles slightly for wet-soil contrast.
-            let wet_dark = lerp(1.0, 0.74, puddle);
-            r = (r * wet_dark).clamp(0.60, 1.15);
-            g = (g * wet_dark).clamp(0.60, 1.15);
-            b = (b * wet_dark).clamp(0.60, 1.15);
-
-            // High roughness on dry soil (~0.85..0.94), noticeably glossier in damp puddles (~0.42..0.52).
-            let dry_rough = lerp(0.80, 0.94, micro_n);
-            let rough = lerp(dry_rough, 0.43 + micro_n * 0.08, puddle);
-
-            let idx = y * TEX_SIZE + x;
-            height[idx] = h;
-            ar[idx] = [r, g, b, rough.clamp(0.40, 0.96)];
-        }
-    }
+#[inline]
+fn wrap01(x: f32) -> f32 {
+    x - x.floor()
 }
 
-/// Layer 1: Weathered concrete / masonry with crisp recessed mortar seams for dramatic POM.
-fn build_stone(height: &mut [f32], ar: &mut [[f32; 4]]) {
-    let inv = 1.0 / TEX_SIZE as f32;
-    let rows = 4.0f32;
-    let cols = 2.0f32;
-
-    for y in 0..TEX_SIZE {
-        let v = y as f32 * inv;
-        let row_f = v * rows;
-        let row_id = row_f.floor() as u32;
-        let fy = row_f - row_id as f32;
-
-        // Running-bond stagger on alternate rows.
-        let stagger = if (row_id & 1) == 1 { 0.5 } else { 0.0 };
-        for x in 0..TEX_SIZE {
-            let u = x as f32 * inv;
-            let col_f = u * cols + stagger;
-            let col_id = (col_f.floor() as u32) & 1;
-            let fx = col_f - col_f.floor();
-
-            // Slightly wobble mortar lines for hand-worn masonry feel.
-            let warp = (tile_noise(u, v, 16, 151) - 0.5) * 0.028;
-            let dy_edge = fy.min(1.0 - fy) + warp * 0.7;
-            let dx_edge = fx.min(1.0 - fx) + warp * 0.45;
-
-            let mortar_y = 1.0 - smoothstep(0.030, 0.078, dy_edge);
-            let mortar_x = 1.0 - smoothstep(0.020, 0.056, dx_edge);
-            let mortar = mortar_x.max(mortar_y);
-
-            let brick_seed = hash2(col_id, row_id, 211);
-            let grain = tile_fbm(u, v, 16, 4, 229);
-            let pits = tile_noise(u, v, 64, 257);
-            let pit_mask = smoothstep(0.76, 0.96, pits) * (1.0 - mortar);
-
-            // Subtle crack line noise.
-            let crack_n = (tile_fbm(u, v, 8, 3, 283) - 0.5).abs();
-            let crack = (1.0 - smoothstep(0.0, 0.018, crack_n)) * (1.0 - mortar) * 0.45;
-
-            let block_h = 0.78 + (brick_seed - 0.5) * 0.14 + (grain - 0.5) * 0.20 - pit_mask * 0.22 - crack * 0.30;
-            let mortar_h = 0.12 + grain * 0.09;
-            let h = lerp(block_h, mortar_h, mortar).clamp(0.0, 1.0);
-
-            // Brick tonal variation + darker dusty mortar seams.
-            let tint = lerp(0.84, 1.08, brick_seed);
-            let surface_mod = tint * lerp(0.82, 1.06, grain) * (1.0 - pit_mask * 0.18 - crack * 0.25);
-            let r = lerp(surface_mod * 1.02, 0.64, mortar).clamp(0.55, 1.15);
-            let g = lerp(surface_mod * 1.00, 0.63, mortar).clamp(0.55, 1.15);
-            let b = lerp(surface_mod * 0.96, 0.60, mortar).clamp(0.55, 1.15);
-
-            // Stone/concrete roughness 0.72..0.92 (rougher in mortar & pits).
-            let rough = lerp(
-                0.72 + (1.0 - grain) * 0.14 + pit_mask * 0.06,
-                0.92,
-                mortar,
-            )
-            .clamp(0.70, 0.94);
-
-            let idx = y * TEX_SIZE + x;
-            height[idx] = h;
-            ar[idx] = [r, g, b, rough];
-        }
-    }
+/// Ridged fbm: 1 on thin crease lines, 0 elsewhere. `w` = line half-width in noise units.
+#[inline]
+fn crease(u: f32, v: f32, period: u32, octaves: u32, seed: u32, w: f32) -> f32 {
+    1.0 - smoothstep(0.0, w, (tile_fbm(u, v, period, octaves, seed) - 0.5).abs())
 }
 
-/// Layer 2: Horizontal wood planks with grain streaks, knots, and deep plank crevices for POM.
-fn build_wood(height: &mut [f32], ar: &mut [[f32; 4]]) {
-    let inv = 1.0 / TEX_SIZE as f32;
-    let planks = 4.0f32;
-
-    for y in 0..TEX_SIZE {
-        let v = y as f32 * inv;
-        let plank_f = v * planks;
-        let plank_id = plank_f.floor() as u32;
-        let fy = plank_f - plank_id as f32;
-        let plank_rand = hash2(plank_id, 13, 307);
-
-        // Beveled plank seam gap (deep crevice for strong POM).
-        let edge_v = fy.min(1.0 - fy);
-        let seam_v = 1.0 - smoothstep(0.022, 0.075, edge_v);
-
-        let joint_u = hash2(plank_id, 29, 317);
-        for x in 0..TEX_SIZE {
-            let u = x as f32 * inv;
-
-            // Staggered vertical plank butt-joint.
-            let mut du = (u - joint_u).abs();
-            if du > 0.5 {
-                du = 1.0 - du;
-            }
-            let seam_u = 1.0 - smoothstep(0.006, 0.020, du);
-            let seam = seam_v.max(seam_u);
-
-            // Anisotropic horizontal wood grain streaks.
-            let warp = tile_fbm(u, v, 8, 3, 331_u32.wrapping_add(plank_id * 17)) * 0.22;
-            let ring_coord = (v + plank_rand * 0.7) * 30.0 + warp * 12.0;
-            let rings = (ring_coord * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-            let streak = tile_noise(u * 0.5, v, 32, 353) * 0.5 + tile_noise(u, v, 64, 379) * 0.5;
-            let fine = rings * 0.62 + streak * 0.38;
-
-            let plank_h = 0.74 + (plank_rand - 0.5) * 0.12 + (fine - 0.5) * 0.18;
-            let h = lerp(plank_h, 0.08, seam).clamp(0.0, 1.0);
-
-            let plank_tone = lerp(0.82, 1.12, plank_rand);
-            let grain_mod = lerp(0.80, 1.08, fine);
-            let r = lerp(plank_tone * grain_mod * 1.05, 0.42, seam).clamp(0.38, 1.15);
-            let g = lerp(plank_tone * grain_mod * 0.99, 0.39, seam).clamp(0.35, 1.15);
-            let b = lerp(plank_tone * grain_mod * 0.90, 0.34, seam).clamp(0.30, 1.15);
-
-            // Roughness varies along wood grain (~0.55..0.82).
-            let rough = lerp(0.55 + (1.0 - fine) * 0.24, 0.88, seam).clamp(0.54, 0.90);
-
-            let idx = y * TEX_SIZE + x;
-            height[idx] = h;
-            ar[idx] = [r, g, b, rough];
-        }
-    }
+#[inline]
+fn grey(k: f32) -> [f32; 3] {
+    [k, k, k]
 }
 
-/// Layer 3: Tactical woven fabric / ripstop cloth & organic grain.
-fn build_cloth(height: &mut [f32], ar: &mut [[f32; 4]]) {
-    let inv = 1.0 / TEX_SIZE as f32;
-    let freq = 32.0f32 * std::f32::consts::TAU;
+#[inline]
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
 
-    for y in 0..TEX_SIZE {
-        let v = y as f32 * inv;
-        for x in 0..TEX_SIZE {
-            let u = x as f32 * inv;
+#[inline]
+fn scale3(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
 
-            // Plain weave warp/weft criss-cross pattern.
-            let cell_x = (u * 64.0).floor() as u32;
-            let cell_y = (v * 64.0).floor() as u32;
-            let checker = ((cell_x ^ cell_y) & 1) as f32;
+/// 0: trampled soil: clods, embedded pebbles, dead grass fibers and shallow damp patches.
+fn soil(u: f32, v: f32) -> Texel {
+    let macro_n = tile_fbm(u, v, 4, 5, 11);
+    let fine = tile_fbm(u, v, 32, 4, 37);
+    let (c1, c2, cid) = worley(u, v, 22, 71);
+    let (p1, _, pid) = worley(u, v, 40, 73);
+    let clod = smoothstep(0.02, 0.35, c2 - c1);
+    let pebble = if pid > 0.88 { 1.0 - smoothstep(0.14, 0.36, p1) } else { 0.0 };
+    // Short fibers: thin creases of two anisotropic noises.
+    let fiber = (1.0 - smoothstep(0.0, 0.05, (tile_noise(u, wrap01(v + u), 64, 91) - 0.5).abs()))
+        .max(1.0 - smoothstep(0.0, 0.05, (tile_noise(wrap01(u + 2.0 * v), v, 64, 93) - 0.5).abs()))
+        * smoothstep(0.45, 0.65, tile_fbm(u, v, 8, 3, 97));
+    let damp = 1.0 - smoothstep(0.34, 0.47, macro_n);
 
-            let warp = (u * freq).cos() * 0.5 + 0.5;
-            let weft = (v * freq).cos() * 0.5 + 0.5;
-            let weave = lerp(warp * 0.72 + weft * 0.28, weft * 0.72 + warp * 0.28, checker);
+    let h = 0.18 + macro_n * 0.36 + clod * 0.12 * (1.0 - damp) + fine * 0.22 + pebble * 0.26 + fiber * 0.07;
+    let h = lerp(h, 0.24 + fine * 0.07, damp * 0.8);
+    let tone = lerp(0.62, 1.22, fine * 0.80 + macro_n * 0.20) * lerp(0.90, 1.08, cid);
+    let mut rgb = [tone * 1.04, tone, tone * 0.93];
+    rgb = mix3(rgb, [1.50, 1.42, 0.98], fiber * 0.42);
+    rgb = mix3(rgb, scale3([1.42, 1.40, 1.36], lerp(0.70, 1.1, pid)), pebble * 0.45);
+    rgb = scale3(rgb, lerp(1.0, 0.84, damp));
+    Texel { h, rgb, rough: lerp(0.93 - pebble * 0.2, 0.46 + fine * 0.2, damp * 0.85) }
+}
 
-            // Subtle ripstop reinforcement grid every 8 threads.
-            let rip_x = ((cell_x & 7) == 0) as u32 as f32;
-            let rip_y = ((cell_y & 7) == 0) as u32 as f32;
-            let ripstop = rip_x.max(rip_y) * 0.14;
+/// 1: running-bond brick with chipped arrises, recessed mortar and salt stains.
+fn brick(u: f32, v: f32) -> Texel {
+    let (rows, cols) = (12.0f32, 4.0f32);
+    let wu = u + (tile_noise(u, v, 32, 151) - 0.5) * 0.010;
+    let wv = v + (tile_noise(u, v, 32, 153) - 0.5) * 0.008;
+    let rf = wrap01(wv) * rows;
+    let row = rf.floor();
+    let cf = wrap01(wu) * cols + if row as u32 % 2 == 1 { 0.5 } else { 0.0 };
+    let col = cf.floor() as u32 % cols as u32;
+    let (fx, fy) = (cf - cf.floor(), rf - row);
+    let grain = tile_fbm(u, v, 32, 4, 229);
+    let chip = tile_fbm(u, v, 16, 3, 233) * 0.05;
+    let ex = fx.min(1.0 - fx) * (rows / cols) - chip;
+    let ey = fy.min(1.0 - fy) - chip;
+    let face = smoothstep(0.035, 0.12, ex.min(ey));
+    let id = hash2(col, row as u32, 211);
+    let pits = smoothstep(0.72, 0.9, tile_noise(u, v, 128, 257)) * face;
+    let stain = smoothstep(0.52, 0.76, tile_fbm(u, v, 4, 4, 263));
 
-            let organic = tile_fbm(u, v, 8, 3, 409);
-            let fiber = tile_noise(u, v, 64, 431);
+    let h = lerp(0.22 + grain * 0.14, 0.68 + id * 0.12 + (grain - 0.5) * 0.24 - pits * 0.2, face);
+    let tone = lerp(0.68, 1.22, id) * lerp(0.78, 1.16, grain);
+    let burnt = if id > 0.86 { 0.60 } else { 1.0 };
+    let rgb = mix3(scale3([1.10, 1.06, 0.98], 0.92 + grain * 0.3), scale3([1.06, 0.96, 0.92], tone * burnt), face);
+    let rgb = mix3(rgb, [1.35, 1.33, 1.28], stain * 0.30);
+    Texel { h, rgb, rough: 0.84 + grain * 0.12 }
+}
 
-            let h = (0.36 + weave * 0.34 + ripstop + (organic - 0.5) * 0.16 + (fiber - 0.5) * 0.08)
-                .clamp(0.0, 1.0);
+/// 2: weathered planks: flowing grain, knots, splits and nail heads.
+fn wood(u: f32, v: f32) -> Texel {
+    let planks = 5.0f32;
+    let pf = v * planks;
+    let id = pf.floor() as u32 % 5;
+    let fy = pf - pf.floor();
+    let rnd = hash2(id, 13, 307);
+    let joint = hash2(id, 29, 317);
+    let du = (wrap01(u - joint + 0.5) - 0.5).abs();
+    let seam = (1.0 - smoothstep(0.02, 0.055, fy.min(1.0 - fy))).max(1.0 - smoothstep(0.002, 0.006, du));
 
-            let tone = lerp(0.84, 1.08, organic) * lerp(0.90, 1.07, weave + ripstop * 0.4);
-            let r = (tone * 1.00).clamp(0.70, 1.14);
-            let g = (tone * 1.00).clamp(0.70, 1.14);
-            let b = (tone * 0.98).clamp(0.68, 1.12);
+    let flow = tile_fbm(u, v, 4, 3, 331 + id * 17);
+    let rings = ((v * 11.0 + rnd * 7.0 + flow * 2.6) * TAU).sin() * 0.5 + 0.5;
+    let fiber = tile_noise(u, v, 8, 353) * 0.2 + tile_noise(wrap01(u * 2.0), wrap01(v * 32.0), 8, 379) * 0.4
+        + tile_noise(wrap01(u * 2.0), wrap01(v * 16.0), 16, 383) * 0.4;
+    let split = (1.0 - smoothstep(0.0, 0.03, (tile_noise(wrap01(u * 2.0), wrap01(v * 24.0), 4, 389) - 0.5).abs()))
+        * smoothstep(0.55, 0.75, tile_noise(u, v, 8, 397));
+    let kx = wrap01(u - hash2(id, 5, 401) + 0.5) - 0.5;
+    let ky = (fy - 0.5) / planks;
+    let kd = (kx * kx + ky * ky * 2.2).sqrt();
+    let knot = if rnd > 0.35 { 1.0 - smoothstep(0.012, 0.034, kd) } else { 0.0 };
+    let nail_x = (du - 0.022).abs();
+    let nail = 1.0 - smoothstep(0.004, 0.006, (nail_x * nail_x + ((fy - 0.5).abs() - 0.28).powi(2) / 25.0).sqrt());
 
-            let rough = (0.78 + (1.0 - weave) * 0.11 + fiber * 0.05 - ripstop * 0.08).clamp(0.76, 0.94);
+    let h = lerp(0.74 + rnd * 0.1 + (fiber - 0.5) * 0.28 + (rings - 0.5) * 0.07 - split * 0.30 - knot * 0.1, 0.06, seam);
+    let tone = lerp(0.74, 1.22, rnd) * lerp(0.72, 1.18, fiber * 0.65 + rings * 0.35);
+    let silver = smoothstep(0.4, 0.8, tile_fbm(u, v, 4, 3, 409)) * 0.45;
+    let mut rgb = mix3([tone * 1.06, tone, tone * 0.90], grey(tone * 1.10), silver);
+    rgb = scale3(rgb, (1.0 - split * 0.55) * (1.0 - knot * 0.55) * lerp(1.0, 0.30, seam));
+    rgb = mix3(rgb, [0.50, 0.40, 0.34], nail);
+    Texel { h, rgb, rough: lerp(0.72 + (1.0 - fiber) * 0.18, 0.95, seam) - nail * 0.3 }
+}
 
-            let idx = y * TEX_SIZE + x;
-            height[idx] = h;
-            ar[idx] = [r, g, b, rough];
-        }
+/// 3: heavy woven nylon / burlap with fold creases and ingrained dust.
+fn cloth(u: f32, v: f32) -> Texel {
+    let (weave, over) = weave(u, v, 64.0);
+    let folds = tile_fbm(u, v, 4, 4, 419);
+    let dust = tile_fbm(u, v, 8, 4, 421);
+    let h = 0.20 + weave * 0.26 + folds * 0.44;
+    let tone = lerp(0.72, 1.12, weave) * lerp(0.80, 1.16, folds) * lerp(0.96, 1.04, over);
+    let rgb = mix3(grey(tone), [1.30, 1.20, 1.02], smoothstep(0.52, 0.8, dust) * 0.28);
+    Texel { h, rgb, rough: 0.90 + (1.0 - weave) * 0.07 }
+}
+
+/// Plain weave height (0..1) and which thread set is on top.
+fn weave(u: f32, v: f32, threads: f32) -> (f32, f32) {
+    let (x, y) = (u * threads, v * threads);
+    let over = ((x.floor() as i32 + y.floor() as i32) & 1) as f32;
+    let (fx, fy) = (x - x.floor() - 0.5, y - y.floor() - 0.5);
+    let warp = (1.0 - (2.0 * fx).powi(2)).max(0.0).sqrt() * (0.62 + 0.38 * (fy * std::f32::consts::PI).cos());
+    let weft = (1.0 - (2.0 * fy).powi(2)).max(0.0).sqrt() * (0.62 + 0.38 * (fx * std::f32::consts::PI).cos());
+    (if over > 0.5 { warp.max(weft * 0.6) } else { weft.max(warp * 0.6) }, over)
+}
+
+/// 4: injection-molded polymer / rubber: fine stipple, faint scuffs.
+fn polymer(u: f32, v: f32) -> Texel {
+    let grain = tile_noise(u, v, 256, 431);
+    let wear = tile_fbm(u, v, 4, 4, 433);
+    let scuff = crease(u, v, 8, 2, 439, 0.010) * smoothstep(0.5, 0.7, wear);
+    let k = 0.90 + grain * 0.12 + wear * 0.10 + scuff * 0.35;
+    Texel { h: 0.45 + grain * 0.22 - scuff * 0.1, rgb: grey(k), rough: 0.50 + wear * 0.22 + grain * 0.06 }
+}
+
+/// 5: painted sheet metal: chips to primer/steel, rust bleeding, vertical grime streaks.
+fn paint(u: f32, v: f32) -> Texel {
+    let wear = tile_fbm(u, v, 8, 5, 443);
+    let chip = smoothstep(0.700, 0.715, wear);
+    let halo = smoothstep(0.63, 0.71, wear) * (1.0 - chip);
+    let streak = tile_noise(wrap01(u * 4.0), v, 8, 449) * 0.5 + tile_noise(wrap01(u * 8.0), v, 8, 457) * 0.5;
+    let dirt = tile_fbm(u, v, 4, 4, 461);
+    let rust_n = tile_fbm(u, v, 32, 3, 463);
+    let tone = lerp(0.78, 1.10, dirt) * lerp(0.86, 1.05, streak);
+    let mut rgb = mix3(grey(tone), [1.05, 0.62, 0.38], halo * 0.55);
+    rgb = mix3(rgb, scale3([0.95, 0.52, 0.30], 0.5 + rust_n), chip * 0.85);
+    let h = 0.62 - chip * 0.20 + rust_n * chip * 0.12 + dirt * 0.04;
+    Texel { h, rgb, rough: lerp(0.42 + dirt * 0.26, 0.90, (chip + halo * 0.5).min(1.0)) }
+}
+
+/// 6: cast concrete: form-board seams, bug holes, hairline cracks, water stains.
+fn concrete(u: f32, v: f32) -> Texel {
+    let macro_n = tile_fbm(u, v, 4, 5, 467);
+    let grain = tile_noise(u, v, 256, 479) * 0.5 + tile_noise(u, v, 128, 487) * 0.5;
+    let (f1, _, id) = worley(u, v, 28, 491);
+    let hole = if id > 0.70 { 1.0 - smoothstep(0.05, 0.05 + id * 0.16, f1) } else { 0.0 };
+    let crack = crease(u, v, 4, 5, 499, 0.0075) * smoothstep(0.42, 0.60, tile_fbm(u, v, 4, 2, 503));
+    let board = 1.0 - smoothstep(0.0, 0.006, (wrap01(v * 4.0 + 0.5) - 0.5).abs() * 0.25);
+    let stain = smoothstep(0.45, 0.75, tile_fbm(wrap01(u * 2.0), v, 4, 4, 509));
+    let h = 0.60 + (macro_n - 0.5) * 0.36 + (grain - 0.5) * 0.12 - hole * 0.42 - crack * 0.45 + board * 0.06;
+    let tone = lerp(0.76, 1.20, macro_n) * lerp(0.90, 1.08, grain) * (1.0 - hole * 0.45) * (1.0 - crack * 0.60);
+    let rgb = mix3([tone * 1.01, tone, tone * 0.97], scale3([0.74, 0.70, 0.62], tone), stain * 0.55);
+    Texel { h, rgb, rough: 0.82 + grain * 0.12 }
+}
+
+/// 7: needle / leaf clusters: overlapping strokes with bright tips and dark gaps.
+fn foliage(u: f32, v: f32) -> Texel {
+    let (a1, a2, id) = worley(u, v, 32, 521);
+    let (b1, _, id2) = worley(u, wrap01(v + 0.013), 64, 523);
+    let leaf = smoothstep(0.0, 0.30, a2 - a1);
+    let tuft = tile_fbm(u, v, 8, 3, 541);
+    let h = leaf * 0.55 + (1.0 - b1.min(1.0)) * 0.35;
+    let tone = lerp(0.55, 1.35, h) * lerp(0.75, 1.20, tuft) * lerp(0.85, 1.12, id);
+    let rgb = mix3([tone * 0.94, tone, tone * 0.82], [1.35, 1.12, 0.60], if id2 > 0.90 { 0.40 } else { 0.0 });
+    Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
+}
+
+/// 8: hive resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
+fn resin(u: f32, v: f32) -> Texel {
+    let warp = tile_fbm(u, v, 4, 3, 547);
+    let warp2 = tile_fbm(u, v, 4, 3, 557);
+    let r = (((u + warp * 0.20) * 9.0) * TAU).sin() * 0.5 + 0.5;
+    let rib = r.powf(0.6);
+    let bead = (((v + warp2 * 0.12) * 26.0) * TAU).sin() * 0.5 + 0.5;
+    let big = smoothstep(0.42, 0.62, tile_fbm(u, v, 4, 2, 563));
+    let fine = tile_fbm(u, v, 32, 3, 569);
+    let (f1, f2, _) = worley(u, v, 9, 571);
+    let web = 1.0 - smoothstep(0.02, 0.16, f2 - f1);
+    let h = lerp(rib * (0.58 + bead * 0.26), 0.30 + web * 0.46, big) + fine * 0.14;
+    let tone = lerp(0.42, 1.38, h.min(1.0)) * lerp(0.88, 1.10, fine);
+    Texel { h, rgb: [tone * 0.97, tone * 1.01, tone], rough: 0.26 + fine * 0.22 + (1.0 - h).max(0.0) * 0.18 }
+}
+
+/// 9: skin: pores, blotches and faint subsurface veins.
+fn skin(u: f32, v: f32) -> Texel {
+    let (p1, p2, _) = worley(u, v, 80, 577);
+    let pore = smoothstep(0.0, 0.25, p2 - p1);
+    let blotch = tile_fbm(u, v, 8, 4, 587);
+    let vein = crease(u, v, 4, 3, 593, 0.022) * smoothstep(0.45, 0.65, tile_fbm(u, v, 4, 2, 599));
+    let tone = lerp(0.84, 1.12, blotch) * lerp(0.90, 1.03, pore);
+    let mut rgb = mix3(grey(tone), [1.14, 0.84, 0.78], smoothstep(0.50, 0.72, blotch) * 0.45);
+    rgb = mix3(rgb, [0.72, 0.76, 0.88], vein * 0.40);
+    Texel { h: 0.4 + pore * 0.24 + blotch * 0.2 + vein * 0.08, rgb, rough: 0.52 + blotch * 0.16 }
+}
+
+/// 10: parkerized / anodized steel: brushed micro-lines, handling polish, oil smudges.
+fn gunmetal(u: f32, v: f32) -> Texel {
+    let brush = tile_noise(wrap01(u * 8.0), v, 8, 601) * 0.3 + tile_noise(u, v, 256, 607) * 0.7;
+    let smudge = tile_fbm(u, v, 4, 4, 613);
+    let scratch = crease(u, v, 8, 2, 617, 0.006) * smoothstep(0.52, 0.68, smudge);
+    let k = 0.86 + brush * 0.12 + smudge * 0.16 + scratch * 0.75;
+    Texel { h: 0.5 + brush * 0.12 - scratch * 0.12, rgb: [k, k, k * 1.02], rough: 0.34 + smudge * 0.20 + brush * 0.06 - scratch * 0.1 }
+}
+
+/// 11: furrowed conifer bark (furrows run along V).
+fn bark(u: f32, v: f32) -> Texel {
+    let warp = tile_fbm(u, v, 4, 3, 619);
+    let (f1, f2, id) = worley_aniso(wrap01(u + warp * 0.08), v, [14, 5], 631);
+    let plate = smoothstep(0.03, 0.30, f2 - f1);
+    let flake = tile_fbm(wrap01(u * 2.0), v, 16, 3, 641);
+    let h = plate * 0.62 + flake * 0.32;
+    let tone = lerp(0.40, 1.22, plate) * lerp(0.76, 1.18, flake) * lerp(0.88, 1.08, id);
+    let moss = smoothstep(0.58, 0.76, tile_fbm(u, v, 4, 4, 643)) * plate;
+    Texel { h, rgb: mix3([tone * 1.02, tone, tone * 0.95], [0.86, 1.08, 0.56], moss * 0.5), rough: 0.93 }
+}
+
+/// 12: fractured volcanic basalt with ash in the joints.
+fn rock(u: f32, v: f32) -> Texel {
+    let wu = wrap01(u + (tile_fbm(u, v, 8, 3, 647) - 0.5) * 0.09);
+    let wv = wrap01(v + (tile_fbm(u, v, 8, 3, 653) - 0.5) * 0.09);
+    let (f1, f2, id) = worley(wu, wv, 6, 659);
+    let (g1, g2, gid) = worley(wu, wv, 18, 661);
+    let joint = smoothstep(0.015, 0.11, f2 - f1);
+    let chip = smoothstep(0.0, 0.16, g2 - g1);
+    let fine = tile_fbm(u, v, 16, 5, 673);
+    let slab = 0.40 + id * 0.24 + gid * 0.12 + chip * 0.07 + (fine - 0.5) * 0.36;
+    let h = lerp(0.12 + fine * 0.18, slab, joint);
+    let tone = lerp(0.62, 1.28, fine) * lerp(0.84, 1.14, id);
+    let ash = (1.0 - joint).max(smoothstep(0.55, 0.78, tile_fbm(u, v, 4, 4, 677)) * 0.55);
+    let rgb = mix3([tone * 0.98, tone, tone * 1.02], scale3([1.28, 1.24, 1.16], 0.7 + fine * 0.5), ash * 0.5);
+    Texel { h, rgb, rough: lerp(0.90, 0.50 + fine * 0.30, joint * (1.0 - ash)) }
+}
+
+/// 13: four-tone woodland camouflage printed on ripstop.
+fn camo(u: f32, v: f32) -> Texel {
+    let (weave, _) = weave(u, v, 128.0);
+    let rip = ((u * 32.0).fract() < 0.05 || (v * 32.0).fract() < 0.05) as u32 as f32;
+    let a = tile_fbm(wrap01(u + tile_noise(u, v, 16, 683) * 0.05), v, 4, 4, 691);
+    let b = tile_fbm(u, wrap01(v + 0.31), 4, 4, 701);
+    let c = tile_fbm(wrap01(u + 0.57), v, 8, 3, 709);
+    let mut rgb = [1.04, 1.04, 0.96];
+    if a > 0.525 {
+        rgb = [0.62, 0.72, 0.50];
     }
+    if b > 0.565 {
+        rgb = [0.82, 0.62, 0.46];
+    }
+    if c > 0.64 {
+        rgb = [0.27, 0.28, 0.27];
+    }
+    let folds = tile_fbm(u, v, 4, 4, 719);
+    let k = lerp(0.86, 1.06, weave) * lerp(0.82, 1.16, folds) + rip * 0.05;
+    Texel { h: 0.22 + weave * 0.14 + rip * 0.08 + folds * 0.46, rgb: scale3(rgb, k), rough: 0.90 }
+}
+
+/// 14: wet segmented exoskeleton: smooth plates, fine striations, slime film.
+fn chitin(u: f32, v: f32) -> Texel {
+    let warp = tile_fbm(u, v, 4, 3, 727);
+    let stri = (((v + warp * 0.10) * 22.0) * TAU).sin() * 0.5 + 0.5;
+    let (f1, f2, id) = worley(u, v, 10, 733);
+    let plate = smoothstep(0.02, 0.14, f2 - f1);
+    let slime = tile_fbm(u, v, 8, 3, 739);
+    let h = plate * 0.50 + stri * 0.20 * plate + slime * 0.12;
+    let tone = lerp(0.50, 1.18, h) * lerp(0.90, 1.10, id);
+    Texel { h, rgb: [tone, tone * 1.01, tone * 1.04], rough: 0.20 + slime * 0.16 + (1.0 - plate) * 0.18 }
 }
 
 /// Uploads level 0 and a CPU box-filtered mip chain for every array layer (startup only).
