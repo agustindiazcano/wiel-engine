@@ -1,0 +1,50 @@
+[package]
+name = "wiel-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "wiel_bench_native"
+path = "src/bin/native.rs"
+required-features = ["render"]
+
+[features]
+default = ["render"]
+# `render` pulls the wgpu renderer (Wiel render path). Without it the crate is the sim-only
+# WASM module that the Three.js pages share.
+render = ["dep:pollster"]
+
+[dependencies]
+rapier3d = { version = "0.22", features = ["enhanced-determinism"] }
+bytemuck = { version = "1.21", features = ["derive"] }
+glam = { version = "0.29", features = ["bytemuck"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "24", default-features = false, features = ["wgsl", "vulkan-portability"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "24", default-features = false, features = ["wgsl", "webgpu"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Performance"] }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+
+[[bin]]
+name = "sim_bench"
+path = "src/bin/sim_bench.rs"

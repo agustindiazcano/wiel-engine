@@ -1,0 +1,4 @@
+[target.wasm32-unknown-unknown]
+# rustc >= 1.9x stops exporting upstream #[no_mangle] symbols from cdylibs; wasm-bindgen's externref
+# transform needs these two runtime functions exported.
+rustflags = ["-C", "link-arg=--export=__externref_table_alloc", "-C", "link-arg=--export=__externref_table_dealloc"]

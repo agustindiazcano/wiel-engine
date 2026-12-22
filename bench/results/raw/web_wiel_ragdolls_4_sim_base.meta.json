@@ -1,0 +1,47 @@
+{
+ "engine": "wiel",
+ "scene": "ragdolls",
+ "n": "4",
+ "mode": "sim",
+ "opts": "bloom,shadows",
+ "cam": "0",
+ "preset": "day",
+ "runs": 3,
+ "wall_s": 2.051,
+ "ttff_ms": null,
+ "create_ms": 43.29000000003725,
+ "adapter": "sim-only wasm (shared solver)",
+ "browser": "158.0.8127.88",
+ "resources": [
+  {
+   "url": "/bench.html",
+   "bytes": 1597,
+   "gzip": 745,
+   "brotli": 604
+  },
+  {
+   "url": "/harness.js",
+   "bytes": 3024,
+   "gzip": 1215,
+   "brotli": 1055
+  },
+  {
+   "url": "/sim_engine.js",
+   "bytes": 652,
+   "gzip": 339,
+   "brotli": 284
+  },
+  {
+   "url": "/pkg_sim/wiel_sim.js",
+   "bytes": 17125,
+   "gzip": 3558,
+   "brotli": 3189
+  },
+  {
+   "url": "/pkg_sim/wiel_sim_bg.wasm",
+   "bytes": 1040723,
+   "gzip": 370344,
+   "brotli": 285658
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>wiel bench</title>
+<style>body{margin:0;background:#000}canvas{display:block}</style></head>
+<body>
+<script type="importmap">
+{ "imports": { "three/webgpu": "./node_modules/three/build/three.webgpu.js", "three/tsl": "./node_modules/three/build/three.tsl.js", "three/addons/": "./node_modules/three/examples/jsm/", "three": "./node_modules/three/build/three.webgpu.js" } }
+</script>
+<script type="module">
+import { runCase, captureCase } from './harness.js';
+const q = new URLSearchParams(location.search);
+const engineName = q.get('engine') || 'wiel';
+const cfg = { scene: q.get('scene') || 'ref', n: +(q.get('n') || 48), mode: q.get('mode') || 'full', runs: +(q.get('runs') || 3), cam: +(q.get('cam') || 0), preset: q.get('preset') || 'day', opts: (q.get('opts') || 'bloom,shadows').split(','), width: 640, height: 360 };
+const loaders = {
+  wiel: async () => new (await import('./wiel_engine.js')).WielEngine(),
+  'three-webgpu': async () => new (await import('./three_engine.js')).ThreeEngine('webgpu'),
+  'three-webgl2': async () => new (await import('./three_engine.js')).ThreeEngine('webgl2'),
+};
+const make = cfg.mode === 'sim' ? (async () => new (await import('./sim_engine.js')).SimEngine()) : loaders[engineName];
+const mk = async () => await make();
+window.__run = async () => {
+  try {
+    if (cfg.mode === 'shot') return { shot: await captureCase(mk, cfg) };
+    return await runCase(mk, cfg);
+  } catch (e) { return { error: String(e && e.stack || e) }; }
+};
+window.__cfg = cfg;
+window.__ready = true;
+</script></body></html>

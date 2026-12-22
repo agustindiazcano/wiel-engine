@@ -1,0 +1,5 @@
+target/
+web/node_modules/
+web/pkg/
+web/pkg_sim/
+checkpoints/
