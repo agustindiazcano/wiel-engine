@@ -7,7 +7,7 @@ use crate::engine::input::InputState;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
-use crate::game::soldier::{self, SoldierPose};
+use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::weapons::{Inventory, WeaponKind};
 use crate::game::world::World;
 
@@ -32,6 +32,9 @@ pub struct Player {
     pub stamina: f32,
     pub max_stamina: f32,
     pub inventory: Inventory,
+    pub outfit: Outfit,
+    /// Shows the third-person model unarmed in T-pose (sandbox model inspection).
+    pub bind_pose: bool,
     pub ammo: u32,
     pub max_ammo: u32,
     pub reload_timer: f32,
@@ -83,6 +86,8 @@ impl Player {
             stamina: 100.0,
             max_stamina: 100.0,
             inventory,
+            outfit: Outfit::Officer,
+            bind_pose: false,
             ammo,
             max_ammo: stats.mag,
             reload_timer: 0.0,
@@ -464,9 +469,12 @@ impl Player {
             let local = Mat4::from_translation(base + Vec3::new(sway, -bob - dip * 0.07, -self.recoil_kick * 0.045))
                 * Mat4::from_rotation_x(-self.recoil_kick * 0.05 - dip * 0.35)
                 * Mat4::from_rotation_z(dip * 0.45);
-            soldier::submit_viewmodel(renderer, view, local, weapon, self.reload_progress(), lerp_col([1.0; 4], flash_col, self.hit_flash * 0.5))
+            soldier::submit_viewmodel(renderer, view, local, weapon, self.reload_progress(), self.outfit, lerp_col([1.0; 4], flash_col, self.hit_flash * 0.5))
         } else {
             let tint = if self.alive { lerp_col([1.0; 4], flash_col, self.hit_flash) } else { [0.62, 0.55, 0.54, 1.0] };
+            if self.bind_pose {
+                return soldier::submit_bind_pose(renderer, self.world_pos(), self.yaw, self.outfit, tint);
+            }
             soldier::submit_soldier(
                 renderer,
                 &SoldierPose {
@@ -480,6 +488,7 @@ impl Player {
                     reload: self.reload_progress(),
                     death: self.death_progress,
                     weapon,
+                    outfit: self.outfit,
                     tint,
                 },
             )

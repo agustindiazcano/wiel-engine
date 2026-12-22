@@ -3,6 +3,7 @@
 mod builder;
 mod dropship;
 mod lod;
+mod officer;
 mod props;
 pub mod soldier;
 mod terrain;
@@ -60,6 +61,18 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::DeadTree as usize => props::dead_tree(),
         i if i == MeshId::HouseWall as usize => props::house_wall(),
         i if i == MeshId::HiveTendrils as usize => props::hive_tendrils(),
+        i if i == MeshId::OfficerBody as usize => officer::body(),
+        i if i == MeshId::OfficerFace as usize => officer::face(),
+        i if i == MeshId::OfficerHelmet as usize => officer::helmet(),
+        i if i == MeshId::OfficerUpperArmL as usize => officer::upper_arm(false),
+        i if i == MeshId::OfficerUpperArmR as usize => officer::upper_arm(true),
+        i if i == MeshId::OfficerForearmL as usize => officer::forearm(false, false),
+        i if i == MeshId::OfficerForearmR as usize => officer::forearm(true, false),
+        i if i == MeshId::OfficerThighL as usize => officer::thigh(false),
+        i if i == MeshId::OfficerThighR as usize => officer::thigh(true),
+        i if i == MeshId::OfficerShin as usize => officer::shin(),
+        i if i == MeshId::OfficerForearmOpenL as usize => officer::forearm(false, true),
+        i if i == MeshId::OfficerForearmOpenR as usize => officer::forearm(true, true),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

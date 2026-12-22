@@ -48,6 +48,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_BARK => (bark, 6.0),
         MAT_ROCK => (rock, 4.2),
         MAT_CAMO => (camo, 0.9),
+        MAT_TWILL => (twill, 0.5),
         _ => (chitin, 3.0),
     }
 }
@@ -401,6 +402,17 @@ fn cloth(u: f32, v: f32) -> Texel {
     let tone = lerp(0.72, 1.12, weave) * lerp(0.80, 1.16, folds) * lerp(0.96, 1.04, over);
     let rgb = mix3(grey(tone), [1.30, 1.20, 1.02], smoothstep(0.52, 0.8, dust) * 0.28);
     Texel { h, rgb, rough: 0.90 + (1.0 - weave) * 0.07 }
+}
+
+/// 15: uniform twill: diagonal ribs over fine threads, faint wear.
+fn twill(u: f32, v: f32) -> Texel {
+    const THREADS: f32 = 128.0;
+    let rib = 0.5 + 0.5 * ((u + v) * THREADS * 0.5 * std::f32::consts::TAU).sin();
+    let thread = 0.5 + 0.5 * (v * THREADS * std::f32::consts::TAU).sin();
+    let wear = tile_fbm(u, v, 4, 4, 443);
+    let h = 0.30 + rib * 0.20 + thread * 0.08 + wear * 0.20;
+    let tone = lerp(0.93, 1.05, rib) * lerp(0.88, 1.12, wear);
+    Texel { h, rgb: grey(tone), rough: 0.84 + (1.0 - rib) * 0.08 }
 }
 
 /// Plain weave height (0..1) and which thread set is on top.

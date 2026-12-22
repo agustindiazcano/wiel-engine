@@ -15,6 +15,48 @@ const SHOULDER: Vec3 = Vec3::new(0.200, 0.435, -0.005);
 const NECK: Vec3 = Vec3::new(0.0, 0.565, 0.010);
 const CULL_RADIUS: f32 = 1.35;
 
+/// Which set of body meshes a soldier wears. All outfits share one skeleton.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Outfit {
+    Marine,
+    /// Police tactical officer in navy uniform.
+    Officer,
+}
+
+impl Outfit {
+    /// Body, face and helmet.
+    fn torso(self) -> [MeshId; 3] {
+        match self {
+            Self::Marine => [MeshId::HumanoidBody, MeshId::HumanoidFace, MeshId::HumanoidHead],
+            Self::Officer => [MeshId::OfficerBody, MeshId::OfficerFace, MeshId::OfficerHelmet],
+        }
+    }
+
+    /// Left thigh, left shin, right thigh, right shin.
+    fn legs(self) -> [MeshId; 4] {
+        match self {
+            Self::Marine => [MeshId::HumanoidThigh, MeshId::HumanoidShin, MeshId::HumanoidThigh, MeshId::HumanoidShin],
+            Self::Officer => [MeshId::OfficerThighL, MeshId::OfficerShin, MeshId::OfficerThighR, MeshId::OfficerShin],
+        }
+    }
+
+    /// Right upper arm, right forearm, left upper arm, left forearm.
+    fn arms(self) -> [MeshId; 4] {
+        match self {
+            Self::Marine => [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm],
+            Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmL],
+        }
+    }
+
+    /// Same as `arms`, with open hands where the outfit has them.
+    fn bind_arms(self) -> [MeshId; 4] {
+        match self {
+            Self::Marine => self.arms(),
+            Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmOpenR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmOpenL],
+        }
+    }
+}
+
 /// Everything needed to pose one soldier for one frame (all angles in radians).
 pub struct SoldierPose {
     pub ground: Vec3,
@@ -30,6 +72,7 @@ pub struct SoldierPose {
     pub reload: f32,
     pub death: f32,
     pub weapon: WeaponKind,
+    pub outfit: Outfit,
     pub tint: [f32; 4],
 }
 
@@ -154,7 +197,30 @@ pub fn pose(p: &SoldierPose) -> Skeleton {
     Skeleton { weapon, body, head, legs: [hips * lt, hips * ls, hips * rt, hips * rs], arms }
 }
 
-const ARM_MESHES: [MeshId; 4] = [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm];
+/// Unarmed T-pose for model inspection: legs straight, arms along X, palms down.
+/// Returns body, head, legs and arms in the order used by `Outfit`.
+fn bind_pose(ground: Vec3, yaw: f32) -> (Mat4, Mat4, [Mat4; 4], [Mat4; 4]) {
+    let root = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), ground);
+    let hips = root * Mat4::from_translation(Vec3::Y * HIP_HEIGHT);
+    let (lt, ls, _) = leg(1.0, 0.0, 0.0, 0.0);
+    let (rt, rs, _) = leg(-1.0, 0.0, 0.0, 0.0);
+    let arm = |s: f32| {
+        let shoulder = Vec3::new(s * SHOULDER.x, SHOULDER.y, SHOULDER.z);
+        let dir = Vec3::X * s;
+        [hips * limb(shoulder, dir, Vec3::new(0.0, 0.86, -0.50)), hips * limb(shoulder + dir * UPPER_ARM, dir, Vec3::NEG_Y)]
+    };
+    let ([ru, rf], [lu, lf]) = (arm(-1.0), arm(1.0));
+    (hips, hips * Mat4::from_translation(NECK), [hips * lt, hips * ls, hips * rt, hips * rs], [ru, rf, lu, lf])
+}
+
+pub fn submit_bind_pose(renderer: &mut Renderer, ground: Vec3, yaw: f32, outfit: Outfit, tint: [f32; 4]) {
+    let (body, head, legs, arms) = bind_pose(ground, yaw);
+    let center = ground + Vec3::new(0.0, 0.9, 0.0);
+    let meshes = outfit.torso().into_iter().chain(outfit.legs()).chain(outfit.bind_arms());
+    for (mesh, m) in meshes.zip([body, head, head].into_iter().chain(legs).chain(arms)) {
+        renderer.submit(mesh, InstanceRaw { model: m.to_cols_array_2d(), color: tint }, center, CULL_RADIUS);
+    }
+}
 
 /// Poses and submits a full third-person soldier. Returns the weapon matrix for muzzle effects.
 pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
@@ -163,13 +229,13 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
     let mut part = |mesh: MeshId, model: Mat4| {
         renderer.submit(mesh, InstanceRaw { model: model.to_cols_array_2d(), color: p.tint }, center, CULL_RADIUS);
     };
-    part(MeshId::HumanoidBody, s.body);
-    part(MeshId::HumanoidFace, s.head);
-    part(MeshId::HumanoidHead, s.head);
-    for (k, m) in s.legs.into_iter().enumerate() {
-        part(if k % 2 == 0 { MeshId::HumanoidThigh } else { MeshId::HumanoidShin }, m);
+    for (mesh, m) in p.outfit.torso().into_iter().zip([s.body, s.head, s.head]) {
+        part(mesh, m);
     }
-    for (mesh, m) in ARM_MESHES.into_iter().zip(s.arms) {
+    for (mesh, m) in p.outfit.legs().into_iter().zip(s.legs) {
+        part(mesh, m);
+    }
+    for (mesh, m) in p.outfit.arms().into_iter().zip(s.arms) {
         part(mesh, m);
     }
     part(p.weapon.mesh(), s.weapon);
@@ -178,9 +244,9 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
 
 /// First-person arms and weapon. `view` maps (-right, up, forward) eye space to world space and
 /// `weapon_local` places the weapon in that same space.
-pub fn submit_viewmodel(renderer: &mut Renderer, view: Mat4, weapon_local: Mat4, weapon: WeaponKind, reload: f32, tint: [f32; 4]) -> Mat4 {
+pub fn submit_viewmodel(renderer: &mut Renderer, view: Mat4, weapon_local: Mat4, weapon: WeaponKind, reload: f32, outfit: Outfit, tint: [f32; 4]) -> Mat4 {
     let arms = arms(&weapon_local, weapon, reload, Vec3::new(-0.23, -0.34, 0.02), Vec3::new(0.13, -0.40, 0.14));
-    for (mesh, m) in ARM_MESHES.into_iter().zip(arms) {
+    for (mesh, m) in outfit.arms().into_iter().zip(arms) {
         renderer.submit_uncullable(mesh, InstanceRaw { model: (view * m).to_cols_array_2d(), color: tint });
     }
     let world = view * weapon_local;
@@ -199,7 +265,7 @@ mod tests {
     use super::*;
 
     fn test_pose(weapon: WeaponKind, stride: f32, phase: f32) -> SoldierPose {
-        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, tint: [1.0; 4] }
+        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, outfit: Outfit::Officer, tint: [1.0; 4] }
     }
 
     #[test]
@@ -221,6 +287,21 @@ mod tests {
             assert!(palm(s.arms[1]).distance(right) < 0.03, "{w:?} right {}", palm(s.arms[1]).distance(right));
             assert!(palm(s.arms[3]).distance(left) < 0.03, "{w:?} left {}", palm(s.arms[3]).distance(left));
         }
+    }
+
+    /// The T-pose stands on the ground, spans the bone lengths and has no mirrored limbs
+    /// (a negative determinant would flip the triangle winding).
+    #[test]
+    fn bind_pose_is_a_t_pose() {
+        let (_, _, legs, arms) = bind_pose(Vec3::ZERO, 0.0);
+        let sole = legs[1].transform_point3(Vec3::new(0.0, -(SHIN + BOOT), 0.0));
+        assert!(sole.y.abs() < 0.01, "sole at {}", sole.y);
+        for (fore, side) in [(arms[1], -1.0), (arms[3], 1.0)] {
+            let palm = fore.transform_point3(Vec3::new(0.0, -(FOREARM + PALM), 0.0));
+            let reach = side * (SHOULDER.x + UPPER_ARM + FOREARM + PALM);
+            assert!(palm.distance(Vec3::new(reach, HIP_HEIGHT + SHOULDER.y, SHOULDER.z)) < 1e-3);
+        }
+        assert!(legs.iter().chain(&arms).all(|m| m.determinant() > 0.99));
     }
 
     #[test]

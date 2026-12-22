@@ -110,8 +110,10 @@ pub const MAT_ROCK: u8 = 12;
 pub const MAT_CAMO: u8 = 13;
 /// Wet xenomorph exoskeleton.
 pub const MAT_CHITIN: u8 = 14;
+/// Fine uniform twill: one thread per millimeter.
+pub const MAT_TWILL: u8 = 15;
 /// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
-pub const MAT_COUNT: usize = 15;
+pub const MAT_COUNT: usize = 16;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -321,7 +323,21 @@ pub enum MeshId {
     HiveTendrils = 41,
     /// Mirrored forearm with the thumb on the other side (right hand).
     HumanoidForearmR = 42,
-    COUNT = 43,
+    // Police tactical officer: same skeleton as the marine, left and right limbs modeled apart.
+    OfficerBody = 43,
+    OfficerFace = 44,
+    OfficerHelmet = 45,
+    OfficerUpperArmL = 46,
+    OfficerUpperArmR = 47,
+    OfficerForearmL = 48,
+    OfficerForearmR = 49,
+    OfficerThighL = 50,
+    OfficerThighR = 51,
+    OfficerShin = 52,
+    /// Forearms with an open hand, used by the bind (T) pose.
+    OfficerForearmOpenL = 53,
+    OfficerForearmOpenR = 54,
+    COUNT = 55,
 }
 
 impl MeshId {
