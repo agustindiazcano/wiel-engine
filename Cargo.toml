@@ -20,3 +20,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# Quick optimized build for iterating: `cargo build --profile iter`. Ship and quote numbers from `release`.
+[profile.iter]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
