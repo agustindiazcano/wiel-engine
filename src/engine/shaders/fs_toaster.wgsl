@@ -55,25 +55,12 @@ fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return extra;
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let mp = material_params(in.mat_id);
-    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
-
-    let to_cam = scene.camera_pos.xyz - in.world_pos;
-    let dist = length(to_cam);
-    let fog_t = fog_factor(dist);
-
-    // Emissive fast-path (tracers, muzzle flashes, sparks)
-    if (in.inst_color.a > 1.0) {
-        let emissive = in.vert_color * in.inst_color.rgb * in.inst_color.a;
-        return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
-    }
-
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
+// Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `mp` = material_params.
+fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>, to_cam: vec3<f32>, dist: f32) -> vec4<f32> {
     let flash = in.uv_pos.w;
     let base_color = in.vert_color * in.inst_color.rgb * ar.rgb * 2.0;
 
+    let fog_t = fog_factor(dist);
     let n = normalize(in.world_normal);
     let l = scene.sun_dir.xyz;
     let v = to_cam / max(dist, 1e-4);
@@ -120,4 +107,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     lit = mix(lit, scene.fog_color.rgb, fog_t);
     return vec4<f32>(tonemap_aces(lit), 1.0);
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let mp = material_params(in.mat_id);
+    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
+
+    let to_cam = scene.camera_pos.xyz - in.world_pos;
+    let dist = length(to_cam);
+    let fog_t = fog_factor(dist);
+
+    // Emissive fast-path (tracers, muzzle flashes, sparks)
+    if (in.inst_color.a > 1.0) {
+        let emissive = in.vert_color * in.inst_color.rgb * in.inst_color.a;
+        return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
+    }
+
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
+    return shade(in, ar, mp, to_cam, dist);
 }

@@ -174,15 +174,8 @@ fn eval_ggx_light(
     return (diffuse + spec) * radiance * n_dot_l;
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let geo_n = normalize(in.world_normal);
-    let mp = material_params(in.mat_id);
-    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
-    let dp1 = dpdx(in.world_pos);
-    let dp2 = dpdy(in.world_pos);
-    let layer = i32(in.mat_id);
-
+// Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `mp` = material_params.
+fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32>, mp: vec4<f32>) -> vec4<f32> {
     let to_cam = scene.camera_pos.xyz - in.world_pos;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
@@ -190,42 +183,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog_t = fog_factor(dist);
     let sun_glare = pow(max(dot(-v, l), 0.0), 8.0) * 0.32 * scene.sun_color.rgb;
     let fog_col = scene.fog_color.rgb + sun_glare;
-
-    // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
-    if (in.inst_color.a > 1.0) {
-        let emissive = in.vert_color * in.inst_color.rgb * (in.inst_color.a * 2.2);
-        return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
-    }
-
-    // Christian Schuler cotangent frame from screen-space derivatives.
-    let dp2perp = cross(dp2, geo_n);
-    let dp1perp = cross(geo_n, dp1);
-    let t_raw = dp2perp * suv.ddx_uv.x + dp1perp * suv.ddy_uv.x;
-    let b_raw = dp2perp * suv.ddx_uv.y + dp1perp * suv.ddy_uv.y;
-    let invmax_sq = max(dot(t_raw, t_raw), dot(b_raw, b_raw));
-    let has_tbn = invmax_sq > 1e-20;
-    let invmax = select(0.0, inverseSqrt(max(invmax_sq, 1e-20)), has_tbn);
-    let t_vec = t_raw * invmax;
-    let b_vec = b_raw * invmax;
-
-    // POM only on materials with depth, faded with distance / minification (no shimmer).
-    var uv = suv.uv;
-    let pom_fade = (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod));
-    if (has_tbn && mp.y > 0.0 && pom_fade > 0.01) {
-        let view_ts = vec3<f32>(dot(v, t_vec), dot(v, b_vec), max(dot(v, geo_n), 0.15));
-        uv = parallax_occlusion_uv(suv.uv, view_ts, layer, mp.y * pom_fade, suv.lod);
-    }
-
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, suv.lod);
-    let nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
-
-    let normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
-    let nx = (nh.r * 2.0 - 1.0) * normal_strength;
-    let ny = (nh.g * 2.0 - 1.0) * normal_strength;
-    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
-    let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
-
-    let ao = nh.b;
     let roughness = clamp(ar.a, 0.10, 0.98);
     let base = clamp(in.vert_color * in.inst_color.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
     let metallic = mp.z;
@@ -288,4 +245,58 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = color + flash_col * (in.uv_pos.w * (0.08 + 0.30 * rim));
 
     return vec4<f32>(mix(color, fog_col, fog_t), 1.0);
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let geo_n = normalize(in.world_normal);
+    let mp = material_params(in.mat_id);
+    let suv = surface_uv(in.uv_pos.xyz, in.uv_n, mp.x);
+    let dp1 = dpdx(in.world_pos);
+    let dp2 = dpdy(in.world_pos);
+    let layer = i32(in.mat_id);
+
+    let to_cam = scene.camera_pos.xyz - in.world_pos;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let l = scene.sun_dir.xyz;
+    let fog_t = fog_factor(dist);
+    let sun_glare = pow(max(dot(-v, l), 0.0), 8.0) * 0.32 * scene.sun_color.rgb;
+    let fog_col = scene.fog_color.rgb + sun_glare;
+
+    // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
+    if (in.inst_color.a > 1.0) {
+        let emissive = in.vert_color * in.inst_color.rgb * (in.inst_color.a * 2.2);
+        return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
+    }
+
+    // Christian Schuler cotangent frame from screen-space derivatives.
+    let dp2perp = cross(dp2, geo_n);
+    let dp1perp = cross(geo_n, dp1);
+    let t_raw = dp2perp * suv.ddx_uv.x + dp1perp * suv.ddy_uv.x;
+    let b_raw = dp2perp * suv.ddx_uv.y + dp1perp * suv.ddy_uv.y;
+    let invmax_sq = max(dot(t_raw, t_raw), dot(b_raw, b_raw));
+    let has_tbn = invmax_sq > 1e-20;
+    let invmax = select(0.0, inverseSqrt(max(invmax_sq, 1e-20)), has_tbn);
+    let t_vec = t_raw * invmax;
+    let b_vec = b_raw * invmax;
+
+    // POM only on materials with depth, faded with distance / minification (no shimmer).
+    var uv = suv.uv;
+    let pom_fade = (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod));
+    if (has_tbn && mp.y > 0.0 && pom_fade > 0.01) {
+        let view_ts = vec3<f32>(dot(v, t_vec), dot(v, b_vec), max(dot(v, geo_n), 0.15));
+        uv = parallax_occlusion_uv(suv.uv, view_ts, layer, mp.y * pom_fade, suv.lod);
+    }
+
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, suv.lod);
+    let nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
+
+    let normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
+    let nx = (nh.r * 2.0 - 1.0) * normal_strength;
+    let ny = (nh.g * 2.0 - 1.0) * normal_strength;
+    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
+    let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
+
+    return shade(in, ar, nh.b, geo_n, n, mp);
 }
