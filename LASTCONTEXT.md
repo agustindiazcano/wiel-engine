@@ -2,6 +2,23 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Mapas grandes (2026-12-22, rama `feat/big-maps` sobre `feat/lv2-refinery`, sin subir)
+- Navegación, grillas, terreno y alcance de cámara dependen del tamaño de cada mapa (`World::walk_half`, `terrain::grid`).
+- `game/insertion.rs`: dos helicópteros bajan 16 soldados en NEON SQUARE, LOST VALLEY y ANTARCTICA. Un mapa nuevo se agrega en `plan`.
+- `game/vehicles.rs`: física simple de helicóptero y lancha. El casco es una barrera por debajo de la cubierta; la playa frena solo a la lancha.
+- Los tests comprueban que los enemigos llegan al punto de aterrizaje desde 32 direcciones en selva y Antártida, y que un helicóptero va a la isla y vuelve.
+- Al salir de NEON SQUARE la hora vuelve a `DAY`; antes su noche pasaba al mapa siguiente.
+- Notebook del autor, 1280x720, `--novsync`, 300 hostiles extra (ninguno en OPEN SEA), 16 soldados, una corrida de `sandbox/bench_big_maps.txt`. FPS promedio (1% low):
+
+| Mapa | TOASTER | PHOTOREAL |
+|---|---|---|
+| NEON SQUARE | 104,1 (72,5) | 68,1 (34,8) |
+| LOST VALLEY | 110,0 (45,9) | 73,5 (36,4) |
+| ANTARCTICA | 149,7 (65,1) | 84,9 (41,1) |
+| OPEN SEA | 156,6 (72,4) | 96,4 (44,8) |
+
+- LOST VALLEY de noche, en una corrida anterior: 91,4 (23,4) y 57,1 (31,0).
+
 ## LV-2 y combate nuevo (2026-12-22, rama `feat/lv2-refinery` sobre `feat/sound`, sin subir)
 - `game/arrival.rs`: una línea de tiempo con las tomas en constantes; las naves son funciones del tiempo (`ships`) y la cámara sale de `shot`. El hangar está en y = 600, la nave nodriza en y = 1200 y la colonia en x = 600 del mismo mundo. `Renderer::space` cambia luz y cielo.
 - `game/civilians.rs`: civiles y `Outbreak` (acercamiento, calma, alarma, contenedores rotos). Hasta la rotura, `ZombieManager::hold` frena las oleadas.
@@ -64,4 +81,4 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- El autor prueba LV-2 y el sonido; ajustar lo que diga y decidir los PR de `feat/sound` y `feat/lv2-refinery`.
+- El autor prueba los mapas grandes, LV-2 y el sonido; ajustar lo que diga y decidir los PR de `feat/sound`, `feat/lv2-refinery` y `feat/big-maps`.
