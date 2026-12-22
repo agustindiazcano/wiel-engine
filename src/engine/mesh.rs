@@ -1,6 +1,7 @@
 //! Procedural meshes, one module per family. Everything is generated at startup (no asset files).
 
 mod builder;
+mod carbine;
 mod dropship;
 mod lod;
 mod officer;
@@ -73,6 +74,7 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::OfficerShin as usize => officer::shin(),
         i if i == MeshId::OfficerForearmOpenL as usize => officer::forearm(false, true),
         i if i == MeshId::OfficerForearmOpenR as usize => officer::forearm(true, true),
+        i if i == MeshId::WeaponCarbine as usize => carbine::build(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

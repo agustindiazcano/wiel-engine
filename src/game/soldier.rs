@@ -48,6 +48,14 @@ impl Outfit {
         }
     }
 
+    /// Weapon model: the officer carries a black carbine as the assault rifle.
+    pub fn weapon(self, weapon: WeaponKind) -> MeshId {
+        match (self, weapon) {
+            (Self::Officer, WeaponKind::AssaultRifle) => MeshId::WeaponCarbine,
+            _ => weapon.mesh(),
+        }
+    }
+
     /// Same as `arms`, with open hands where the outfit has them.
     fn bind_arms(self) -> [MeshId; 4] {
         match self {
@@ -238,7 +246,7 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
     for (mesh, m) in p.outfit.arms().into_iter().zip(s.arms) {
         part(mesh, m);
     }
-    part(p.weapon.mesh(), s.weapon);
+    part(p.outfit.weapon(p.weapon), s.weapon);
     s.weapon
 }
 
@@ -250,7 +258,7 @@ pub fn submit_viewmodel(renderer: &mut Renderer, view: Mat4, weapon_local: Mat4,
         renderer.submit_uncullable(mesh, InstanceRaw { model: (view * m).to_cols_array_2d(), color: tint });
     }
     let world = view * weapon_local;
-    renderer.submit_uncullable(weapon.mesh(), InstanceRaw { model: world.to_cols_array_2d(), color: tint });
+    renderer.submit_uncullable(outfit.weapon(weapon), InstanceRaw { model: world.to_cols_array_2d(), color: tint });
     world
 }
 

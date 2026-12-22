@@ -35,6 +35,8 @@ pub struct Player {
     pub outfit: Outfit,
     /// Shows the third-person model unarmed in T-pose (sandbox model inspection).
     pub bind_pose: bool,
+    /// Shows only the active weapon, 1.4 m above the player position (sandbox model inspection).
+    pub inspect_weapon: bool,
     pub ammo: u32,
     pub max_ammo: u32,
     pub reload_timer: f32,
@@ -88,6 +90,7 @@ impl Player {
             inventory,
             outfit: Outfit::Officer,
             bind_pose: false,
+            inspect_weapon: false,
             ammo,
             max_ammo: stats.mag,
             reload_timer: 0.0,
@@ -472,6 +475,11 @@ impl Player {
             soldier::submit_viewmodel(renderer, view, local, weapon, self.reload_progress(), self.outfit, lerp_col([1.0; 4], flash_col, self.hit_flash * 0.5))
         } else {
             let tint = if self.alive { lerp_col([1.0; 4], flash_col, self.hit_flash) } else { [0.62, 0.55, 0.54, 1.0] };
+            if self.inspect_weapon {
+                let at = self.world_pos() + Vec3::Y * 1.4;
+                let model = Mat4::from_translation(at) * Mat4::from_rotation_y(self.yaw);
+                return renderer.submit(self.outfit.weapon(weapon), InstanceRaw { model: model.to_cols_array_2d(), color: tint }, at, 1.0);
+            }
             if self.bind_pose {
                 return soldier::submit_bind_pose(renderer, self.world_pos(), self.yaw, self.outfit, tint);
             }

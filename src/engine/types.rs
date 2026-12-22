@@ -337,7 +337,9 @@ pub enum MeshId {
     /// Forearms with an open hand, used by the bind (T) pose.
     OfficerForearmOpenL = 53,
     OfficerForearmOpenR = 54,
-    COUNT = 55,
+    /// The officer's version of the assault rifle.
+    WeaponCarbine = 55,
+    COUNT = 56,
 }
 
 impl MeshId {

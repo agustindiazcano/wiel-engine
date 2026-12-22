@@ -44,7 +44,7 @@ fn catmull3(k: &[Vec3], i: usize, t: f32) -> Vec3 {
 }
 
 /// Subdivides a control polyline into a smooth curve.
-fn curve(keys: &[Vec3], sub: usize) -> Vec<Vec3> {
+pub(super) fn curve(keys: &[Vec3], sub: usize) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = (0..keys.len() - 1).flat_map(|i| (0..sub).map(move |s| catmull3(keys, i, s as f32 / sub as f32))).collect();
     out.push(keys[keys.len() - 1]);
     out
@@ -70,7 +70,7 @@ fn folds(b: &mut MeshBuilder, m: Mark, amp: f32, bends: &[f32]) {
 }
 
 /// Rounded convex polygon, counter-clockwise.
-fn round_poly(pts: &[[f32; 2]], r: f32, seg: usize) -> Vec<[f32; 2]> {
+pub(super) fn round_poly(pts: &[[f32; 2]], r: f32, seg: usize) -> Vec<[f32; 2]> {
     let n = pts.len();
     let sub = |a: [f32; 2], b: [f32; 2]| glam::Vec2::from(a) - glam::Vec2::from(b);
     let mut out = Vec::with_capacity(n * (seg + 1));
@@ -87,7 +87,7 @@ fn round_poly(pts: &[[f32; 2]], r: f32, seg: usize) -> Vec<[f32; 2]> {
     out
 }
 
-fn rect(cx: f32, cy: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 2]> {
+pub(super) fn rect(cx: f32, cy: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 2]> {
     let (x, y) = (w * 0.5, h * 0.5);
     round_poly(&[[cx - x, cy - y], [cx + x, cy - y], [cx + x, cy + y], [cx - x, cy + y]], r, if r < 0.0045 { 1 } else { 2 })
 }
@@ -109,16 +109,16 @@ fn star(cx: f32, cy: f32, r: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
-fn disc(cx: f32, cy: f32, r: f32) -> Vec<[f32; 2]> {
+pub(super) fn disc(cx: f32, cy: f32, r: f32) -> Vec<[f32; 2]> {
     (0..10).map(|k| (k as f32 / 10.0 * TAU).sin_cos()).map(|(s, c)| [cx + c * r, cy + s * r]).collect()
 }
 
 /// Maps (right, up, height above surface) to mesh space.
-type Surface<'a> = &'a dyn Fn(f32, f32, f32) -> Vec3;
+pub(super) type Surface<'a> = &'a dyn Fn(f32, f32, f32) -> Vec3;
 
 /// Cushioned slab that follows a curved surface. `fill` = inner rings that carry the curvature.
 /// `solid` also closes the side facing the surface.
-fn slab(b: &mut MeshBuilder, f: Surface, outline: &[[f32; 2]], h0: f32, h1: f32, bevel: f32, fill: usize, solid: bool, col: Rgb) {
+pub(super) fn slab(b: &mut MeshBuilder, f: Surface, outline: &[[f32; 2]], h0: f32, h1: f32, bevel: f32, fill: usize, solid: bool, col: Rgb) {
     let src: Vec<glam::Vec2> = outline.iter().map(|&p| p.into()).collect();
     // Long edges are split so that the slab bends with the surface.
     let mut pts = Vec::with_capacity(src.len() * 2);
@@ -164,7 +164,7 @@ fn slab(b: &mut MeshBuilder, f: Surface, outline: &[[f32; 2]], h0: f32, h1: f32,
 }
 
 /// Flat strap along `path` = (point, outward normal). Open underneath.
-fn strap(b: &mut MeshBuilder, path: &[(Vec3, Vec3)], w: f32, t: f32, col: Rgb) {
+pub(super) fn strap(b: &mut MeshBuilder, path: &[(Vec3, Vec3)], w: f32, t: f32, col: Rgb) {
     let last = path.len() - 1;
     let c = (w * 0.12).min(t);
     let rows: Vec<Vec<Vec3>> = path
@@ -183,7 +183,7 @@ fn strap(b: &mut MeshBuilder, path: &[(Vec3, Vec3)], w: f32, t: f32, col: Rgb) {
 }
 
 /// Closed ring of round section (cuffs, eyelets).
-fn torus(b: &mut MeshBuilder, c: Vec3, u: Vec3, v: Vec3, r: f32, tube: f32, segs: usize, col: Rgb) {
+pub(super) fn torus(b: &mut MeshBuilder, c: Vec3, u: Vec3, v: Vec3, r: f32, tube: f32, segs: usize, col: Rgb) {
     let n = u.cross(v);
     let rows: Vec<Vec<Vec3>> = (0..=segs)
         .map(|i| {
