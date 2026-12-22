@@ -2,7 +2,7 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
-## OPEN SEA ampliada (2026-12-22, rama `feat/carrier-fleet`, sin unir)
+## OPEN SEA ampliada (2026-12-22, rama `feat/carrier-fleet` unida a `main`)
 - Agua transparente sin copiar la profundidad: `submerge` (common.wgsl) tiñe lo sumergido y la superficie (`fs_water`) se mezcla después del cielo. El río usa la misma superficie, opaca.
 - `mesh/carrier.rs`: casco completo de 280 m, islas (`ISLETS`) con playa que baja al fondo; `height`, `footing` y `off_shore` salen de la misma costa.
 - `game/vehicles.rs`: una `Spec` por vehículo. `send` elige lugar para aterrizar o espera en el aire; cada aeronave viaja a su propia altura. La lancha usa `game/sea_route.rs`.
@@ -14,7 +14,7 @@
 | Cubierta | 88 → 90 | 63 → 60 |
 | Pantalla llena de mar | 107 → 81 | 88 → 63 |
 
-- Siguiente paso: que el autor pruebe el manejo y las órdenes desde `V`; después, unir a `main`.
+- Siguiente paso: que el autor pruebe el manejo y las órdenes desde `V`.
 
 ## Mapas grandes (2026-12-22, rama `feat/big-maps` unida a `main`)
 - Navegación, grillas, terreno y alcance de cámara dependen del tamaño de cada mapa (`World::walk_half`, `terrain::grid`).
