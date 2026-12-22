@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
-use wgpu::util::DeviceExt;
+use wgpu::util::StagingBelt;
 use winit::window::Window;
 
 use crate::engine::geometry::{GeometryArena, GpuMesh};
@@ -42,6 +42,8 @@ const SHADOW_FILTER_MARGIN: f32 = 0.25;
 /// Pebbles and small debris do not cast shadows: they are thinner than a few shadow texels.
 const MIN_CASTER_RADIUS: f32 = 0.60;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
+/// Holds a typical frame of instances, HUD vertices and the scene uniform.
+const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
 
 struct LightingPreset {
     sun_dir: Vec3,
@@ -161,6 +163,29 @@ struct ScenePipelines {
     sky: wgpu::RenderPipeline,
 }
 
+/// Writes per-frame data through the staging belt, which reuses its mapped chunks.
+struct Uploader<'a> {
+    belt: &'a mut StagingBelt,
+    device: &'a wgpu::Device,
+    encoder: &'a mut wgpu::CommandEncoder,
+}
+
+impl Uploader<'_> {
+    /// Fills the start of `target` with `parts` back to back, `len` items in total.
+    fn write<'p, T: bytemuck::Pod>(&mut self, target: &wgpu::Buffer, len: usize, parts: impl IntoIterator<Item = &'p [T]>) {
+        let Some(size) = wgpu::BufferSize::new((len * std::mem::size_of::<T>()) as u64) else {
+            return;
+        };
+        let mut view = self.belt.write_buffer(self.encoder, target, 0, size, self.device);
+        let mut at = 0;
+        for part in parts {
+            let bytes: &[u8] = bytemuck::cast_slice(part);
+            view[at..at + bytes.len()].copy_from_slice(bytes);
+            at += bytes.len();
+        }
+    }
+}
+
 /// GPU-animated creature batch (32 bytes per creature). Near creatures use the detailed mesh;
 /// far ones use the levels of the LOD mesh, and casters its shadow level. One buffer:
 /// `[near | far levels | shadow]`.
@@ -171,7 +196,6 @@ struct CreatureBatch {
     near: Vec<ZombieInstanceRaw>,
     far: [Vec<ZombieInstanceRaw>; MAX_LODS],
     shadow: Vec<ZombieInstanceRaw>,
-    packed: Vec<ZombieInstanceRaw>,
     buffer: wgpu::Buffer,
     capacity: usize,
 }
@@ -186,7 +210,6 @@ impl CreatureBatch {
             near: Vec::with_capacity(cap),
             far: std::array::from_fn(|_| Vec::with_capacity(cap)),
             shadow: Vec::with_capacity(cap),
-            packed: Vec::with_capacity(cap * 2),
             buffer: create_creature_buffer(device, label, cap),
             capacity: cap,
         }
@@ -202,21 +225,14 @@ impl CreatureBatch {
         (self.near.len() + self.far.iter().map(Vec::len).sum::<usize>()) as u32
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.packed.clear();
-        self.packed.extend_from_slice(&self.near);
-        for level in &self.far {
-            self.packed.extend_from_slice(level);
+    fn upload(&mut self, uploader: &mut Uploader<'_>) {
+        let len = self.visible() as usize + self.shadow.len();
+        if len > self.capacity {
+            self.capacity = len.max(self.capacity * 2).next_power_of_two();
+            self.buffer = create_creature_buffer(uploader.device, self.label, self.capacity);
         }
-        self.packed.extend_from_slice(&self.shadow);
-        if self.packed.is_empty() {
-            return;
-        }
-        if self.packed.len() > self.capacity {
-            self.capacity = self.packed.len().max(self.capacity * 2).next_power_of_two();
-            self.buffer = create_creature_buffer(device, self.label, self.capacity);
-        }
-        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.packed));
+        let parts = std::iter::once(&self.near).chain(&self.far).chain(std::iter::once(&self.shadow));
+        uploader.write(&self.buffer, len, parts.map(Vec::as_slice));
     }
 
     /// Returns (draw calls, triangles).
@@ -293,6 +309,7 @@ pub struct Renderer {
     bloom: BloomResources,
 
     // Shared uniform & bind groups
+    uniform: SceneUniform,
     scene_buffer: wgpu::Buffer,
     shadow_bind_group: wgpu::BindGroup,
     scene_bind_group: wgpu::BindGroup,
@@ -312,6 +329,8 @@ pub struct Renderer {
     hud_toaster_pipeline: wgpu::RenderPipeline,
     hud_photoreal_pipeline: wgpu::RenderPipeline,
 
+    belt: StagingBelt,
+
     // Uploaded procedural meshes indexed by MeshId as usize
     arena: GeometryArena,
 
@@ -320,7 +339,6 @@ pub struct Renderer {
     /// Moving casters, and static ones gathered only in frames that draw them.
     dynamic_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
     static_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
-    packed_instances: Vec<InstanceRaw>,
     draw_batches: Vec<DrawBatch>,
     shadow_batches: Vec<DrawBatch>,
     instance_buffer: wgpu::Buffer,
@@ -461,49 +479,11 @@ impl Renderer {
         });
 
         let default_preset = lighting_preset(TimeOfDay::Day, MapId::EarthOutpost);
-        let initial_uniform = SceneUniform {
-            view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            camera_pos: [0.0, 10.0, 10.0, 0.0],
-            sun_dir: [
-                default_preset.sun_dir.x,
-                default_preset.sun_dir.y,
-                default_preset.sun_dir.z,
-                default_preset.ambient,
-            ],
-            sun_color: [
-                default_preset.sun_color[0],
-                default_preset.sun_color[1],
-                default_preset.sun_color[2],
-                default_preset.fog_start,
-            ],
-            fog_color: [
-                default_preset.fog_color[0],
-                default_preset.fog_color[1],
-                default_preset.fog_color[2],
-                default_preset.fog_end,
-            ],
-            sky_color: [
-                default_preset.sky_color[0],
-                default_preset.sky_color[1],
-                default_preset.sky_color[2],
-                GraphicsMode::Toaster as u32 as f32,
-            ],
-            ground_color: [
-                default_preset.ground_color[0],
-                default_preset.ground_color[1],
-                default_preset.ground_color[2],
-                TimeOfDay::Day as u32 as f32,
-            ],
-            flash_pos: [0.0, 0.0, 0.0, 0.0],
-            flash_dir: [0.0, 0.0, -1.0, default_preset.flashlight],
-            inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            map_params: [0.0; 4],
-        };
-        let scene_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene_uniform_buffer"),
-            contents: bytemuck::bytes_of(&initial_uniform),
+            size: std::mem::size_of::<SceneUniform>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         // Shadow pass bind group: binding 0 = SceneUniform (VERTEX)
@@ -814,6 +794,7 @@ impl Renderer {
             bloom_bgl,
             bloom_sampler,
             bloom,
+            uniform: bytemuck::Zeroable::zeroed(),
             scene_buffer,
             shadow_bind_group,
             scene_bind_group,
@@ -828,11 +809,11 @@ impl Renderer {
             bloom_composite_pipeline,
             hud_toaster_pipeline,
             hud_photoreal_pipeline,
+            belt: StagingBelt::new(UPLOAD_CHUNK_SIZE),
             arena,
             pending_instances: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dynamic_casters: std::array::from_fn(|_| Vec::new()),
             static_casters: std::array::from_fn(|_| Vec::new()),
-            packed_instances: Vec::with_capacity(INITIAL_INSTANCE_CAPACITY),
             draw_batches: Vec::with_capacity(MeshId::ALL_COUNT * MAX_LODS),
             shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
             instance_buffer,
@@ -922,7 +903,7 @@ impl Renderer {
             Vec3::NEG_Z
         };
 
-        let uniform = SceneUniform {
+        self.uniform = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
             camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, elapsed_time],
@@ -966,8 +947,6 @@ impl Renderer {
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             map_params: [map_id as u32 as f32, 0.0, 0.0, 0.0],
         };
-        self.queue
-            .write_buffer(&self.scene_buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// Forgets the cached static shadows. Call before `begin_frame` when world props change.
@@ -1100,64 +1079,38 @@ impl Renderer {
             return Ok(RenderStats::default());
         }
 
-        // Pack main and shadow instances by mesh into a single contiguous staging vec
-        // so both passes share one queue.write_buffer upload per frame.
-        self.packed_instances.clear();
+        // Lay out the instance buffer: main batches by detail level, then moving and static casters.
         self.draw_batches.clear();
         self.shadow_batches.clear();
+        let mut packed = 0;
+        let mut batch = |mesh_idx, lod, bucket: &[InstanceRaw]| {
+            let start = packed;
+            packed += bucket.len() as u32;
+            (packed > start).then_some(DrawBatch { mesh_idx, lod, start, end: packed })
+        };
 
         // Finest level first, which is roughly front to back.
         for lod in 0..MAX_LODS {
-            for mesh_idx in 0..MeshId::ALL_COUNT {
-                let bucket = &self.pending_instances[mesh_idx][lod];
-                if bucket.is_empty() {
-                    continue;
-                }
-                let start = self.packed_instances.len() as u32;
-                self.packed_instances.extend_from_slice(bucket);
-                let end = self.packed_instances.len() as u32;
-                self.draw_batches.push(DrawBatch { mesh_idx, lod, start, end });
+            for (mesh_idx, levels) in self.pending_instances.iter().enumerate() {
+                self.draw_batches.extend(batch(mesh_idx, lod, &levels[lod]));
             }
         }
-
-        let main_instances = self.packed_instances.len();
+        let main_instances = self.draw_batches.last().map_or(0, |b| b.end);
 
         let mut dynamic_batches = 0;
         for casters in [&self.dynamic_casters, &self.static_casters] {
             dynamic_batches = self.shadow_batches.len();
             for (mesh_idx, bucket) in casters.iter().enumerate() {
-                if bucket.is_empty() {
-                    continue;
-                }
-                let start = self.packed_instances.len() as u32;
-                self.packed_instances.extend_from_slice(bucket);
-                let end = self.packed_instances.len() as u32;
-                self.shadow_batches.push(DrawBatch { mesh_idx, lod: 0, start, end });
+                self.shadow_batches.extend(batch(mesh_idx, 0, bucket));
             }
         }
 
-        let total_packed = self.packed_instances.len();
+        let total_packed = self.shadow_batches.last().map_or(main_instances, |b| b.end) as usize;
         if total_packed > 0 {
             self.ensure_instance_capacity(total_packed);
-            self.queue.write_buffer(
-                &self.instance_buffer,
-                0,
-                bytemuck::cast_slice(&self.packed_instances),
-            );
         }
-
-        self.zombies.upload(&self.device, &self.queue);
-        self.xenos.upload(&self.device, &self.queue);
-        let zombie_main_count = self.zombies.visible();
-        let xeno_main_count = self.xenos.visible();
-
         if !self.hud_vertices.is_empty() {
             self.ensure_hud_capacity(self.hud_vertices.len());
-            self.queue.write_buffer(
-                &self.hud_buffer,
-                0,
-                bytemuck::cast_slice(&self.hud_vertices),
-            );
         }
 
         let t_acquire = std::time::Instant::now();
@@ -1172,6 +1125,24 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame_encoder"),
             });
+
+        // Uploads go straight into mapped staging memory, ahead of the passes that read them.
+        let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
+        let buckets = self
+            .draw_batches
+            .iter()
+            .map(|b| &self.pending_instances[b.mesh_idx][b.lod])
+            .chain(dynamic.iter().map(|b| &self.dynamic_casters[b.mesh_idx]))
+            .chain(statics.iter().map(|b| &self.static_casters[b.mesh_idx]));
+        let mut uploader = Uploader { belt: &mut self.belt, device: &self.device, encoder: &mut encoder };
+        uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
+        uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        uploader.write(&self.hud_buffer, self.hud_vertices.len(), [self.hud_vertices.as_slice()]);
+        self.zombies.upload(&mut uploader);
+        self.xenos.upload(&mut uploader);
+        self.belt.finish();
+        let zombie_main_count = self.zombies.visible();
+        let xeno_main_count = self.xenos.visible();
 
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
@@ -1366,6 +1337,7 @@ impl Renderer {
         };
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.belt.recall();
         self.static_shadow_key = Some(self.shadow_key);
 
         if let Some((path, buf, w, h, padded)) = capture {
@@ -1400,7 +1372,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances as u32 + zombie_main_count + xeno_main_count,
+            total_instances: main_instances + zombie_main_count + xeno_main_count,
             culled_instances: self.culled_count,
             triangles,
         })
