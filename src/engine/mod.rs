@@ -1,6 +1,7 @@
 pub mod camera;
 pub mod characters;
 pub mod font;
+pub mod frame_clock;
 pub mod geometry;
 pub mod gpu_timer;
 pub mod shaders;
