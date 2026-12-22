@@ -89,7 +89,10 @@ without wgpu's runtime checks.
 
 ## Compared with Three.js
 
-This is an argument from architecture. Nothing here was benchmarked against Three.js.
+Measured on one frame of the real map (UHD 620, 1920x1009, TOASTER, `bench/realmap`): engine 64 FPS, Three.js with
+the engine's own shaders, LOD and culling 58 FPS, a typical Three.js scene 39 FPS. The worst frames are longer in the
+engine (p99 43 ms against 24 ms). Most of the gain comes from LOD, culling, cached shadows and shaders, not from the
+language. The table explains where the costs differ.
 
 | Cost | Three.js | This engine |
 |---|---|---|
