@@ -7,9 +7,6 @@ use glam::Vec2;
 
 use crate::game::world::World;
 
-const SIZE: usize = 104;
-const HALF: f32 = SIZE as f32 * 0.5;
-const CELLS: usize = SIZE * SIZE;
 /// Clearance kept from walls, about the radius of a soldier.
 const CLEARANCE: f32 = 0.42;
 const FAR: u16 = u16::MAX;
@@ -25,6 +22,8 @@ struct Field {
 }
 
 pub struct Nav {
+    /// Cells per side; the grid covers `World::walk_half` around the origin.
+    size: usize,
     blocked: Vec<bool>,
     fields: Vec<Field>,
     /// Distance to the closest prey of the hostiles.
@@ -34,17 +33,17 @@ pub struct Nav {
     clock: u32,
 }
 
-fn cell(p: Vec2) -> usize {
-    let c = |v: f32| ((v + HALF).max(0.0) as usize).min(SIZE - 1);
-    c(p.y) * SIZE + c(p.x)
+fn cell(size: usize, p: Vec2) -> usize {
+    let c = |v: f32| ((v + size as f32 * 0.5).max(0.0) as usize).min(size - 1);
+    c(p.y) * size + c(p.x)
 }
 
-fn center(i: usize) -> Vec2 {
-    Vec2::new((i % SIZE) as f32, (i / SIZE) as f32) + Vec2::splat(0.5 - HALF)
+fn center(size: usize, i: usize) -> Vec2 {
+    Vec2::new((i % size) as f32, (i / size) as f32) + Vec2::splat(0.5 - size as f32 * 0.5)
 }
 
 /// Walking distances from every free cell to the nearest seed.
-fn flood(blocked: &[bool], seeds: impl Iterator<Item = usize>, dist: &mut [u16], queue: &mut VecDeque<u32>) {
+fn flood(size: usize, blocked: &[bool], seeds: impl Iterator<Item = usize>, dist: &mut [u16], queue: &mut VecDeque<u32>) {
     dist.fill(FAR);
     queue.clear();
     for s in seeds {
@@ -55,7 +54,7 @@ fn flood(blocked: &[bool], seeds: impl Iterator<Item = usize>, dist: &mut [u16],
     }
     while let Some(i) = queue.pop_front() {
         let i = i as usize;
-        let (x, y, next) = (i % SIZE, i / SIZE, dist[i] + 1);
+        let (x, y, next) = (i % size, i / size, dist[i] + 1);
         let mut visit = |n: usize| {
             if dist[n] == FAR && !blocked[n] {
                 dist[n] = next;
@@ -65,14 +64,14 @@ fn flood(blocked: &[bool], seeds: impl Iterator<Item = usize>, dist: &mut [u16],
         if x > 0 {
             visit(i - 1);
         }
-        if x + 1 < SIZE {
+        if x + 1 < size {
             visit(i + 1);
         }
         if y > 0 {
-            visit(i - SIZE);
+            visit(i - size);
         }
-        if y + 1 < SIZE {
-            visit(i + SIZE);
+        if y + 1 < size {
+            visit(i + size);
         }
     }
 }
@@ -80,11 +79,12 @@ fn flood(blocked: &[bool], seeds: impl Iterator<Item = usize>, dist: &mut [u16],
 impl Nav {
     pub fn new(world: &World) -> Self {
         let mut nav = Self {
-            blocked: vec![false; CELLS],
+            size: 0,
+            blocked: Vec::new(),
             fields: Vec::with_capacity(FIELDS),
-            prey: vec![FAR; CELLS],
+            prey: Vec::new(),
             prey_timer: 0.0,
-            queue: VecDeque::with_capacity(CELLS),
+            queue: VecDeque::new(),
             clock: 0,
         };
         nav.rebuild(world);
@@ -92,40 +92,47 @@ impl Nav {
     }
 
     pub fn rebuild(&mut self, world: &World) {
+        let size = world.walk_half.ceil() as usize * 2;
+        let cells = size * size;
+        self.size = size;
         self.fields.clear();
-        self.prey.fill(FAR);
+        self.prey.clear();
+        self.prey.resize(cells, FAR);
         self.prey_timer = 0.0;
-        self.blocked.fill(false);
+        self.blocked.clear();
+        self.blocked.extend((0..cells).map(|i| !world.walkable(center(size, i))));
+        self.queue.reserve(cells);
+        let half = size as f32 * 0.5;
         for c in world.props.iter().filter_map(|p| p.collider.as_ref()) {
             let lo = Vec2::new(c.min.x, c.min.z) - CLEARANCE;
             let hi = Vec2::new(c.max.x, c.max.z) + CLEARANCE;
             let range = |a: f32, b: f32| {
                 // Cells whose center lies inside the inflated box.
-                let first = (a + HALF - 0.5).ceil().max(0.0) as usize;
-                let last = (b + HALF - 0.5).floor();
-                first..if last < 0.0 { 0 } else { (last as usize + 1).min(SIZE) }
+                let first = (a + half - 0.5).ceil().max(0.0) as usize;
+                let last = (b + half - 0.5).floor();
+                first..if last < 0.0 { 0 } else { (last as usize + 1).min(size) }
             };
             for y in range(lo.y, hi.y) {
                 for x in range(lo.x, hi.x) {
-                    self.blocked[y * SIZE + x] = true;
+                    self.blocked[y * size + x] = true;
                 }
             }
         }
     }
 
     pub fn is_blocked(&self, p: Vec2) -> bool {
-        self.blocked[cell(p)]
+        self.blocked[cell(self.size, p)]
     }
 
     /// Whether a unit can walk straight from `a` to `b`.
     pub fn clear(&self, a: Vec2, b: Vec2) -> bool {
         let d = b - a;
-        let (goal, start) = (cell(b), cell(a));
-        let (mut x, mut y) = ((start % SIZE) as i32, (start / SIZE) as i32);
+        let (size, goal, start) = (self.size, cell(self.size, b), cell(self.size, a));
+        let (mut x, mut y) = ((start % size) as i32, (start / size) as i32);
         let step = |v: f32| if v < 0.0 { -1 } else { 1 };
         // Distance along the line, in units of `d`, to the next border and between borders.
         let border = |c: i32, p: f32, v: f32| {
-            let edge = (c + (v >= 0.0) as i32) as f32 - HALF;
+            let edge = (c + (v >= 0.0) as i32) as f32 - self.size as f32 * 0.5;
             if v == 0.0 { f32::INFINITY } else { (edge - p) / v }
         };
         let (mut tx, mut ty) = (border(x, a.x, d.x), border(y, a.y, d.y));
@@ -136,11 +143,11 @@ impl Nav {
             } else {
                 (y, ty) = (y + step(d.y), ty + dy);
             }
-            if !(0..SIZE as i32).contains(&x) || !(0..SIZE as i32).contains(&y) {
+            if !(0..size as i32).contains(&x) || !(0..size as i32).contains(&y) {
                 return true;
             }
             // The ends may touch a wall: units stand next to them.
-            let i = y as usize * SIZE + x as usize;
+            let i = y as usize * size + x as usize;
             if i == goal {
                 return true;
             }
@@ -152,14 +159,14 @@ impl Nav {
     }
 
     fn free_near(&self, p: Vec2) -> usize {
-        let i = cell(p);
+        let i = cell(self.size, p);
         if !self.blocked[i] {
             return i;
         }
         for r in 1..8 {
             let best = (0..r * 8)
                 .map(|k| p + Vec2::from_angle(k as f32 / (r * 8) as f32 * std::f32::consts::TAU) * r as f32)
-                .map(cell)
+                .map(|p| cell(self.size, p))
                 .find(|&c| !self.blocked[c]);
             if let Some(c) = best {
                 return c;
@@ -169,13 +176,13 @@ impl Nav {
     }
 
     /// Direction downhill in a field, or `None` where it does not reach.
-    fn descend(blocked: &[bool], dist: &[u16], p: Vec2) -> Option<Vec2> {
-        let i = cell(p);
-        let (x, y) = ((i % SIZE) as i32, (i / SIZE) as i32);
+    fn descend(size: usize, blocked: &[bool], dist: &[u16], p: Vec2) -> Option<Vec2> {
+        let i = cell(size, p);
+        let (x, y) = ((i % size) as i32, (i / size) as i32);
         let at = |dx: i32, dy: i32| {
             let (nx, ny) = (x + dx, y + dy);
-            let inside = (0..SIZE as i32).contains(&nx) && (0..SIZE as i32).contains(&ny);
-            inside.then(|| ny as usize * SIZE + nx as usize).filter(|&n| !blocked[n])
+            let inside = (0..size as i32).contains(&nx) && (0..size as i32).contains(&ny);
+            inside.then(|| ny as usize * size + nx as usize).filter(|&n| !blocked[n])
         };
         let mut best = (dist[i], None);
         for dy in -1..=1 {
@@ -190,7 +197,7 @@ impl Nav {
                 }
             }
         }
-        best.1.map(|n| (center(n) - p).normalize_or_zero())
+        best.1.map(|n| (center(size, n) - p).normalize_or_zero())
     }
 
     /// Unit direction to walk from `from` to `goal`.
@@ -205,18 +212,18 @@ impl Nav {
             Some(k) => k,
             None => {
                 let k = if self.fields.len() < FIELDS {
-                    self.fields.push(Field { goal: 0, used: 0, dist: vec![FAR; CELLS] });
+                    self.fields.push(Field { goal: 0, used: 0, dist: vec![FAR; self.blocked.len()] });
                     self.fields.len() - 1
                 } else {
                     (0..FIELDS).min_by_key(|&k| self.fields[k].used).unwrap_or(0)
                 };
                 self.fields[k].goal = target;
-                flood(&self.blocked, std::iter::once(target), &mut self.fields[k].dist, &mut self.queue);
+                flood(self.size, &self.blocked, std::iter::once(target), &mut self.fields[k].dist, &mut self.queue);
                 k
             }
         };
         self.fields[slot].used = self.clock;
-        Self::descend(&self.blocked, &self.fields[slot].dist, from).unwrap_or(direct)
+        Self::descend(self.size, &self.blocked, &self.fields[slot].dist, from).unwrap_or(direct)
     }
 
     /// Refreshes the field that leads hostiles to the nearest of `prey`.
@@ -224,7 +231,8 @@ impl Nav {
         self.prey_timer -= dt;
         if self.prey_timer <= 0.0 {
             self.prey_timer = PREY_PERIOD;
-            flood(&self.blocked, prey.map(cell), &mut self.prey, &mut self.queue);
+            let size = self.size;
+            flood(self.size, &self.blocked, prey.map(|p| cell(size, p)), &mut self.prey, &mut self.queue);
         }
     }
 
@@ -234,7 +242,7 @@ impl Nav {
         if self.clear(from, goal) {
             return direct;
         }
-        Self::descend(&self.blocked, &self.prey, from).unwrap_or(direct)
+        Self::descend(self.size, &self.blocked, &self.prey, from).unwrap_or(direct)
     }
 }
 
@@ -248,7 +256,7 @@ mod tests {
         let mut nav = Nav::new(&World::generate(MapId::EarthOutpost));
         nav.blocked.fill(false);
         for y in 0..90 {
-            nav.blocked[y * SIZE + SIZE / 2] = true;
+            nav.blocked[y * nav.size + nav.size / 2] = true;
         }
         nav
     }

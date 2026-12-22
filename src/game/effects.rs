@@ -5,15 +5,13 @@ use rand::Rng;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::font::{draw_text, draw_text_centered, StackText};
-use crate::engine::mesh::terrain_height;
+use crate::engine::mesh::{terrain_ceiling, terrain_height};
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
 
-/// Upper bound of `terrain_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
-pub(crate) const TERRAIN_MAX_HEIGHT: f32 = 1.63;
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -347,6 +345,7 @@ impl Effects {
     }
 
     pub fn update(&mut self, dt: f32) {
+        let ceiling = terrain_ceiling();
         self.blast.1 = (self.blast.1 - dt * 3.2).max(0.0);
         self.damage_vignette = (self.damage_vignette - dt * 1.9).max(0.0);
         self.hit_marker = (self.hit_marker - dt * 7.0).max(0.0);
@@ -379,7 +378,7 @@ impl Effects {
 
             let rest = p.size * 0.4;
             // Nothing this high can touch the ground.
-            if p.pos.y >= TERRAIN_MAX_HEIGHT + rest {
+            if p.pos.y >= ceiling + rest {
                 continue;
             }
             let ground = terrain_height(p.pos.x, p.pos.z) + rest;

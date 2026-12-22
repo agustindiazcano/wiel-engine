@@ -1,5 +1,6 @@
-use crate::engine::mesh::terrain_height;
-use crate::game::effects::TERRAIN_MAX_HEIGHT;
+use crate::engine::math::Ray;
+use crate::engine::mesh::{raycast_ground, terrain_ceiling, terrain_height};
+use glam::Vec3;
 
 /// `terrain_height` without its flat-center early-out.
 fn full_formula(x: f32, z: f32) -> f32 {
@@ -38,5 +39,15 @@ fn height_never_exceeds_the_particle_bound() {
             max = max.max(terrain_height(i as f32 * 0.25, j as f32 * 0.25));
         }
     }
-    assert!(max <= TERRAIN_MAX_HEIGHT, "{max}");
+    assert!(max <= terrain_ceiling(), "{max}");
+}
+
+#[test]
+fn a_ray_lands_on_the_ground() {
+    for k in 0..40 {
+        let dir = Vec3::new((k as f32).sin(), -0.6, (k as f32).cos()).normalize();
+        let p = raycast_ground(&Ray { origin: Vec3::new(4.0, 17.0, -20.0), dir }, 200.0).expect("hits");
+        assert!((p.y - terrain_height(p.x, p.z)).abs() < 1e-2, "{p}");
+    }
+    assert!(raycast_ground(&Ray { origin: Vec3::new(0.0, 9.0, 0.0), dir: Vec3::Y }, 200.0).is_none());
 }

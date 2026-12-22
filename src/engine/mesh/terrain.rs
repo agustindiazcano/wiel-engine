@@ -6,6 +6,7 @@ use glam::Vec3;
 
 use super::builder::*;
 use super::city;
+use crate::engine::math::Ray;
 use crate::engine::types::*;
 
 /// Ground profile selected by the active map (read by every `terrain_height` caller).
@@ -28,6 +29,46 @@ fn city_height(x: f32, z: f32) -> f32 {
     let on_block = x.abs() > city::AVE_HALF && z.abs() > city::STREET_HALF;
     let on_plaza = x.abs() < city::PLAZA_HALF_X && z > city::PLAZA_Z.0 && z < city::PLAZA_Z.1;
     if on_block || on_plaza { city::CURB_H } else { 0.0 }
+}
+
+/// Upper bound of `terrain_height` where fights happen; particles above it skip the ground test.
+pub fn terrain_ceiling() -> f32 {
+    match GROUND_PROFILE.load(Ordering::Relaxed) {
+        p if p == GroundProfile::City as u8 => city::CURB_H,
+        p if p == GroundProfile::Refinery as u8 => 16.0,
+        _ => ROLLING_MAX,
+    }
+}
+
+/// Upper bound of `rolling_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
+pub const ROLLING_MAX: f32 = 1.63;
+
+/// Where a ray meets the ground: marches down from the highest ground, then bisects.
+pub fn raycast_ground(ray: &Ray, range: f32) -> Option<Vec3> {
+    let at = |t: f32| ray.origin + ray.dir * t;
+    let above = |p: Vec3| p.y > terrain_height(p.x, p.z);
+    let top = terrain_ceiling();
+    let mut t = if ray.origin.y > top {
+        if ray.dir.y >= -1e-4 {
+            return None;
+        }
+        (top - ray.origin.y) / ray.dir.y
+    } else {
+        0.0
+    };
+    while t < range {
+        let next = t + 0.8;
+        if !above(at(next)) {
+            let (mut lo, mut hi) = (t, next);
+            for _ in 0..12 {
+                let mid = (lo + hi) * 0.5;
+                if above(at(mid)) { lo = mid } else { hi = mid }
+            }
+            return Some(at(hi));
+        }
+        t = next;
+    }
+    None
 }
 
 /// Ground height of the active map.
@@ -95,11 +136,10 @@ pub const TERRAIN_SIZE: f32 = 140.0;
 pub const CHUNKS: usize = 10;
 pub const CHUNK_QUADS: usize = 16;
 
-/// 87 cm grid over 140 m. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
+/// 160 x 160 quads over `size` meters. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
 /// material carries everything below 3 m.
-fn grid(mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+fn grid(size: f32, mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
     let n = CHUNKS * CHUNK_QUADS;
-    let size = TERRAIN_SIZE;
     let step = size / n as f32;
     let eps = 0.5_f32;
     let mut vertices = Vec::with_capacity((n + 1) * (n + 1));
@@ -139,7 +179,7 @@ pub fn earth() -> MeshData {
     let dirt = srgb(0.50, 0.42, 0.32);
     let mud = srgb(0.31, 0.25, 0.19);
     let ash = srgb(0.16, 0.15, 0.14);
-    grid(MAT_TERRAIN, rolling_height, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.16 + Vec3::splat(5.0), 4);
@@ -172,7 +212,7 @@ pub fn alien() -> MeshData {
     let ash = srgb(0.55, 0.53, 0.49);
     let wet = srgb(0.20, 0.22, 0.24);
     let creep = srgb(0.21, 0.27, 0.26);
-    grid(MAT_ROCK, rolling_height, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_ROCK, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let n1 = fbm3(p * 0.11 + Vec3::splat(9.0), 4);
         let n2 = fbm3(p * 0.6, 3);
@@ -196,7 +236,7 @@ pub fn waste() -> MeshData {
     let clay = srgb(0.48, 0.44, 0.39);
     let mud = srgb(0.27, 0.245, 0.22);
     let burnt = srgb(0.13, 0.125, 0.12);
-    grid(MAT_TERRAIN, rolling_height, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.13 + Vec3::splat(21.0), 4);
@@ -217,7 +257,7 @@ pub fn refinery() -> MeshData {
     let rock = srgb(0.30, 0.25, 0.22);
     let paved = srgb(0.33, 0.33, 0.32);
     let oil = srgb(0.12, 0.11, 0.10);
-    grid(MAT_TERRAIN, crater_height, |x, y, z, n| {
+    grid(TERRAIN_SIZE, MAT_TERRAIN, crater_height, |x, y, z, n| {
         let p = Vec3::new(x, 0.0, z);
         let n1 = fbm3(p * 0.11 + Vec3::splat(33.0), 4);
         let n2 = fbm3(p * 0.7, 3);

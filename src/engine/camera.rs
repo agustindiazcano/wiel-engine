@@ -7,7 +7,6 @@ const MIN_DISTANCE: f32 = 10.0;
 const MAX_DISTANCE: f32 = 42.0;
 /// Zoom and reach of the command view.
 const COMMAND_MAX_DISTANCE: f32 = 62.0;
-const COMMAND_REACH: f32 = 54.0;
 const FPS_FOV_DEG: f32 = 70.0;
 const FPS_NEAR: f32 = 0.08;
 const FPS_MAX_PITCH: f32 = 1.15;
@@ -35,6 +34,8 @@ pub struct TacticalCamera {
     pub aspect: f32,
     pub near: f32,
     pub far: f32,
+    /// How far from the origin the command view can slide.
+    pub reach: f32,
     pub shake_time: f32,
     pub shake_intensity: f32,
     pub mode: CameraMode,
@@ -62,6 +63,7 @@ impl TacticalCamera {
             aspect: aspect.max(0.01),
             near: 0.5,
             far: 220.0,
+            reach: 54.0,
             shake_time: 0.0,
             shake_intensity: 0.0,
             mode: CameraMode::Tactical3rd,
@@ -278,8 +280,8 @@ impl TacticalCamera {
     /// Slides the command view over the ground. `step` is right and forward, in screen terms.
     pub fn pan(&mut self, step: Vec2) {
         let d = (self.right_xz() * step.x + self.forward_xz() * step.y) * self.distance;
-        self.target.x = (self.target.x + d.x).clamp(-COMMAND_REACH, COMMAND_REACH);
-        self.target.z = (self.target.z + d.y).clamp(-COMMAND_REACH, COMMAND_REACH);
+        self.target.x = (self.target.x + d.x).clamp(-self.reach, self.reach);
+        self.target.z = (self.target.z + d.y).clamp(-self.reach, self.reach);
     }
 
     pub fn add_shake(&mut self, intensity: f32, duration: f32) {

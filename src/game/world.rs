@@ -76,6 +76,8 @@ pub struct World {
     /// Grass patches (visual only), drawn within a short radius around the camera.
     grass: Vec<InstanceRaw>,
     pub arena_half_size: f32,
+    /// Half side of the square that units on foot can reach.
+    pub walk_half: f32,
     pub map_id: MapId,
     /// Per-map terrain albedo multiplier (keeps a single shared terrain mesh / VBO).
     pub terrain_tint: [f32; 4],
@@ -593,14 +595,14 @@ impl World {
         Self::finalize(props, arena_half_size, MapId::AlienHive, [1.0, 1.0, 1.0, 1.0])
     }
 
-    /// Indexes all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
+    /// Indexes all static colliders once into a flat 64x64 CSR grid that covers the arena.
     fn finalize(
         props: Vec<StaticProp>,
         arena_half_size: f32,
         map_id: MapId,
         terrain_tint: [f32; 4],
     ) -> Self {
-        let mut collider_grid = SpatialGrid::new(2.0);
+        let mut collider_grid = SpatialGrid::new(cell_for(arena_half_size, 2.0));
         for (idx, prop) in props.iter().enumerate() {
             if let Some(aabb) = &prop.collider {
                 collider_grid.insert_aabb(
@@ -617,6 +619,7 @@ impl World {
             props,
             grass,
             arena_half_size,
+            walk_half: arena_half_size,
             map_id,
             terrain_tint,
             spawn_points: Vec::new(),
@@ -629,6 +632,11 @@ impl World {
             roof_hidden: false,
             collider_grid,
         }
+    }
+
+    /// Whether the ground at `p` can carry somebody on foot, props aside.
+    pub fn walkable(&self, _p: Vec2) -> bool {
+        true
     }
 
     /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.
@@ -806,6 +814,11 @@ impl World {
             }
         }
     }
+}
+
+/// Cell size of a `SpatialGrid` that covers an arena, at least `min`.
+pub fn cell_for(arena_half_size: f32, min: f32) -> f32 {
+    min.max((arena_half_size + 4.0) * 2.0 / crate::engine::spatial::GRID_DIM as f32)
 }
 
 #[allow(clippy::too_many_arguments)]

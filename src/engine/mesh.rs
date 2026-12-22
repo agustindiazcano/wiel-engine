@@ -21,7 +21,7 @@ mod xeno;
 mod zombie;
 
 pub use optimize::{optimize, Chunk, Lod, OptimizedMesh, MAX_LODS};
-pub use terrain::{grass_cover, set_ground_profile, terrain_height, GroundProfile};
+pub use terrain::{grass_cover, raycast_ground, set_ground_profile, terrain_ceiling, terrain_height, GroundProfile};
 
 use crate::engine::types::{MeshData, MeshId, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
 use flat::tag_material;

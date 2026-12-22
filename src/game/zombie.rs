@@ -7,7 +7,7 @@ use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
 use crate::game::ballistics::{self, Zone};
 use crate::game::nav::Nav;
-use crate::game::world::World;
+use crate::game::world::{cell_for, World};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -229,8 +229,9 @@ impl ZombieManager {
         mgr
     }
 
-    pub fn set_map(&mut self, map: MapId) {
-        self.map_id = map;
+    pub fn set_map(&mut self, world: &World) {
+        self.map_id = world.map_id;
+        self.grid = SpatialGrid::new(cell_for(world.arena_half_size, 2.5));
         self.reset();
     }
 
@@ -380,7 +381,7 @@ impl ZombieManager {
             world.spawn_points[rng.gen_range(0..n)] + Vec2::new(rng.gen_range(-0.7..0.7), rng.gen_range(-0.7..0.7))
         } else if world.spawn_points.is_empty() {
             let angle = rng.gen_range(0.0..std::f32::consts::TAU);
-            let dist = rng.gen_range(40.0..48.5);
+            let dist = world.arena_half_size * rng.gen_range(0.77..0.93);
             Vec2::new(angle.cos() * dist, angle.sin() * dist)
         } else {
             // Prefer entry points away from the player, jittered across the street width.

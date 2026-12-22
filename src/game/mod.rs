@@ -25,7 +25,7 @@ use winit::keyboard::KeyCode;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::input::InputState;
-use crate::engine::mesh::terrain_height;
+use crate::engine::mesh::{raycast_ground, terrain_height};
 use crate::engine::renderer::Renderer;
 use crate::engine::font::{draw_text_centered};
 use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
@@ -200,7 +200,8 @@ impl Game {
         }
         self.world = World::generate(map);
         self.nav.rebuild(&self.world);
-        self.zombies.set_map(map);
+        self.zombies.set_map(&self.world);
+        self.camera.reach = self.world.arena_half_size + 2.0;
         self.menu.map_id = map;
         self.restart();
         if map == MapId::AlienHive {
@@ -608,7 +609,9 @@ impl Game {
 
         // Zombie AI, crowd separation, obstacle collisions, and melee damage
         self.list_prey();
-        self.nav.update_prey(dt, self.prey.iter().map(|p| p.pos));
+        if self.zombies.alive_count() > 0 {
+            self.nav.update_prey(dt, self.prey.iter().map(|p| p.pos));
+        }
         self.zombies.update(dt, self.player.position, &self.prey, &self.world, &self.nav, &mut self.bites);
         let mut dmg_taken = 0.0;
         for i in 0..self.bites.len() {
@@ -978,12 +981,7 @@ impl Game {
                 self.screen_h,
             )
         };
-        // Two refinement steps against the analytic height field.
-        let mut p = ray.intersect_ground_y(0.0)?;
-        for _ in 0..2 {
-            p = ray.intersect_ground_y(terrain_height(p.x, p.z))?;
-        }
-        Some(Vec2::new(p.x, p.z))
+        raycast_ground(&ray, 600.0).map(|p| Vec2::new(p.x, p.z))
     }
 
     /// Where an order at the cursor sends the units: the ground, or firing distance of a hostile.
