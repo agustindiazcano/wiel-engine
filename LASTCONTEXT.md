@@ -2,12 +2,24 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Integración de todas las ramas (2026-12-21)
+- `main` reúne los PR #1 a #6, `bench/` y `comparison/`. Las bestias usan `CreatureBatch` (LOD y sombras de la Fase 4) y `MAT_GLOW` sale por el camino emisivo de `common.wgsl`.
+- Corregido al integrar: contorno invertido de la palanca de culata en `mesh/carbine.rs` y cielo demasiado claro en la tormenta de BLACKSTORM.
+- UHD 620, 300 hostiles extra, `--novsync`, FPS promedio (1% low):
+
+| Mapa | TOASTER | PHOTOREAL |
+|---|---|---|
+| EARTH OUTPOST | 118,5 (28,0) | 69,4 (29,5) |
+| LV-426 | 104,3 (39,5) | 58,5 (22,6) |
+| NEON SQUARE | 123,3 (35,4) | 68,5 (32,9) |
+| BLACKSTORM | 144,9 (49,0) | 73,2 (32,3) |
+
+- Siguiente paso: perfilar los 1% lows.
+
 ## Mapas NEON SQUARE y BLACKSTORM (rama claude/wizardly-newton-4x5vlr, base art/industrial-horror)
 - Motor: `MAT_GLOW` (vértices autoiluminados), `common.wgsl` con 12 luces puntuales con culling por frustum, bestias animadas en GPU (`anim_beast.wgsl`) (rango de `part_id` selecciona especie), perfil de suelo `City`.
 - NEON SQUARE: cruce de avenidas con plaza y gradas, torres con ventanas encendidas, carteles animados, 7 patrulleros y 3 ambulancias con sirenas (luz puntual + lámparas emisivas), barricadas y tráfico abandonado. Hostiles: zombies, raptores, rex y calamares terrestres que entran por las avenidas.
 - BLACKSTORM FRONT: trinchera, tanques ardiendo, cráteres y la ciudad de las máquinas al norte. `StormDirector` (`src/game/blackstorm.rs`) maneja la cinemática, el cielo (mezcla de preset despejado a tormenta + destello de rayo) y los carteles de estadio. Oleadas: androides (I), war frames (II), centinelas (III), caminantes (IV).
-- Validación: `cargo check`, `cargo test`, build release, capturas headless en llvmpipe (`sandbox/blackstorm_tour.txt`). Sin medición en GPU real.
-- Siguiente paso: `bench` de ambos mapas en hardware físico y revisión visual en ventana interactiva.
 
 ## Estado Actual
 - **Fase 4 de optimización** en `claude/youthful-franklin-dl61ap`, sobre el remodelado del PR #4 (sin PR propio). Diseño, resultados y constantes de ajuste en `docs/PERFORMANCE_ARCHITECTURE.md`. Triángulos por frame en TOASTER: EARTH 335k → 148k, LV-426 437k → 222k. **Falta medir FPS en la UHD 620.**
@@ -27,4 +39,4 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- Correr `sandbox/bench.txt` con `--novsync` en la UHD 620 y comparar con las cifras previas al remodelado.
+- Perfilar los 1% lows con `sandbox/bench.txt` y `sandbox/bench_new_maps.txt`.

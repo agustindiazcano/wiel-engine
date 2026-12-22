@@ -27,15 +27,15 @@
 - [x] **Pipeline de bestias en GPU** (`anim_beast.wgsl`): terópodos, calamar, androide, juggernaut, centinela y caminante con LOD y sombra por especie.
 - [x] **Mapa NEON SQUARE** (`map city`): cruce estilo Times Square de noche, carteles animados, patrulleros y ambulancias con sirenas que iluminan la calle, raptores, rex y calamares terrestres además de zombies.
 - [x] **Mapa BLACKSTORM FRONT** (`map blackstorm`): cinemática de 22 s de la Operación Blackstorm (bombarderos siembran la nube, apagón solar, rayos), tormenta permanente y oleadas de máquinas que evolucionan: androides, war frames, centinelas, caminantes de asedio. Recorrido en `sandbox/blackstorm_tour.txt`.
+- [x] **Integración de todas las ramas** (PR #1 a #6 y benchmarks): base glTF/texturada; de `art/industrial-horror` entraron mapas, bestias, luces y modo headless, no sus modelos de patrulla, armas y enemigos.
+- [x] **Medición en la UHD 620** de los cuatro mapas con 300 hostiles (`sandbox/bench.txt`, `sandbox/bench_new_maps.txt`); tabla en `LASTCONTEXT.md`.
 
 ## Pendiente (Siguiente Iteración)
-- [ ] 🔴 **Medir el remodelado en la UHD 620** con `sandbox/bench.txt` (solo se midió con Vulkan por software, donde es ~2x más lento). La Fase 4 baja los triángulos a la mitad; si TOASTER sigue bajo 60 FPS, ver la tabla *Tuning* de `docs/PERFORMANCE_ARCHITECTURE.md`.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
-- [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos; la Fase 4 ya quitó `tracers.remove(0)`, los `retain` y los staging buffers por escritura.
+- [ ] 🔴 **1% lows** (22 a 49 FPS con 300 hostiles en la UHD 620, contra 58 a 145 de promedio): perfilar picos.
 - [ ] 🔴 **Measure the glTF models on the UHD 620**: run `sandbox/bench.txt` with and without `--procedural-models`. If TOASTER drops below 60 FPS, lower `TRI_SCALE` in `tools/models/wiel_models/creatures.py`.
 - [ ] 🟡 **Medir los personajes texturados en la UHD 620** (`models textured` contra `models procedural`, con `allies 30`); solo se midió con lavapipe.
 - [ ] 🟢 **Decidir los parches** de los texturados: bandera de EE.UU. en el marine y `S.W.A.T.` en el oficial.
-- [ ] 🔴 **Medir NEON SQUARE y BLACKSTORM en GPU real** (`bench` con 300 hostiles): solo se validaron en llvmpipe. Vigilar el coste de las 12 luces puntuales en PHOTOREAL.
 - [ ] 🟢 **Ciudad con hora del día**: NEON SQUARE fuerza `NIGHT`; los presets `DAY`/`SUNSET` existen pero no se ajustaron visualmente.
 - [ ] 🟢 **Nubes de BLACKSTORM**: 200 instancias opacas; evaluar impostores o niebla volumétrica barata.
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
