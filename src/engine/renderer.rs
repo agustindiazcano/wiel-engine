@@ -306,7 +306,10 @@ pub struct Renderer {
     bloom_blur_h_pipeline: wgpu::RenderPipeline,
     bloom_blur_v_pipeline: wgpu::RenderPipeline,
     bloom_composite_pipeline: wgpu::RenderPipeline,
-    hud_pipeline: wgpu::RenderPipeline,
+    /// The HUD goes into the last color pass: the main one (with depth) in TOASTER, the
+    /// composite one in PHOTOREAL.
+    hud_toaster_pipeline: wgpu::RenderPipeline,
+    hud_photoreal_pipeline: wgpu::RenderPipeline,
 
     // Uploaded procedural meshes indexed by MeshId as usize
     arena: GeometryArena,
@@ -758,45 +761,23 @@ impl Renderer {
             surface_format,
         );
 
-        // 2D HUD pipeline (no depth, alpha blending)
+        // 2D HUD pipelines (alpha blending)
         let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pipeline_layout"),
             bind_group_layouts: &[],
             push_constant_ranges: &[],
         });
-        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("hud_pipeline"),
-            layout: Some(&hud_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &hud_shader,
-                entry_point: Some("vs_main"),
-                buffers: &[HudVertex::desc()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &hud_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let hud_pipe = |depth_stencil| {
+            create_hud_pipeline(&device, &hud_pipeline_layout, &hud_shader, surface_format, depth_stencil)
+        };
+        let hud_toaster_pipeline = hud_pipe(Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Always,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }));
+        let hud_photoreal_pipeline = hud_pipe(None);
 
         let downlevel = adapter.get_downlevel_capabilities().flags;
         let arena = GeometryArena::new(&device, meshes, downlevel.contains(wgpu::DownlevelFlags::BASE_VERTEX));
@@ -836,7 +817,8 @@ impl Renderer {
             bloom_blur_h_pipeline,
             bloom_blur_v_pipeline,
             bloom_composite_pipeline,
-            hud_pipeline,
+            hud_toaster_pipeline,
+            hud_photoreal_pipeline,
             arena,
             pending_instances: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dynamic_casters: std::array::from_fn(|_| Vec::new()),
@@ -1159,9 +1141,8 @@ impl Renderer {
         let zombie_main_count = self.zombies.visible();
         let xeno_main_count = self.xenos.visible();
 
-        let hud_vert_count = self.hud_vertices.len();
-        if hud_vert_count > 0 {
-            self.ensure_hud_capacity(hud_vert_count);
+        if !self.hud_vertices.is_empty() {
+            self.ensure_hud_capacity(self.hud_vertices.len());
             self.queue.write_buffer(
                 &self.hud_buffer,
                 0,
@@ -1249,7 +1230,7 @@ impl Renderer {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
@@ -1299,6 +1280,10 @@ impl Renderer {
             main_pass.set_pipeline(&pipes.sky);
             main_pass.draw(0..3, 0..1);
             draw_calls += 1;
+
+            if self.graphics_mode == GraphicsMode::Toaster {
+                draw_calls += self.draw_hud(&mut main_pass, &self.hud_toaster_pipeline);
+            }
         }
 
         // Optional HDR Bloom post-process pipeline (Photoreal mode only)
@@ -1324,37 +1309,14 @@ impl Renderer {
                 &self.bloom_blur_v_pipeline,
                 &self.bloom.blur_v_bg,
             );
-            run_fullscreen_pass(
+            let mut composite_pass = run_fullscreen_pass(
                 &mut encoder,
                 "bloom_composite_pass",
                 &color_view,
                 &self.bloom_composite_pipeline,
                 &self.bloom.composite_bg,
             );
-            draw_calls += 4;
-        }
-
-        // Final Pass: 2D HUD overlay pass (1 draw call for all rects)
-        if hud_vert_count > 0 {
-            let mut hud_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("hud_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            hud_pass.set_pipeline(&self.hud_pipeline);
-            hud_pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
-            hud_pass.draw(0..hud_vert_count as u32, 0..1);
-            draw_calls += 1;
+            draw_calls += 4 + self.draw_hud(&mut composite_pass, &self.hud_photoreal_pipeline);
         }
 
         let capture = match self.screenshot_request.take() {
@@ -1469,6 +1431,17 @@ impl Renderer {
             }
         }
         (batches.len() as u32, triangles)
+    }
+
+    /// One draw for all HUD rects. Returns the draw calls issued.
+    fn draw_hud(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) -> u32 {
+        if self.hud_vertices.is_empty() {
+            return 0;
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
+        pass.draw(0..self.hud_vertices.len() as u32, 0..1);
+        1
     }
 
     fn ensure_instance_capacity(&mut self, required: usize) {
@@ -1816,13 +1789,14 @@ fn create_fullscreen_pipeline(
     })
 }
 
-fn run_fullscreen_pass(
-    encoder: &mut wgpu::CommandEncoder,
+/// Records a fullscreen triangle and returns the still open pass.
+fn run_fullscreen_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
     label: &str,
     target_view: &wgpu::TextureView,
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
-) {
+) -> wgpu::RenderPass<'e> {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1840,6 +1814,7 @@ fn run_fullscreen_pass(
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[]);
     pass.draw(0..3, 0..1);
+    pass
 }
 
 fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -1961,6 +1936,40 @@ fn create_sky_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+fn create_hud_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("hud_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            buffers: &[HudVertex::desc()],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil,
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
         cache: None,
