@@ -444,7 +444,10 @@ pub enum MeshId {
     Juggernaut = 78,
     Sentinel = 79,
     Walker = 80,
-    COUNT = 81,
+    DroneGun = 81,
+    DroneMissile = 82,
+    Missile = 83,
+    COUNT = 84,
 }
 
 impl MeshId {

@@ -6,6 +6,7 @@ use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
 use crate::game::soldier::{self, Outfit, SoldierPose};
+use crate::game::nav::Nav;
 use crate::game::weapons::WeaponKind;
 use crate::game::ballistics::Zone;
 use crate::game::world::{Surface, World};
@@ -21,11 +22,69 @@ const ALLY_DAMAGE: f32 = 0.55;
 /// Aim error in radians of the first bullet of a burst, and how much each bullet adds.
 const ALLY_AIM_ERROR: f32 = 0.020;
 const ALLY_CLIMB: f32 = 0.0045;
-const ALLY_REGEN_PER_SEC: f32 = 2.0;
+/// Wounds only close up to this share of the health, and only out of the fight: medics do the rest.
+const REST_HEAL: f32 = 0.45;
+const REST_HEAL_PER_SEC: f32 = 1.5;
+const REST_AFTER: f32 = 6.0;
+/// Seconds a soldier lies wounded before dying.
+pub const BLEED_OUT: f32 = 28.0;
+const CORPSE_TIME: f32 = 12.0;
+const MEDIC_RANGE: f32 = 32.0;
+const MEDIC_REACH: f32 = 1.7;
+const MEDIC_HEAL_PER_SEC: f32 = 20.0;
+/// Health at which a wounded soldier stands up again.
+const REVIVE_AT: f32 = 32.0;
 const ALLY_WALK_SPEED: f32 = 5.8;
 const ALLY_CATCHUP_SPEED: f32 = 8.4;
 const ALLY_MUZZLE_FLASH_DUR: f32 = 0.075;
 const GOLDEN_ANGLE: f32 = 2.399_963_1;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    Rifleman,
+    Smg,
+    Gunner,
+    /// Looks for the wounded and treats them; carries an SMG.
+    Medic,
+}
+
+impl Role {
+    pub const ALL: [Role; 4] = [Role::Rifleman, Role::Smg, Role::Gunner, Role::Medic];
+
+    pub fn weapon(self) -> WeaponKind {
+        match self {
+            Role::Rifleman => WeaponKind::AssaultRifle,
+            Role::Smg | Role::Medic => WeaponKind::Smg,
+            Role::Gunner => WeaponKind::M249,
+        }
+    }
+
+    pub fn cost(self) -> u32 {
+        match self {
+            Role::Rifleman => 120,
+            Role::Smg => 90,
+            Role::Gunner => 220,
+            Role::Medic => 160,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Vital {
+    Up,
+    /// Wounded on the ground, with the seconds left to live.
+    Down(f32),
+    /// Seconds until the body is removed.
+    Dead(f32),
+}
+
+/// The player, as the squad sees them.
+#[derive(Copy, Clone, Debug)]
+pub struct Leader {
+    pub pos: Vec2,
+    /// Share of the health, 0 when dead.
+    pub health: f32,
+}
 
 /// Shot emitted by an allied squad soldier for the game loop to trace and resolve.
 #[derive(Copy, Clone, Debug)]
@@ -45,7 +104,15 @@ pub struct Ally {
     pub hp: f32,
     pub max_hp: f32,
     pub walk_phase: f32,
+    pub role: Role,
     pub weapon: WeaponKind,
+    pub vital: Vital,
+    /// 0 standing, 1 on the ground.
+    fall: f32,
+    /// Seconds since the last wound.
+    unhurt: f32,
+    /// Being treated or treating somebody.
+    pub healing: f32,
     /// Bullets left in the current burst.
     burst: u32,
     pub fire_cooldown: f32,
@@ -54,12 +121,48 @@ pub struct Ally {
     pub formation_angle: f32,
     pub selected: bool,
     pub order_pos: Option<Vec2>,
+    /// Common goal of the units that got the same order: they share its path.
+    order_center: Vec2,
 }
 
 impl Ally {
     #[inline]
     pub fn forward_xz(&self) -> Vec2 {
         Vec2::new(self.yaw.sin(), self.yaw.cos())
+    }
+
+    pub fn is_up(&self) -> bool {
+        self.vital == Vital::Up
+    }
+
+    fn new(role: Role, pos: Vec2, yaw: f32, angle: f32) -> Self {
+        let max_hp = if role == Role::Gunner { ALLY_MAX_HP * 1.3 } else { ALLY_MAX_HP };
+        Self {
+            pos,
+            yaw,
+            hp: max_hp,
+            max_hp,
+            walk_phase: angle,
+            role,
+            weapon: role.weapon(),
+            vital: Vital::Up,
+            fall: 0.0,
+            unhurt: REST_AFTER,
+            healing: 0.0,
+            burst: 0,
+            fire_cooldown: 0.2 + 0.1 * angle.sin().abs(),
+            muzzle_timer: 0.0,
+            hit_flash: 0.0,
+            formation_angle: angle,
+            selected: false,
+            order_pos: None,
+            order_center: pos,
+        }
+    }
+
+    pub fn order(&mut self, goal: Vec2, center: Vec2) {
+        self.order_pos = Some(goal);
+        self.order_center = center;
     }
 }
 
@@ -96,11 +199,11 @@ impl AllyManager {
 
     #[inline]
     pub fn count(&self) -> u32 {
-        self.allies.len() as u32
+        self.allies.iter().filter(|a| !matches!(a.vital, Vital::Dead(_))).count() as u32
     }
 
     /// Spawns a friendly tactical soldier at a safe staggered offset around `player_pos`.
-    pub fn spawn_near(&mut self, player_pos: Vec2, world: &World) {
+    pub fn spawn_near(&mut self, role: Role, player_pos: Vec2, world: &World) {
         let angle = 0.45 + self.spawn_counter as f32 * GOLDEN_ANGLE;
         self.spawn_counter = self.spawn_counter.wrapping_add(1);
 
@@ -108,21 +211,7 @@ impl AllyManager {
         let pos = world.resolve_circle(raw_pos, ALLY_RADIUS);
         let away = (pos - player_pos).normalize_or(Vec2::new(angle.cos(), angle.sin()));
 
-        self.allies.push(Ally {
-            pos,
-            yaw: away.x.atan2(away.y),
-            hp: ALLY_MAX_HP,
-            max_hp: ALLY_MAX_HP,
-            walk_phase: 0.0,
-            weapon: WeaponKind::AssaultRifle,
-            burst: 0,
-            fire_cooldown: 0.22,
-            muzzle_timer: 0.0,
-            hit_flash: 0.0,
-            formation_angle: angle,
-            selected: false,
-            order_pos: None,
-        });
+        self.allies.push(Ally::new(role, pos, away.x.atan2(away.y), angle));
         self.velocities.push(Vec2::ZERO);
     }
 
@@ -135,27 +224,14 @@ impl AllyManager {
             Vec2::new(2.4, 2.2),
         ];
 
-        for (idx, offset) in ARC_OFFSETS.iter().enumerate() {
+        const ROLES: [Role; 4] = [Role::Gunner, Role::Rifleman, Role::Smg, Role::Medic];
+        for (role, offset) in ROLES.into_iter().zip(&ARC_OFFSETS) {
             let pos = world.resolve_circle(origin + *offset, ALLY_RADIUS);
             let facing = offset.normalize_or(Vec2::Y);
             let angle = 0.45 + self.spawn_counter as f32 * GOLDEN_ANGLE;
             self.spawn_counter = self.spawn_counter.wrapping_add(1);
 
-            self.allies.push(Ally {
-                pos,
-                yaw: facing.x.atan2(facing.y),
-                hp: ALLY_MAX_HP,
-                max_hp: ALLY_MAX_HP,
-                walk_phase: idx as f32 * 0.4,
-                weapon: WeaponKind::AssaultRifle,
-                burst: 0,
-                fire_cooldown: 0.15 + idx as f32 * 0.05,
-                muzzle_timer: 0.0,
-                hit_flash: 0.0,
-                formation_angle: angle,
-                selected: false,
-                order_pos: None,
-            });
+            self.allies.push(Ally::new(role, pos, facing.x.atan2(facing.y), angle));
             self.velocities.push(Vec2::ZERO);
         }
     }
@@ -173,7 +249,7 @@ impl AllyManager {
 
     pub fn select_all(&mut self) {
         for ally in &mut self.allies {
-            ally.selected = true;
+            ally.selected = ally.is_up();
         }
     }
 
@@ -192,7 +268,7 @@ impl AllyManager {
 
         for (i, ally) in self.allies.iter().enumerate() {
             let d2 = (ally.pos - world_xz).length_squared();
-            if d2 <= best_d2 {
+            if d2 <= best_d2 && ally.is_up() {
                 best_d2 = d2;
                 best_idx = Some(i);
             }
@@ -226,7 +302,7 @@ impl AllyManager {
         }
 
         let mut count = 0u32;
-        for ally in &mut self.allies {
+        for ally in self.allies.iter_mut().filter(|a| a.is_up()) {
             let torso = Vec3::new(
                 ally.pos.x,
                 terrain_height(ally.pos.x, ally.pos.y) + 0.9,
@@ -266,7 +342,7 @@ impl AllyManager {
                 let oz = (row as f32 - (rows.saturating_sub(1) as f32) * 0.5) * spacing;
                 Vec2::new(ox, oz)
             };
-            ally.order_pos = Some(target_xz + offset);
+            ally.order(target_xz + offset, target_xz);
             k += 1;
         }
     }
@@ -280,23 +356,87 @@ impl AllyManager {
         }
     }
 
-    /// Updates squad formation movement, separation, zombie target acquisition, LOS checks,
-    /// passive regeneration, and fills `out_shots` with newly fired rifle shots.
+    /// Damages unit `i`. Returns true when it falls wounded.
+    pub fn hurt(&mut self, i: usize, damage: f32) -> bool {
+        let a = &mut self.allies[i];
+        if !a.is_up() {
+            return false;
+        }
+        a.hp = (a.hp - damage).max(0.0);
+        a.hit_flash = 1.0;
+        a.unhurt = 0.0;
+        if a.hp > 0.0 {
+            return false;
+        }
+        a.vital = Vital::Down(BLEED_OUT);
+        a.selected = false;
+        a.burst = 0;
+        true
+    }
+
+    /// Who medic `m` should treat: the wounded on the ground first, then the most hurt.
+    /// `None` inside the option means the player.
+    fn patient(&self, m: usize, leader: Leader) -> Option<Option<usize>> {
+        let medic = &self.allies[m];
+        // An ordered medic holds the position and only treats who is close.
+        let range = if medic.order_pos.is_some() { MEDIC_RANGE * 0.3 } else { MEDIC_RANGE };
+        let mut best: Option<(f32, Option<usize>)> = None;
+        let mut consider = |score: f32, who| {
+            if best.map_or(true, |b| score < b.0) {
+                best = Some((score, who));
+            }
+        };
+        for (i, a) in self.allies.iter().enumerate() {
+            let d = a.pos.distance(medic.pos);
+            let health = a.hp / a.max_hp;
+            // Another medic closer to the patient takes care of it.
+            let taken = self.allies.iter().enumerate().any(|(k, o)| k != m && k != i && o.role == Role::Medic && o.is_up() && o.healing > 0.0 && o.pos.distance(a.pos) < d.min(MEDIC_REACH + 0.3));
+            if i == m || d > range || taken {
+                continue;
+            }
+            match a.vital {
+                Vital::Down(_) => consider(d * 0.02, Some(i)),
+                Vital::Up if health < 0.8 => consider(1.0 + health + d * 0.02, Some(i)),
+                _ => {}
+            }
+        }
+        let d = leader.pos.distance(medic.pos);
+        if leader.health > 0.0 && leader.health < 0.75 && d < range {
+            consider(0.8 + leader.health + d * 0.02, None);
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Updates squad formation movement, separation, zombie target acquisition, LOS checks and
+    /// medical care, and fills `out_shots` with newly fired shots. Returns the healing given to
+    /// the player.
     pub fn update(
         &mut self,
         dt: f32,
-        player_pos: Vec2,
+        leader: Leader,
         world: &World,
         zombies: &ZombieManager,
+        nav: &mut Nav,
         out_shots: &mut Vec<AllyShot>,
-    ) {
+    ) -> f32 {
         out_shots.clear();
+        let player_pos = leader.pos;
+        let mut healed = 0.0;
+        let mut i = 0;
+        while i < self.allies.len() {
+            if matches!(self.allies[i].vital, Vital::Dead(t) if t <= 0.0) {
+                self.allies.swap_remove(i);
+                self.velocities.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
 
         let len = self.allies.len();
         if len == 0 {
             self.velocities.clear();
             self.sep_buf.clear();
-            return;
+            return 0.0;
         }
 
         // Keep parallel scratch buffers aligned with `self.allies` (no alloc in steady state).
@@ -314,7 +454,7 @@ impl AllyManager {
             let mut sep = Vec2::ZERO;
 
             for j in 0..len {
-                if i == j {
+                if i == j || !self.allies[j].is_up() {
                     continue;
                 }
                 let diff = pi - self.allies[j].pos;
@@ -350,16 +490,61 @@ impl AllyManager {
 
         for i in 0..len {
             let sep = self.sep_buf[i];
+            let patient = if self.allies[i].role == Role::Medic && self.allies[i].is_up() { self.patient(i, leader) } else { None };
+            let patient_pos = patient.map(|p| p.map_or(player_pos, |k| self.allies[k].pos));
+            let treating = patient_pos.is_some_and(|p| p.distance(self.allies[i].pos) < MEDIC_REACH);
+            if treating {
+                let amount = MEDIC_HEAL_PER_SEC * dt;
+                match patient {
+                    Some(Some(k)) => {
+                        let p = &mut self.allies[k];
+                        p.hp = (p.hp + amount).min(p.max_hp);
+                        p.healing = 0.25;
+                        if matches!(p.vital, Vital::Down(_)) && p.hp >= REVIVE_AT {
+                            p.vital = Vital::Up;
+                            p.unhurt = 0.0;
+                        }
+                    }
+                    Some(None) => healed += amount,
+                    None => {}
+                }
+                self.allies[i].healing = 0.25;
+            }
             let ally = &mut self.allies[i];
+            ally.healing = (ally.healing - dt).max(0.0);
+            ally.unhurt += dt;
+            let lying = !ally.is_up();
+            ally.fall = if lying { (ally.fall + dt * 2.6).min(1.0) } else { (ally.fall - dt * 1.8).max(0.0) };
+            match &mut ally.vital {
+                Vital::Up => {}
+                Vital::Down(t) => {
+                    // Treatment stops the bleeding.
+                    if ally.healing <= 0.0 {
+                        *t -= dt;
+                    }
+                    if *t <= 0.0 {
+                        ally.vital = Vital::Dead(CORPSE_TIME);
+                    }
+                }
+                Vital::Dead(t) => *t -= dt,
+            }
 
             // Decay timers & apply slow passive regeneration.
             ally.fire_cooldown = (ally.fire_cooldown - dt).max(0.0);
             ally.muzzle_timer = (ally.muzzle_timer - dt).max(0.0);
             ally.hit_flash = (ally.hit_flash - dt * 4.5).max(0.0);
-            ally.hp = (ally.hp + ALLY_REGEN_PER_SEC * dt).min(ally.max_hp);
+            if lying {
+                self.velocities[i] = Vec2::ZERO;
+                continue;
+            }
+            if ally.unhurt > REST_AFTER && ally.hp < ally.max_hp * REST_HEAL {
+                ally.hp += REST_HEAL_PER_SEC * dt;
+            }
 
-            // Either hold/march to an RTS move order, or follow the player in a tactical ring.
-            let seek_vel = if let Some(goal) = ally.order_pos {
+            // Medics go to their patient; the rest hold an RTS order or follow the player in a ring.
+            let seek_vel = if let Some(goal) = patient_pos {
+                if treating { Vec2::ZERO } else { nav.steer(ally.pos, goal) * ALLY_CATCHUP_SPEED }
+            } else if let Some(goal) = ally.order_pos {
                 let to_goal = goal - ally.pos;
                 let goal_dist = to_goal.length();
                 if goal_dist > 0.35 {
@@ -369,12 +554,13 @@ impl AllyManager {
                         ALLY_WALK_SPEED
                     };
                     let desired_speed = (goal_dist * 3.0).min(max_speed);
-                    (to_goal / goal_dist) * desired_speed
+                    let way = if nav.clear(ally.pos, goal) { goal } else { ally.order_center };
+                    nav.steer(ally.pos, way) * desired_speed
                 } else {
                     Vec2::ZERO
                 }
             } else {
-                let slot_radius = 3.8 + (i % 3) as f32 * 0.85;
+                let slot_radius = 3.4 + (i as f32).sqrt() * 0.85;
                 let slot_offset =
                     Vec2::new(ally.formation_angle.cos(), ally.formation_angle.sin()) * slot_radius;
                 let slot_pos = player_pos + slot_offset;
@@ -390,7 +576,8 @@ impl AllyManager {
                         ALLY_WALK_SPEED
                     };
                     let desired_speed = (slot_dist * 2.6).min(max_speed);
-                    (to_slot / slot_dist) * desired_speed
+                    let way = if nav.clear(ally.pos, slot_pos) { slot_pos } else { player_pos };
+                    nav.steer(ally.pos, way) * desired_speed
                 } else {
                     Vec2::ZERO
                 }
@@ -415,7 +602,9 @@ impl AllyManager {
             }
 
             // Target nearest living zombie within 26m.
-            let target = zombies.find_nearest_alive(ally.pos, ALLY_ACQUIRE_RANGE);
+            // A medic at work only defends against what is on top of them.
+            let range = if treating { 7.0 } else { ALLY_ACQUIRE_RANGE };
+            let target = zombies.find_nearest_alive(ally.pos, range);
             if let Some(target) = target {
                 let target_pos = zombies.position(target);
                 let to_target = target_pos - ally.pos;
@@ -460,25 +649,29 @@ impl AllyManager {
                         }
                     }
                 }
+            } else if let Some(p) = patient_pos.filter(|_| treating) {
+                let d = p - ally.pos;
+                ally.yaw = lerp_angle(ally.yaw, d.x.atan2(d.y), yaw_blend);
             } else if speed > 0.45 {
                 let move_yaw = clamped_vel.x.atan2(clamped_vel.y);
                 ally.yaw = lerp_angle(ally.yaw, move_yaw, (8.0 * dt).min(1.0));
             }
         }
+        healed
     }
 
-    /// Invokes `f(head_world_pos, hp_ratio)` for every damaged ally (zero allocations).
+    /// Invokes `f(head_world_pos, hp_ratio, vital)` for every damaged ally (zero allocations).
     #[inline]
-    pub fn for_each_damaged(&self, mut f: impl FnMut(Vec3, f32)) {
+    pub fn for_each_damaged(&self, mut f: impl FnMut(Vec3, f32, Vital)) {
         for ally in &self.allies {
-            if ally.hp < ally.max_hp - 0.5 {
+            if ally.hp < ally.max_hp - 0.5 && !matches!(ally.vital, Vital::Dead(_)) {
                 let head_pos = Vec3::new(
                     ally.pos.x,
-                    terrain_height(ally.pos.x, ally.pos.y) + 1.85,
+                    terrain_height(ally.pos.x, ally.pos.y) + 1.85 - 1.3 * ally.fall,
                     ally.pos.y,
                 );
                 let ratio = (ally.hp / ally.max_hp.max(0.001)).clamp(0.0, 1.0);
-                f(head_pos, ratio);
+                f(head_pos, ratio, ally.vital);
             }
         }
     }
@@ -521,7 +714,7 @@ impl AllyManager {
                     lean: 0.09 * stride,
                     recoil,
                     reload: 0.0,
-                    death: 0.0,
+                    death: ally.fall,
                     weapon,
                     unarmed: None,
                     outfit: Outfit::Marine,
@@ -529,6 +722,16 @@ impl AllyManager {
                     tint: lerp_col([0.72, 0.92, 1.18, 1.0], flash_col, ally.hit_flash),
                 },
             );
+
+            if ally.role == Role::Medic && ally.fall < 0.05 {
+                // White kit with a red cross on the back.
+                let back = Mat4::from_translation(ground) * Mat4::from_rotation_y(ally.yaw + 0.25) * Mat4::from_translation(Vec3::new(0.0, 1.22, -0.27 + 0.10 * stride));
+                let kit = |at: Vec3, size: Vec3| back * Mat4::from_translation(at) * Mat4::from_scale(size);
+                submit_part(renderer, MeshId::Box, kit(Vec3::ZERO, Vec3::new(0.30, 0.36, 0.13)), [0.92, 0.92, 0.88, 1.0], ground);
+                for size in [Vec3::new(0.20, 0.06, 0.02), Vec3::new(0.06, 0.20, 0.02)] {
+                    submit_part(renderer, MeshId::Box, kit(Vec3::Z * -0.066, size), [0.85, 0.04, 0.04, 1.0], ground);
+                }
+            }
 
             if ally.muzzle_timer > 0.0 {
                 let m = soldier::flash_matrix(weapon_mat, weapon, 0.08 + recoil * 0.18, recoil * 3.1);
@@ -574,4 +777,47 @@ fn lerp_col(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
         a[2] + (b[2] - a[2]) * t,
         a[3] + (b[3] - a[3]) * t,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::types::MapId;
+
+    #[test]
+    fn medic_revives_the_wounded_and_heals_the_player() {
+        let world = World::generate(MapId::EarthOutpost);
+        let mut nav = Nav::new(&world);
+        let mut zombies = ZombieManager::new();
+        zombies.to_spawn = 0;
+        let mut squad = AllyManager::new();
+        squad.spawn_near(Role::Rifleman, Vec2::ZERO, &world);
+        squad.spawn_near(Role::Medic, Vec2::ZERO, &world);
+        squad.allies[0].pos = Vec2::new(9.0, 2.0);
+        assert!(!squad.hurt(0, 50.0) && squad.hurt(0, 50.0) && !squad.hurt(0, 50.0));
+        let leader = |health| Leader { pos: Vec2::ZERO, health };
+        let mut shots = Vec::new();
+        for _ in 0..400 {
+            squad.update(0.016, leader(1.0), &world, &zombies, &mut nav, &mut shots);
+        }
+        assert!(squad.allies[0].is_up() && squad.allies[0].hp > REVIVE_AT);
+        let healed: f32 = (0..600).map(|_| squad.update(0.016, leader(0.3), &world, &zombies, &mut nav, &mut shots)).sum();
+        assert!(healed > 10.0, "{healed}");
+    }
+
+    #[test]
+    fn nobody_survives_without_a_medic() {
+        let world = World::generate(MapId::EarthOutpost);
+        let mut nav = Nav::new(&world);
+        let mut zombies = ZombieManager::new();
+        zombies.to_spawn = 0;
+        let mut squad = AllyManager::new();
+        squad.spawn_near(Role::Gunner, Vec2::ZERO, &world);
+        assert!(squad.hurt(0, 500.0));
+        for _ in 0..((BLEED_OUT + CORPSE_TIME + 1.0) / 0.05) as usize {
+            squad.update(0.05, Leader { pos: Vec2::ZERO, health: 1.0 }, &world, &zombies, &mut nav, &mut Vec::new());
+        }
+        assert_eq!(squad.count(), 0);
+        assert!(squad.allies.is_empty());
+    }
 }

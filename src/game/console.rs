@@ -15,6 +15,8 @@ use glam::{Vec2, Vec3};
 use winit::keyboard::KeyCode;
 
 use crate::engine::audio::write_wav;
+use crate::game::allies::Role;
+use crate::game::drones::DroneKind;
 use crate::game::sound::bank::{self, Loop, Sfx};
 use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
 use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
@@ -65,7 +67,8 @@ commands (one per line, '#' comments):
   aim N head|torso|legs        point the view or the cursor at live hostile N
   sights on|off | fire on|off  hold the right / left mouse button
   key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m)
-  allies N                     hire N allied soldiers next to the player
+  allies N [ROLE]              hire N soldiers: rifle|smg|gunner|medic, or one of each in turn
+  wound N | drone gun|missile | shop on|off   wound ally N, get a drone, open the shop
   lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
   select all|none | order X Z | follow   RTS squad commands
@@ -593,10 +596,24 @@ impl DebugConsole {
             }
             "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
             "allies" => {
+                let role = match parts.get(2).copied() {
+                    Some("rifle") => Some(Role::Rifleman),
+                    Some("smg") => Some(Role::Smg),
+                    Some("gunner") => Some(Role::Gunner),
+                    Some("medic") => Some(Role::Medic),
+                    _ => None,
+                };
                 for _ in 0..num(1).unwrap_or(1.0) as u32 {
-                    game.allies.spawn_near(game.player.position, &game.world);
+                    game.allies.spawn_near(role.unwrap_or(Role::ALL[game.allies.allies.len() % 4]), game.player.position, &game.world);
                 }
             }
+            "wound" => {
+                game.allies.hurt(num(1).unwrap_or(0.0) as usize, 1e4);
+            }
+            "drone" => {
+                game.spawn_drone(if parts.get(1).copied() == Some("missile") { DroneKind::Missile } else { DroneKind::Gun });
+            }
+            "shop" => game.shop.open = parts.get(1).copied() != Some("off"),
             "lineup" => game.zombies.lineup(game.player.position),
             "spawn" => {
                 let n = num(1).unwrap_or(5.0) as u32;

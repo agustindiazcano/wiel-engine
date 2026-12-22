@@ -6,6 +6,7 @@ use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
 use crate::game::ballistics::{self, Zone};
+use crate::game::nav::Nav;
 use crate::game::world::World;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,20 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
     Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
 }
 
+/// Somebody the hostiles hunt.
+#[derive(Copy, Clone, Debug)]
+pub struct Prey {
+    pub pos: Vec2,
+    pub radius: f32,
+}
+
+/// A melee hit on `Prey` number `prey`.
+#[derive(Copy, Clone, Debug)]
+pub struct Bite {
+    pub prey: usize,
+    pub damage: f32,
+}
+
 #[derive(Copy, Clone, Debug)]
 pub struct BulletHit {
     pub pos: Vec3,
@@ -156,7 +171,9 @@ pub struct ZombieManager {
     pub to_spawn: u32,
     pub total_wave_zombies: u32,
     pub wave_pause: f32,
-    /// A hostile that struck the player in the last update.
+    /// Waves wait for an event of the map.
+    pub hold: bool,
+    /// A hostile that struck somebody in the last update.
     pub last_attack: Option<(ZombieKind, Vec2)>,
 }
 
@@ -203,6 +220,7 @@ impl ZombieManager {
             to_spawn: 0,
             total_wave_zombies: 0,
             wave_pause: 0.0,
+            hold: false,
             last_attack: None,
         };
         mgr.start_next_wave();
@@ -244,6 +262,7 @@ impl ZombieManager {
         self.to_spawn = 0;
         self.total_wave_zombies = 0;
         self.wave_pause = 0.0;
+        self.hold = false;
         self.start_next_wave();
     }
 
@@ -566,18 +585,22 @@ impl ZombieManager {
     }
 
     /// Updates spawning, SpatialGrid rebuild, steering + separation, collision resolution,
-    /// corpse collapse timers, and returns total melee damage dealt to the player this frame.
+    /// and corpse collapse timers. Each hostile hunts the closest of `prey`; hits go to `bites`.
     pub fn update(
         &mut self,
         dt: f32,
         player_pos: Vec2,
-        player_radius: f32,
-        player_alive: bool,
+        prey: &[Prey],
         world: &World,
-    ) -> f32 {
+        nav: &Nav,
+        bites: &mut Vec<Bite>,
+    ) {
         self.last_attack = None;
+        bites.clear();
         // Wave spawning cadence scales up so huge hordes flood in smoothly.
-        if self.to_spawn > 0 {
+        if self.hold {
+            // Nothing comes yet.
+        } else if self.to_spawn > 0 {
             self.spawn_timer -= dt;
             let spawn_interval = (0.55 / (1.0 + (self.wave as f32 - 1.0) * 0.65)).max(0.055);
             let max_per_frame = 4;
@@ -588,7 +611,7 @@ impl ZombieManager {
                 self.spawn_timer += spawn_interval;
                 spawned += 1;
             }
-        } else if self.alive_count() == 0 && player_alive {
+        } else if self.alive_count() == 0 && !prey.is_empty() {
             if self.wave_pause <= 0.0 {
                 self.wave_pause = 2.6;
             } else {
@@ -607,7 +630,6 @@ impl ZombieManager {
         let len = self.death_timer.len();
 
         // Compute steering & separation forces over tightly packed SoA slices.
-        let mut total_player_damage = 0.0;
         let blend = 1.0 - (-8.0 * dt).exp();
         let yaw_blend = (10.0 * dt).min(1.0);
         for i in 0..len {
@@ -653,18 +675,22 @@ impl ZombieManager {
                 }
             });
 
-            let to_player = player_pos - pos;
-            let dist_to_player = to_player.length();
-            let dir_to_player = if dist_to_player > 0.001 {
-                to_player / dist_to_player
-            } else {
-                Vec2::Y
-            };
+            let mut target = None;
+            let mut best = f32::INFINITY;
+            for (k, p) in prey.iter().enumerate() {
+                let d2 = p.pos.distance_squared(pos);
+                if d2 < best {
+                    (target, best) = (Some(k), d2);
+                }
+            }
+            let target_pos = target.map_or(pos, |k| prey[k].pos);
+            let dist_to_target = best.sqrt();
+            let dir_to_target = (target_pos - pos).normalize_or(Vec2::Y);
 
-            let seek_vel = if player_alive {
-                dir_to_player * speed
+            let seek_vel = if target.is_some() {
+                nav.hunt(pos, target_pos) * speed
             } else {
-                // Slow dramatic milling when player is dead
+                // Slow dramatic milling when nobody is left
                 let wander = (self.walk_phase[i] * 0.25).sin();
                 Vec2::new(wander.cos(), wander.sin()) * (speed * 0.28)
             };
@@ -691,22 +717,19 @@ impl ZombieManager {
             let anim_rate = pr.anim_rate;
             self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
-            let face_dir = if player_alive && dist_to_player < 5.0 {
-                dir_to_player
+            let face_dir = if dist_to_target < 5.0 {
+                dir_to_target
             } else if move_speed > 0.25 {
                 clamped_vel / move_speed
             } else {
-                dir_to_player
+                dir_to_target
             };
             let target_yaw = face_dir.x.atan2(face_dir.y);
             self.yaw[i] = lerp_angle(self.yaw[i], target_yaw, yaw_blend);
 
             // Melee attack check
-            if player_alive
-                && dist_to_player <= radius + player_radius + 0.42
-                && self.attack_cooldown[i] <= 0.0
-            {
-                total_player_damage += damage;
+            if let Some(k) = target.filter(|&k| dist_to_target <= radius + prey[k].radius + 0.42 && self.attack_cooldown[i] <= 0.0) {
+                bites.push(Bite { prey: k, damage });
                 self.attack_cooldown[i] = pr.cooldown;
                 self.last_attack = Some((kind, new_pos));
             }
@@ -724,8 +747,6 @@ impl ZombieManager {
 
         // Re-sync grid after movement & removals so bullet raycasts right after update stay exact.
         self.rebuild_grid();
-
-        total_player_damage
     }
 
     /// The first living hostile that a ray reaches within `range`: index, zone and distance.
@@ -791,6 +812,23 @@ impl ZombieManager {
             self.kills += 1;
         }
         killed
+    }
+
+    /// Explosion at `center`: full damage in the middle, a third at the edge.
+    pub fn blast(&mut self, center: Vec3, radius: f32, damage: f32, out_hits: &mut Vec<BulletHit>) {
+        out_hits.clear();
+        let c = Vec2::new(center.x, center.z);
+        for i in 0..self.death_timer.len() {
+            let d = self.position(i).distance(c) - self.radius[i];
+            if self.death_timer[i] >= 0.0 || d > radius {
+                continue;
+            }
+            let push = (self.position(i) - c).normalize_or(Vec2::Y) * profile(self.map_id, self.kind[i]).knockback * 1.6;
+            self.vel_x[i] += push.x;
+            self.vel_z[i] += push.y;
+            let killed = self.hurt(i, damage * (1.0 - 0.67 * (d / radius).clamp(0.0, 1.0)));
+            out_hits.push(BulletHit { pos: self.aim_point(i, Zone::Torso), killed, kind: self.kind[i], zone: Zone::Torso });
+        }
     }
 
     /// AoE cone damage (used by Flamethrower) hitting all alive zombies inside `(range, cos_half_angle)`.
@@ -1020,11 +1058,13 @@ mod tests {
     fn grid_follows_spawns_kills_and_removals() {
         let world = World::generate(MapId::EarthOutpost);
         let player = Vec2::ZERO;
+        let (nav, mut bites) = (Nav::new(&world), Vec::new());
+        let prey = [Prey { pos: player, radius: 0.5 }];
         let mut mgr = ZombieManager::new();
         mgr.to_spawn = 0;
         mgr.debug_spawn(60, &world, player);
         assert!(mgr.grid_stale);
-        mgr.update(0.016, player, 0.5, true, &world);
+        mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
         assert!(!mgr.grid_stale);
         assert_grid_matches(&mgr);
 
@@ -1034,14 +1074,14 @@ mod tests {
 
         // Run past the corpse lifetime so the dead are swap-removed.
         for _ in 0..200 {
-            mgr.update(0.016, player, 0.5, true, &world);
+            mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
             assert_grid_matches(&mgr);
         }
         assert_eq!(mgr.death_timer.len() as u32, mgr.alive_count());
 
         mgr.reset();
         mgr.to_spawn = 0;
-        mgr.update(0.016, player, 0.5, true, &world);
+        mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
         assert_grid_matches(&mgr);
     }
 }

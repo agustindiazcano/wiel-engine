@@ -4,26 +4,42 @@ use winit::keyboard::KeyCode;
 use crate::engine::font::{draw_text, draw_text_centered, measure_width};
 use crate::engine::input::InputState;
 use crate::engine::renderer::Renderer;
+use crate::game::allies::Role;
+use crate::game::drones::{DroneKind, MAX_EACH};
 use crate::game::weapons::{Inventory, WeaponKind};
 
-pub const SOLDIER_COST: u32 = 120;
 pub const XP_COST: u32 = 80;
 pub const XP_AMOUNT: u32 = 100;
 pub const MEDKIT_COST: u32 = 60;
 
-const ITEM_COUNT: usize = 9;
+pub fn drone_cost(kind: DroneKind) -> u32 {
+    match kind {
+        DroneKind::Gun => 250,
+        DroneKind::Missile => 400,
+    }
+}
 
-const PANEL_W: f32 = 0.62;
+/// Left column: weapons 0..5, XP and medkit. Right column: soldiers 7..11 and drones 11..13.
+const ITEM_COUNT: usize = 14;
+const XP: usize = 5;
+const MEDKIT: usize = 6;
+const SOLDIERS: usize = 7;
+const DRONES: usize = 11;
+const CLOSE: usize = 13;
+
+const PANEL_W: f32 = 0.86;
 const PANEL_H: f32 = 0.84;
 const PANEL_X: f32 = 0.5 - PANEL_W * 0.5;
 const PANEL_Y: f32 = 0.08;
 
-const BTN_W: f32 = 0.54;
+const BTN_W: f32 = 0.395;
 const BTN_H: f32 = 0.050;
-const BTN_X: f32 = 0.5 - BTN_W * 0.5;
+const BTN_X: f32 = 0.5 - 0.0125 - BTN_W;
+const BTN_X2: f32 = 0.5 + 0.0125;
 const BTN_STEP_Y: f32 = 0.057;
 const WEAPONS_START_Y: f32 = 0.242;
 const SUPPORT_START_Y: f32 = 0.564;
+const DRONES_START_Y: f32 = 0.507;
 const CLOSE_BTN_Y: f32 = 0.752;
 
 /// Action emitted by `ShopMenu::update` for the game loop to execute.
@@ -31,7 +47,8 @@ const CLOSE_BTN_Y: f32 = 0.752;
 pub enum ShopAction {
     None,
     BuyOrEquipWeapon(WeaponKind),
-    HireSoldier,
+    Hire(Role),
+    BuyDrone(DroneKind),
     BuyXp,
     BuyMedkit,
     Close,
@@ -66,22 +83,27 @@ impl ShopMenu {
 
     #[inline]
     fn button_rect(index: usize) -> (f32, f32, f32, f32) {
-        let y = match index {
-            0..=4 => WEAPONS_START_Y + index as f32 * BTN_STEP_Y,
-            5..=7 => SUPPORT_START_Y + (index - 5) as f32 * BTN_STEP_Y,
-            _ => CLOSE_BTN_Y,
+        let row = |start: f32, k: usize| start + k as f32 * BTN_STEP_Y;
+        let (x, y) = match index {
+            0..=4 => (BTN_X, row(WEAPONS_START_Y, index)),
+            XP..=MEDKIT => (BTN_X, row(SUPPORT_START_Y, index - XP)),
+            SOLDIERS..=10 => (BTN_X2, row(WEAPONS_START_Y, index - SOLDIERS)),
+            DRONES..=12 => (BTN_X2, row(DRONES_START_Y, index - DRONES)),
+            _ => (0.5 - BTN_W * 0.5, CLOSE_BTN_Y),
         };
-        (BTN_X, y, BTN_W, BTN_H)
+        (x, y, BTN_W, BTN_H)
     }
 
     #[inline]
     fn activate(&mut self, index: usize) -> ShopAction {
         match index {
             0..=4 => ShopAction::BuyOrEquipWeapon(WeaponKind::ALL[index]),
-            5 => ShopAction::HireSoldier,
-            6 => ShopAction::BuyXp,
-            7 => ShopAction::BuyMedkit,
-            8 => {
+            XP => ShopAction::BuyXp,
+            MEDKIT => ShopAction::BuyMedkit,
+            SOLDIERS..=10 => ShopAction::Hire(Role::ALL[index - SOLDIERS]),
+            DRONES => ShopAction::BuyDrone(DroneKind::Gun),
+            12 => ShopAction::BuyDrone(DroneKind::Missile),
+            CLOSE => {
                 self.open = false;
                 ShopAction::Close
             }
@@ -112,6 +134,12 @@ impl ShopMenu {
         if input.is_key_just_pressed(KeyCode::ArrowDown) || input.is_key_just_pressed(KeyCode::KeyS)
         {
             self.selected = (self.selected + 1) % ITEM_COUNT;
+        }
+
+        // Left and right change the column
+        let across = [KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyA, KeyCode::KeyD];
+        if self.selected < CLOSE && across.iter().any(|&k| input.is_key_just_pressed(k)) {
+            self.selected = if self.selected < SOLDIERS { (self.selected + SOLDIERS).min(CLOSE - 1) } else { self.selected - SOLDIERS };
         }
 
         // Keyboard confirm
@@ -152,6 +180,7 @@ impl ShopMenu {
         inv: &Inventory,
         player_hp: f32,
         player_max_hp: f32,
+        drones: [usize; 2],
     ) {
         if !self.open {
             return;
@@ -341,19 +370,29 @@ impl ShopMenu {
         }
 
         // Section divider for Squad & Support
-        renderer.submit_hud_rect(PANEL_X + 0.03, 0.534, PANEL_W - 0.06, 0.003, divider);
-        draw_text(renderer, "SQUAD & SUPPORT", BTN_X + 0.004, 0.544, 0.0056, 0.013, col_muted);
+        renderer.submit_hud_rect(BTN_X, 0.534, BTN_W, 0.003, divider);
+        draw_text(renderer, "SQUAD", BTN_X2 + 0.004, 0.222, 0.0056, 0.013, col_muted);
+        draw_text(renderer, "DRONES", BTN_X2 + 0.004, 0.487, 0.0056, 0.013, col_muted);
+        draw_text(renderer, "SUPPORT", BTN_X + 0.004, 0.544, 0.0056, 0.013, col_muted);
 
-        // 5..8: Hire Soldier, Buy XP, Medkit
+        // XP, medkit, soldiers and drones
         let full_hp = player_hp >= player_max_hp - 0.5;
-        let support_items: [(&str, u32, bool); 3] = [
-            ("HIRE SOLDIER (120G)", SOLDIER_COST, false),
-            ("BUY +100 XP (80G)", XP_COST, false),
-            ("MEDKIT +50 HP (60G)", MEDKIT_COST, full_hp),
+        let hire = |label, k: usize| (label, Role::ALL[k].cost(), None);
+        let drone = |label, kind: DroneKind| (label, drone_cost(kind), (drones[kind as usize] >= MAX_EACH).then_some("MAX"));
+        let support_items: [(&str, u32, Option<&str>); 8] = [
+            ("+100 XP", XP_COST, None),
+            ("MEDKIT +50 HP", MEDKIT_COST, full_hp.then_some("FULL HP")),
+            hire("RIFLEMAN", 0),
+            hire("SMG SOLDIER", 1),
+            hire("HEAVY MG", 2),
+            hire("MEDIC + SMG", 3),
+            drone("GUN DRONE", DroneKind::Gun),
+            drone("MISSILE DRONE", DroneKind::Missile),
         ];
 
-        for (offset, &(label, cost, is_full)) in support_items.iter().enumerate() {
-            let idx = 5 + offset;
+        for (offset, &(label, cost, full)) in support_items.iter().enumerate() {
+            let idx = XP + offset;
+            let is_full = full.is_some();
             let is_selected = self.selected == idx;
             let affordable = gold >= cost;
             let (bx, by, bw, bh) = Self::button_rect(idx);
@@ -391,8 +430,8 @@ impl ShopMenu {
             draw_text(renderer, label, tx, text_y, label_cw, label_ch, text_col);
 
             buf.clear();
-            let status_col = if is_full {
-                let _ = buf.write_str("FULL HP");
+            let status_col = if let Some(text) = full {
+                let _ = buf.write_str(text);
                 col_full
             } else if affordable {
                 let _ = write!(&mut buf, "{}G", cost);
@@ -406,10 +445,10 @@ impl ShopMenu {
             draw_text(renderer, buf.as_str(), bx + bw - sw - 0.020, sy, status_cw, status_ch, status_col);
         }
 
-        // 8: Close Shop button
+        // Close Shop button
         {
-            let is_selected = self.selected == 8;
-            let (bx, by, bw, bh) = Self::button_rect(8);
+            let is_selected = self.selected == CLOSE;
+            let (bx, by, bw, bh) = Self::button_rect(CLOSE);
             let bg = if is_selected {
                 [0.34, 0.11, 0.10, 0.96]
             } else {
@@ -463,7 +502,7 @@ impl ShopMenu {
 
         draw_text_centered(
             renderer,
-            "B/TAB/ESC CLOSE  -  W/S OR MOUSE SELECT  -  ENTER/CLICK BUY",
+            "B/TAB/ESC CLOSE  -  WASD OR MOUSE SELECT  -  ENTER/CLICK BUY",
             0.5,
             0.868,
             0.0059,

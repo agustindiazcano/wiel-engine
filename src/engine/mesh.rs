@@ -6,6 +6,7 @@ mod beasts;
 mod builder;
 mod carbine;
 pub mod city;
+pub mod drones;
 mod dropship;
 mod flat;
 pub mod optimize;
@@ -107,6 +108,9 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::Juggernaut as usize => tag_material(beasts::juggernaut(), MAT_GUNMETAL),
         i if i == MeshId::Sentinel as usize => tag_material(beasts::sentinel(), MAT_GUNMETAL),
         i if i == MeshId::Walker as usize => tag_material(beasts::walker(), MAT_GUNMETAL),
+        i if i == MeshId::DroneGun as usize => drones::gun(),
+        i if i == MeshId::DroneMissile as usize => drones::missile_carrier(),
+        i if i == MeshId::Missile as usize => drones::missile(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

@@ -8,7 +8,7 @@ use crate::engine::font::{draw_text, draw_text_centered, StackText};
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
-use crate::game::allies::AllyManager;
+use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
 
@@ -45,6 +45,8 @@ pub struct Effects {
     pub head_marker: f32,
     /// Glowing green xenomorph acid instead of red blood (LV-426 map).
     pub acid_blood: bool,
+    /// Light of the last explosion: place and strength.
+    blast: (Vec3, f32),
 }
 
 impl Default for Effects {
@@ -66,6 +68,7 @@ impl Effects {
             kill_marker: 0.0,
             head_marker: 0.0,
             acid_blood: false,
+            blast: (Vec3::ZERO, 0.0),
         }
     }
 
@@ -168,7 +171,16 @@ impl Effects {
         }
     }
 
+    /// Blood of hostiles: acid on the maps with xenomorphs.
     pub fn spawn_blood(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool) {
+        self.splash(pos, impact_dir_xz, is_kill, self.acid_blood);
+    }
+
+    pub fn spawn_human_blood(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool) {
+        self.splash(pos, impact_dir_xz, is_kill, false);
+    }
+
+    fn splash(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool, acid: bool) {
         let mut rng = rand::thread_rng();
         let count = if is_kill { 16 } else { 7 };
         let base_dir = Vec3::new(impact_dir_xz.x, 0.25, impact_dir_xz.y);
@@ -188,7 +200,7 @@ impl Effects {
                 size: rng.gen_range(0.07..if is_kill { 0.19 } else { 0.14 }),
                 life: max_life,
                 max_life,
-                color: if self.acid_blood {
+                color: if acid {
                     // HDR alpha > 1.0 => emissive acid that blooms in PHOTOREAL mode
                     [0.42 * dark, 1.0 * dark, 0.12 * dark, 1.7]
                 } else {
@@ -243,6 +255,46 @@ impl Effects {
         }
     }
 
+    pub fn spawn_smoke(&mut self, pos: Vec3, size: f32) {
+        let mut rng = rand::thread_rng();
+        let life = rng.gen_range(0.35..0.75);
+        let g = rng.gen_range(0.34..0.52);
+        self.push_particle(Particle {
+            pos,
+            vel: Vec3::new(rng.gen_range(-0.5..0.5), rng.gen_range(0.2..0.9), rng.gen_range(-0.5..0.5)),
+            size: size * rng.gen_range(0.8..1.4),
+            life,
+            max_life: life,
+            color: [g, g, g * 1.02, 0.8],
+            gravity: -0.8,
+            bounce: 0.0,
+        });
+    }
+
+    /// Fireball, shrapnel and smoke.
+    pub fn spawn_explosion(&mut self, pos: Vec3) {
+        let mut rng = rand::thread_rng();
+        self.blast = (pos, 1.0);
+        for _ in 0..26 {
+            let dir = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-0.1..1.0), rng.gen_range(-1.0..1.0)).normalize_or(Vec3::Y);
+            let life = rng.gen_range(0.18..0.45);
+            self.push_particle(Particle {
+                pos: pos + dir * 0.2,
+                vel: dir * rng.gen_range(3.0..11.0),
+                size: rng.gen_range(0.22..0.50),
+                life,
+                max_life: life,
+                color: [1.0, rng.gen_range(0.32..0.78), 0.10, 2.8],
+                gravity: -1.5,
+                bounce: 0.0,
+            });
+        }
+        for _ in 0..14 {
+            self.spawn_smoke(pos + Vec3::new(rng.gen_range(-1.2..1.2), rng.gen_range(0.1..1.4), rng.gen_range(-1.2..1.2)), 0.42);
+        }
+        self.spawn_sparks(pos, Vec2::ZERO, 12);
+    }
+
     /// A bullet that reached the ground.
     pub fn spawn_dirt(&mut self, pos: Vec3) {
         let mut rng = rand::thread_rng();
@@ -295,6 +347,7 @@ impl Effects {
     }
 
     pub fn update(&mut self, dt: f32) {
+        self.blast.1 = (self.blast.1 - dt * 3.2).max(0.0);
         self.damage_vignette = (self.damage_vignette - dt * 1.9).max(0.0);
         self.hit_marker = (self.hit_marker - dt * 7.0).max(0.0);
         self.kill_marker = (self.kill_marker - dt * 4.5).max(0.0);
@@ -344,6 +397,7 @@ impl Effects {
     }
 
     pub fn render(&self, renderer: &mut Renderer) {
+        renderer.push_point_light(self.blast.0 + Vec3::Y * 0.6, 14.0, [1.0, 0.58, 0.24], 4.5 * self.blast.1);
         // Glowing bullet tracers oriented from start -> end
         for t in &self.tracers {
             let delta = t.end - t.start;
@@ -438,7 +492,7 @@ impl Effects {
         });
 
         // 1b. World-space green mini health bars above damaged allies
-        allies.for_each_damaged(|head_pos, ratio| {
+        allies.for_each_damaged(|head_pos, ratio, vital| {
             let Some(uv) = camera.world_to_screen01(head_pos) else {
                 return;
             };
@@ -459,8 +513,17 @@ impl Effects {
                 uv.y - h * 0.5,
                 w * ratio.clamp(0.0, 1.0),
                 h,
-                [0.26, 0.88, 0.36, 0.94],
+                if vital == Vital::Up { [0.26, 0.88, 0.36, 0.94] } else { [0.98, 0.66, 0.16, 0.96] },
             );
+            if let Vital::Down(left) = vital {
+                // Red cross and the seconds left.
+                let (s, y) = (0.020, uv.y - 0.026);
+                renderer.submit_hud_rect(uv.x - s * 0.5 / aspect, y - s * 0.17, s / aspect, s * 0.34, [1.0, 0.16, 0.12, 0.95]);
+                renderer.submit_hud_rect(uv.x - s * 0.17 / aspect, y - s * 0.5, s * 0.34 / aspect, s, [1.0, 0.16, 0.12, 0.95]);
+                let mut t = StackText::<8>::new();
+                let _ = write!(t, "{left:.0}");
+                draw_text(renderer, t.as_str(), uv.x + s * 0.8 / aspect, y - 0.007, 0.010 / aspect, 0.014, [1.0, 0.86, 0.62, 0.95]);
+            }
         });
 
         // 2. Top-left tactical player status bars (HP, Stamina, Ammo pips/bar, Dash, Text readouts)

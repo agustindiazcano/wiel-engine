@@ -3,6 +3,7 @@ pub mod ballistics;
 pub mod blackstorm;
 pub mod cinematic;
 pub mod console;
+pub mod drones;
 pub mod effects;
 pub mod hud;
 pub mod menu;
@@ -29,21 +30,32 @@ use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats
 use crate::game::blackstorm::StormDirector;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
 use crate::game::ballistics::Zone;
-use crate::game::allies::{AllyManager, AllyShot};
+use crate::game::allies::{AllyManager, AllyShot, Leader};
+use crate::game::drones::{DroneKind, Drones, BLAST_DAMAGE, BLAST_RADIUS};
 use crate::game::effects::Effects;
 use crate::game::menu::{MenuAction, PauseMenu};
+use crate::game::nav::Nav;
 use crate::game::player::Player;
-use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, SOLDIER_COST, XP_AMOUNT, XP_COST};
+use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
 use crate::game::world::{Surface, World};
 
-use crate::game::zombie::{BulletHit, ZombieKind, ZombieManager};
+use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
+
+/// Who each entry of the prey list is.
+#[derive(Copy, Clone, Debug)]
+enum Victim {
+    Player,
+    Ally(usize),
+}
 
 pub struct Game {
     pub world: World,
     pub player: Player,
     pub allies: AllyManager,
+    pub drones: Drones,
+    nav: Nav,
     pub zombies: ZombieManager,
     pub effects: Effects,
     pub camera: TacticalCamera,
@@ -58,6 +70,9 @@ pub struct Game {
     world_changed: bool,
     ally_shots_buf: Vec<AllyShot>,
     flame_hits_buf: Vec<BulletHit>,
+    prey: Vec<Prey>,
+    victims: Vec<Victim>,
+    bites: Vec<Bite>,
     /// Hostiles and friends relative to the player, for the compass and the motion tracker.
     contacts: Vec<(Vec2, bool)>,
     friends: Vec<Vec2>,
@@ -89,10 +104,13 @@ impl Game {
         let aspect = (width / height.max(1.0)).max(0.1);
         let zombies = ZombieManager::new();
         let last_wave = zombies.wave;
+        let world = World::generate(MapId::EarthOutpost);
         Self {
-            world: World::generate(MapId::EarthOutpost),
+            nav: Nav::new(&world),
+            world,
             player: Player::new(),
             allies: AllyManager::new(),
+            drones: Drones::default(),
             zombies,
             effects: Effects::new(),
             camera: TacticalCamera::new(aspect),
@@ -106,6 +124,9 @@ impl Game {
             last_wave,
             ally_shots_buf: Vec::with_capacity(16),
             flame_hits_buf: Vec::with_capacity(32),
+            prey: Vec::with_capacity(64),
+            victims: Vec::with_capacity(64),
+            bites: Vec::with_capacity(64),
             contacts: Vec::with_capacity(512),
             friends: Vec::with_capacity(64),
             screen_w: width.max(1.0),
@@ -156,6 +177,7 @@ impl Game {
             self.menu.time_of_day = TimeOfDay::Night;
         }
         self.world = World::generate(map);
+        self.nav.rebuild(&self.world);
         self.zombies.set_map(map);
         self.menu.map_id = map;
         self.restart();
@@ -179,7 +201,7 @@ impl Game {
         self.allies.spawn_marine_squad(foot, &self.world);
         for (k, ally) in self.allies.allies[first..].iter_mut().enumerate() {
             let goal = ally.pos;
-            ally.order_pos = Some(goal);
+            ally.order(goal, goal);
             // Start in a column on the ramp so they visibly walk out of the bay.
             ally.pos = foot + Vec2::new(if k % 2 == 0 { -0.6 } else { 0.6 }, -0.4 - k as f32 * 0.5);
         }
@@ -189,6 +211,7 @@ impl Game {
         self.world_changed = true;
         self.player.reset();
         self.allies.reset();
+        self.drones.reset();
         self.zombies.reset();
         self.effects.reset();
         self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
@@ -309,10 +332,15 @@ impl Game {
                         }
                     }
                 }
-                ShopAction::HireSoldier => {
-                    if self.player.gold >= SOLDIER_COST {
-                        self.player.gold -= SOLDIER_COST;
-                        self.allies.spawn_near(self.player.position, &self.world);
+                ShopAction::Hire(role) => {
+                    if self.player.gold >= role.cost() {
+                        self.player.gold -= role.cost();
+                        self.allies.spawn_near(role, self.player.position, &self.world);
+                    }
+                }
+                ShopAction::BuyDrone(kind) => {
+                    if self.player.gold >= shop::drone_cost(kind) && self.drones.spawn(kind, self.player.world_pos()) {
+                        self.player.gold -= shop::drone_cost(kind);
                     }
                 }
                 ShopAction::BuyXp => {
@@ -374,13 +402,8 @@ impl Game {
                 }
                 CinematicEvent::None => {}
             }
-            self.allies.update(
-                dt,
-                self.player.position,
-                &self.world,
-                &self.zombies,
-                &mut self.ally_shots_buf,
-            );
+            let leader = self.leader();
+            self.allies.update(dt, leader, &self.world, &self.zombies, &mut self.nav, &mut self.ally_shots_buf);
             self.effects.update(dt);
             self.camera.update(dt);
             self.input.end_frame();
@@ -504,13 +527,18 @@ impl Game {
         }
 
         // Allied squad AI & gunfire
-        self.allies.update(
-            dt,
-            self.player.position,
-            &self.world,
-            &self.zombies,
-            &mut self.ally_shots_buf,
-        );
+        let leader = self.leader();
+        let healed = self.allies.update(dt, leader, &self.world, &self.zombies, &mut self.nav, &mut self.ally_shots_buf);
+        if self.player.alive {
+            self.player.hp = (self.player.hp + healed).min(self.player.max_hp);
+        }
+        self.drones.update(dt, self.player.world_pos(), self.player.yaw, &self.zombies, &self.world, &mut self.nav, &mut self.ally_shots_buf, &mut self.effects);
+        for i in 0..self.drones.launched.len() {
+            self.sound.play(Sfx::Dash, self.drones.launched[i]);
+        }
+        for i in 0..self.drones.blasts.len() {
+            self.explode(self.drones.blasts[i]);
+        }
         for i in 0..self.ally_shots_buf.len() {
             let s = self.ally_shots_buf[i];
             self.sound.gunshot(s.weapon, s.muzzle);
@@ -518,13 +546,27 @@ impl Game {
         }
 
         // Zombie AI, crowd separation, obstacle collisions, and melee damage
-        let dmg_taken = self.zombies.update(
-            dt,
-            self.player.position,
-            self.player.radius,
-            self.player.alive,
-            &self.world,
-        );
+        self.list_prey();
+        self.nav.update_prey(dt, self.prey.iter().map(|p| p.pos));
+        self.zombies.update(dt, self.player.position, &self.prey, &self.world, &self.nav, &mut self.bites);
+        let mut dmg_taken = 0.0;
+        for i in 0..self.bites.len() {
+            let bite = self.bites[i];
+            match self.victims[bite.prey] {
+                Victim::Player => dmg_taken += bite.damage,
+                Victim::Ally(k) => {
+                    let ally = &self.allies.allies[k];
+                    let (at, back) = (Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y) + 1.1, ally.pos.y), -ally.forward_xz());
+                    if ally.is_up() {
+                        let fell = self.allies.hurt(k, bite.damage);
+                        self.effects.spawn_human_blood(at, back, fell);
+                        if fell {
+                            self.sound.play(Sfx::Hurt, at);
+                        }
+                    }
+                }
+            }
+        }
         if dmg_taken > 0.0 && !self.god_mode {
             let died = self.player.take_damage(dmg_taken);
             self.effects
@@ -533,7 +575,7 @@ impl Game {
             self.camera.add_shake(if died { 0.85 } else { 0.34 }, 0.22);
             let p_world = self.player.world_pos() + Vec3::new(0.0, 1.0, 0.0);
             self.effects
-                .spawn_blood(p_world, -self.player.forward_xz(), died);
+                .spawn_human_blood(p_world, -self.player.forward_xz(), died);
         }
 
         // Wave-clear bonus
@@ -563,7 +605,8 @@ impl Game {
         self.contacts.clear();
         self.friends.clear();
         self.zombies.for_each_alive(|p, moving| self.contacts.push((p - at, moving)));
-        self.friends.extend(self.allies.allies.iter().map(|a| a.pos - at));
+        self.friends.extend(self.allies.allies.iter().filter(|a| a.is_up()).map(|a| a.pos - at));
+        self.friends.extend(self.drones.positions().map(|p| Vec2::new(p.x, p.z) - at));
     }
 
     pub fn render(&mut self, renderer: &mut Renderer) -> RenderStats {
@@ -609,6 +652,7 @@ impl Game {
         self.storm.render(renderer);
         self.zombies.render(renderer);
         self.allies.render(renderer);
+        self.drones.render(renderer);
         if self.cinematic.marines_visible() {
             self.player.render(renderer, &self.camera);
         }
@@ -649,9 +693,50 @@ impl Game {
             &self.player.inventory,
             self.player.hp,
             self.player.max_hp,
+            [self.drones.count(DroneKind::Gun), self.drones.count(DroneKind::Missile)],
         );
         self.menu.render(renderer);
         renderer.render()
+    }
+
+    fn leader(&self) -> Leader {
+        let health = if self.player.alive { self.player.hp / self.player.max_hp } else { 0.0 };
+        Leader { pos: self.player.position, health }
+    }
+
+    /// Everybody the hostiles can hunt this frame.
+    fn list_prey(&mut self) {
+        self.prey.clear();
+        self.victims.clear();
+        if self.player.alive {
+            self.prey.push(Prey { pos: self.player.position, radius: self.player.radius });
+            self.victims.push(Victim::Player);
+        }
+        for (i, a) in self.allies.allies.iter().enumerate().filter(|(_, a)| a.is_up()) {
+            self.prey.push(Prey { pos: a.pos, radius: 0.42 });
+            self.victims.push(Victim::Ally(i));
+        }
+    }
+
+    /// A missile goes off at `at`.
+    fn explode(&mut self, at: Vec3) {
+        self.effects.spawn_explosion(at);
+        self.sound.play(Sfx::Boom, at);
+        let near = 1.0 - (at.distance(self.player.world_pos()) / 30.0).min(1.0);
+        self.camera.add_shake(0.45 * near, 0.25);
+        self.zombies.blast(at, BLAST_RADIUS, BLAST_DAMAGE, &mut self.flame_hits_buf);
+        for i in 0..self.flame_hits_buf.len() {
+            let hit = self.flame_hits_buf[i];
+            if hit.killed {
+                let (g, xp) = Self::kill_reward(hit.kind);
+                self.player.add_reward(g, xp);
+                self.sound.hit(hit.pos, hit.kind, true, self.world.map_id, true);
+            }
+        }
+    }
+
+    pub fn spawn_drone(&mut self, kind: DroneKind) -> bool {
+        self.drones.spawn(kind, self.player.world_pos())
     }
 
     /// Traces a bullet, applies its damage, effects and reward. `muzzle` is where the tracer starts.
