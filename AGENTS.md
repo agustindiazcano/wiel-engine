@@ -67,7 +67,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
 - `models textured|procedural` alterna los soldados; `sandbox/characters_tour.txt` captura los texturados.
-- `--headless --script X` captura sin ventana; `lineup`, `cam hostile N` y `cam prop crate|spire|egg|tree N` encuadran modelos.
+- `--headless --script X` captura sin ventana; `lineup`, `cam hostile N` y `cam prop crate|spire|egg|tree|sandbag|barrel|ruinwall N` encuadran modelos.
 - `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).

@@ -1,0 +1,13 @@
+# Sandbag, barrel and ruin wall close-ups (Earth outpost)
+god on
+fixeddt 0.033
+freeze on
+gfx photoreal
+frames 3
+cam prop sandbag 0
+screenshot sandbox/out/units/21_prop_sandbag.png
+cam prop barrel 0
+screenshot sandbox/out/units/22_prop_barrel.png
+cam prop ruinwall 0
+screenshot sandbox/out/units/23_prop_ruinwall.png
+quit
