@@ -33,6 +33,7 @@
 - [x] **Entrega pareja de cuadros**: la CPU va como máximo un cuadro por delante de la GPU y toma la imagen antes de leer la entrada (`Renderer::acquire`), título de la ventana una vez por segundo, prioridad del hilo (`os.rs`). PHOTOREAL limitado por GPU: p99 de ~41 a ~24 ms con los mismos FPS.
 - [x] **Copia del mapa de sombras**: medida (0,4 a 0,5 ms) y reemplazada por un dibujo (`shadow_restore.wgsl`), con imagen idéntica.
 - [x] **Parches de los uniformes**: decidido por el autor el 2026-12-22, se quedan la bandera de EE.UU. del marine y el `S.W.A.T.` del oficial.
+- [x] **Sonido** (`engine/audio.rs`, `game/sound.rs`): 27 efectos y 7 ambientes sintetizados al arrancar, mezclador propio de 32 voces, volumen en `Esc` y `--mute`. Mezclar cuesta de 2 a 5 % de un núcleo, sin efecto medible en FPS.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
@@ -44,4 +45,5 @@
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
 - [ ] 🟢 **Limpieza de warnings** (`dead_code` / re-exports en `src/engine/mod.rs`, `HumanoidLimb` legado).
 - [ ] 🟢 **Fase 3.3**: paralelizar el bucle SoA de zombies para >2.000 entidades.
-- [ ] ⚪ **Audio procedural / SFX**: plan propuesto el 2026-12-22, falta el OK del autor. El juego todavía no tiene explosiones que sonorizar.
+- [ ] 🟡 **Ajustar el sonido con el oído del autor**: niveles y timbre se verificaron solo con mediciones. Las ganancias están en `Sfx::mix` (`game/sound.rs`) y los timbres en `game/sound/bank.rs`; `dumpsounds DIR` los exporta a WAV. Si las voces de criaturas no convencen, pasar a grabaciones libres.
+- [ ] ⚪ **Explosiones**: el sonido `Sfx::Boom` ya existe (lo usa el aterrizaje del dropship); los barriles todavía no explotan.

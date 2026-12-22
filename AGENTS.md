@@ -20,6 +20,7 @@ src/
 │   ├── math.rs              # Transform, Aabb, Ray, Frustum (wgpu clip-space [0,1])
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
 │   ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
+│   ├── audio.rs             # Mezclador de 32 voces y salida de sonido (cpal, solo Windows)
 │   ├── os.rs                # Prioridad del hilo del loop (Windows)
 │   ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
 │   ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
@@ -55,6 +56,7 @@ src/
     ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
     ├── weapons.rs / shop.rs / menu.rs
     ├── soldier.rs           # Pose de marine compartida (IK de brazos, pies al suelo) + brazos FPS
+    ├── sound.rs / sound/bank.rs # Eventos del juego -> sonidos; síntesis de efectos y ambientes
     ├── player.rs            # Movimiento WASD, apuntado, disparo, dash
     ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
     └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
@@ -77,6 +79,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Rendimiento: `--size 1920x1009` fija el tamaño, `--gpu-timing` mide cada pase de GPU, `bench S [archivo.csv]` informa ritmo de frames y los peores,
   `omit PARTE..` saca partes del pase principal y `abshaders RONDAS DIR..` compara carpetas de shaders en un mismo proceso (con `--novsync`).
   `--shader-dir DIR` lee los shaders del disco. `sandbox/bench_squad.txt` imita una partida real. No comparar tiempos de GPU entre corridas: la frecuencia varía.
+- Sonido: `volume 0-100`, `soundcheck` (nivel y costo), `dumpsounds DIR` (exporta los WAV) y `--mute`. `--headless` no abre audio.
 - `dumpscene DIR` exporta el cuadro actual (geometría, texturas, instancias) y `bench/realmap` lo compara con Three.js en la GPU real; método y límites en su README.
 - `cargo build --profile iter` compila en ~15 s para iterar; las cifras finales salen de `--release`.
 - `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
