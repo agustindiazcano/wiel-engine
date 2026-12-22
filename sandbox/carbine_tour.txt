@@ -28,6 +28,9 @@ screenshot sandbox/out/carbine_detail_front.png
 cam pose -0.75 1.50 0.05 0 1.42 0.05
 frames 2
 screenshot sandbox/out/carbine_detail_receiver.png
+cam pose -0.30 1.42 0.06 0 1.40 0.045
+frames 2
+screenshot sandbox/out/carbine_detail_trigger.png
 cam pose 0.55 1.52 -0.75 0 1.42 -0.17
 frames 2
 screenshot sandbox/out/carbine_detail_stock.png

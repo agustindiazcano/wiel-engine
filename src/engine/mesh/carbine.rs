@@ -8,12 +8,14 @@ use glam::{Mat4, Quat};
 
 use super::builder::*;
 use super::officer::{curve, disc, rect, round_poly, slab, strap, torus};
-use super::weapons::{bore, curved_mag, trigger_guard};
+use super::weapons::{bore, curved_mag, guard_loop};
 use crate::engine::types::*;
 
 /// Barrel axis height.
 const AXIS: f32 = 0.065;
 const GUARD: [f32; 2] = [0.160, 0.394];
+/// Trigger centerline (y, z), top to tip: concave toward the muzzle, tip swept forward.
+const TRIGGER: [[f32; 2]; 4] = [[0.002, 0.0420], [-0.008, 0.0385], [-0.016, 0.0395], [-0.024, 0.0455]];
 
 fn metal() -> Rgb {
     srgb(0.180, 0.182, 0.192)
@@ -101,7 +103,8 @@ fn receiver(b: &mut MeshBuilder) {
     detail(b, 1.0, &round_poly(&[[0.066, 0.014], [0.078, 0.014], [0.080, 0.036], [0.064, 0.036]], 0.003, 2), 0.012, 0.0205, w);
     // T-shaped rear handle
     b.rbox(v3(0.0, 0.0835, -0.050), v3(0.046, 0.0070, 0.013), 0.0020, w);
-    trigger_guard(b, -0.001, 0.010, 0.082, m);
+    guard_loop(b, -0.001, 0.010, 0.082, m);
+    b.tube(&TRIGGER.map(|[y, z]| v3(0.0, y, z)), 0.0035, 0.0025, 6, w);
 }
 
 fn handguard(b: &mut MeshBuilder) {
@@ -252,6 +255,16 @@ fn stock(b: &mut MeshBuilder) {
 mod tests {
     use super::*;
     use crate::game::weapons::WeaponKind;
+
+    #[test]
+    fn trigger_is_concave_toward_the_muzzle() {
+        let [top, .., tip] = TRIGGER;
+        assert!(tip[1] > top[1]);
+        for p in &TRIGGER[1..3] {
+            let t = (p[0] - top[0]) / (tip[0] - top[0]);
+            assert!(p[1] < top[1] + (tip[1] - top[1]) * t);
+        }
+    }
 
     /// The mesh must agree with the anchors shared with the marine rifle.
     #[test]

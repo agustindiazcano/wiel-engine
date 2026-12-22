@@ -39,10 +39,15 @@ fn grip(b: &mut MeshBuilder, top: f32, len: f32, half_w: f32, half_d: f32, col: 
     }
 }
 
-pub(super) fn trigger_guard(b: &mut MeshBuilder, y: f32, z0: f32, z1: f32, col: Rgb) {
+/// Trigger guard bow alone, without the trigger.
+pub(super) fn guard_loop(b: &mut MeshBuilder, y: f32, z0: f32, z1: f32, col: Rgb) {
     b.mat(MAT_GUNMETAL);
     let d = 0.030;
     b.tube(&[v3(0.0, y, z0), v3(0.0, y - d, z0 + 0.008), v3(0.0, y - d, z1 - 0.012), v3(0.0, y, z1)], 0.0032, 0.0032, 6, col);
+}
+
+fn trigger_guard(b: &mut MeshBuilder, y: f32, z0: f32, z1: f32, col: Rgb) {
+    guard_loop(b, y, z0, z1, col);
     let m = (z0 + z1) * 0.5 - 0.004;
     b.tube(&[v3(0.0, y + 0.002, m), v3(0.0, y - 0.012, m + 0.005), v3(0.0, y - 0.022, m + 0.001)], 0.0035, 0.0025, 6, steel_bright());
 }
