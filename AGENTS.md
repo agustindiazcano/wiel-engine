@@ -20,6 +20,7 @@ src/
 │   ├── math.rs              # Transform, Aabb, Ray, Frustum (wgpu clip-space [0,1])
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
 │   ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
+│   ├── audio.rs             # Mezclador de 32 voces y salida de sonido (cpal, solo Windows)
 │   ├── os.rs                # Prioridad del hilo del loop (Windows)
 │   ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
 │   ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
@@ -28,6 +29,7 @@ src/
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # assets (glTF embebidos de assets/models), builder (loft, biseles, blobs, AO horneado), optimize (LOD por error y sombra, meshopt),
 │   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain,
+│   │                        #   vehicles (helicóptero, lancha), carrier, jungle, antarctica,
 │   │                        #   city (NEON SQUARE y BLACKSTORM), beasts (dinosaurios, calamar, máquinas), flat (builder facetado)
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
@@ -48,13 +50,22 @@ src/
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/
     ├── mod.rs               # Orquestación de juego, controles y loop
-    ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE y BLACKSTORM (world/city.rs, world/blackstorm.rs)
+    ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE, BLACKSTORM, LV-2, OPEN SEA, LOST VALLEY y ANTARCTICA (world/city.rs, blackstorm.rs, refinery.rs, carrier.rs, jungle.rs, antarctica.rs)
     ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
+    ├── arrival.rs           # Cinemática de LV-2: nave nodriza, colonia, refinería
+    ├── insertion.rs         # Llegada del escuadrón en dos helicópteros (`plan` por mapa)
+    ├── vehicles.rs          # Helicópteros y lancha manejables, con escuadra a bordo (OPEN SEA)
+    ├── civilians.rs         # Civiles de LV-2 y evento de contaminación
+    ├── ballistics.rs        # Zonas de impacto (cabeza, torso, piernas)
+    ├── nav.rs               # Búsqueda de caminos con campos de flujo compartidos
+    ├── drones.rs            # Drones artillado y de misiles
+    ├── hud.rs               # Brújula y detector de movimiento
     ├── blackstorm.rs        # Operación Blackstorm: cinemática, tormenta, rayos y estadios de máquinas
     ├── console.rs           # Consola sandbox para agentes (scripts / stdin / capturas / bench)
     ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
     ├── weapons.rs / shop.rs / menu.rs
     ├── soldier.rs           # Pose de marine compartida (IK de brazos, pies al suelo) + brazos FPS
+    ├── sound.rs / sound/bank.rs # Eventos del juego -> sonidos; síntesis de efectos y ambientes
     ├── player.rs            # Movimiento WASD, apuntado, disparo, dash
     ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
     └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
@@ -68,7 +79,7 @@ docs/
 El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con prefijo `[console]`.
 - `toaster_engine.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
 - `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
-- Órdenes clave: `map earth|lv426|city|blackstorm`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
+- Órdenes clave: `map earth|lv426|city|blackstorm|lv2|carrier|jungle|antarctica`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
@@ -77,9 +88,13 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Rendimiento: `--size 1920x1009` fija el tamaño, `--gpu-timing` mide cada pase de GPU, `bench S [archivo.csv]` informa ritmo de frames y los peores,
   `omit PARTE..` saca partes del pase principal y `abshaders RONDAS DIR..` compara carpetas de shaders en un mismo proceso (con `--novsync`).
   `--shader-dir DIR` lee los shaders del disco. `sandbox/bench_squad.txt` imita una partida real. No comparar tiempos de GPU entre corridas: la frecuencia varía.
+- Sonido: `volume 0-100`, `soundcheck` (nivel y costo), `dumpsounds DIR` (exporta los WAV) y `--mute`. `--headless` no abre audio.
 - `dumpscene DIR` exporta el cuadro actual (geometría, texturas, instancias) y `bench/realmap` lo compara con Three.js en la GPU real; método y límites en su README.
 - `cargo build --profile iter` compila en ~15 s para iterar; las cifras finales salen de `--release`.
-- `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
+- `sandbox/lv2_tour.txt` recorre LV-2. `aim N head|torso|legs`, `sights on|off`, `fire`, `key`, `mouse X Y [left|right]`, `cam command`, `allies N [rifle|smg|gunner|medic]`, `wound N` y `drone gun|missile` prueban combate y escuadrón.
+- Sin argumentos el juego abre en LV-2; `earth`, `lv426`, `city`, `blackstorm`, `lv2`, `carrier`, `jungle` o `antarctica` eligen otro mapa. Con `--script` o cualquier otro argumento arranca en EARTH.
+- `sandbox/city_tour.txt`, `blackstorm_tour.txt`, `carrier_tour.txt`, `jungle_tour.txt` y `antarctica_tour.txt` recorren esos mapas; `sandbox/bench_big_maps.txt` mide los cuatro mapas grandes.
+- Vehículos en OPEN SEA: `X` sube o baja, `Z` embarca o desembarca la escuadra, `W/S` avanza, `A/D` gira, `Q/E` ladea, `Espacio` sube y `Shift` baja.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
 - `stats` informa también `tris` (triángulos de los pases principal y de sombra).
@@ -90,6 +105,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl` (`mesh/beasts.rs` con `anim_beast.wgsl`); `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
 - `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por frame.
+- `MAT_WATER` es agua animada sin textura (mar y río).
 - Una malla nueva recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambian los props del mundo, llamar a `invalidate_static_shadows`.
 - Marine, infected, stalker, barrel, crate, sandbags, brood pod and rock come from `assets/models/*.glb`. Edit them in

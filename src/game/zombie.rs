@@ -5,7 +5,9 @@ use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
-use crate::game::world::World;
+use crate::game::ballistics::{self, Zone};
+use crate::game::nav::Nav;
+use crate::game::world::{cell_for, World};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -38,6 +40,12 @@ impl ZombieKind {
         }
     }
 
+    /// Drawn as a xenomorph instead of an infected human on this map.
+    pub fn is_xeno(self, map: MapId) -> bool {
+        let infected = map == MapId::Refinery && self == Self::Shambler;
+        matches!(map, MapId::AlienHive | MapId::Refinery) && !infected && self.beast_mesh().is_none()
+    }
+
     /// Machines spark instead of bleeding.
     pub fn is_machine(self) -> bool {
         matches!(self, Self::Android | Self::Juggernaut | Self::Sentinel | Self::Walker)
@@ -68,6 +76,7 @@ struct Profile {
 #[rustfmt::skip]
 fn profile(map: MapId, kind: ZombieKind) -> Profile {
     use ZombieKind::*;
+    let map = if kind.is_xeno(map) { MapId::AlienHive } else { map };
     let (hp, speed, radius, damage, scale, head_h) = match (map, kind) {
         // LV-426: drone, bipedal warrior, quadruped runner, praetorian
         (MapId::AlienHive, Shambler) => (55.0, (2.60, 3.20), 0.48, 11.0, (0.96, 1.08), 1.92),
@@ -78,6 +87,8 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
         (_, Warrior) => (85.0, (2.85, 3.35), 0.54, 14.0, (1.12, 1.20), 2.08),
         (_, Runner) => (36.0, (4.35, 5.15), 0.42, 8.5, (0.88, 0.98), 1.72),
         (_, Brute) => (175.0, (1.75, 2.20), 0.76, 22.0, (1.38, 1.52), 2.45),
+        // Lost Valley: young and grown raptors in the same pack
+        (MapId::Jungle, Raptor) => (52.0, (5.4, 6.6), 0.52, 12.0, (0.72, 1.32), 1.65),
         // NEON SQUARE beasts
         (_, Raptor) => (48.0, (5.6, 6.4), 0.50, 12.0, (0.95, 1.10), 1.65),
         (_, Rex) => (420.0, (2.6, 3.1), 1.25, 34.0, (2.20, 2.45), 3.70),
@@ -104,10 +115,26 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
     Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
 }
 
+/// Somebody the hostiles hunt.
+#[derive(Copy, Clone, Debug)]
+pub struct Prey {
+    pub pos: Vec2,
+    pub radius: f32,
+}
+
+/// A melee hit on `Prey` number `prey`.
+#[derive(Copy, Clone, Debug)]
+pub struct Bite {
+    pub prey: usize,
+    pub damage: f32,
+}
+
+#[derive(Copy, Clone, Debug)]
 pub struct BulletHit {
-    pub pos_xz: Vec2,
+    pub pos: Vec3,
     pub killed: bool,
     pub kind: ZombieKind,
+    pub zone: Zone,
 }
 
 /// Structure-of-Arrays (SoA) zombie storage for L1/L2 cache locality and SIMD auto-vectorization.
@@ -148,6 +175,10 @@ pub struct ZombieManager {
     pub to_spawn: u32,
     pub total_wave_zombies: u32,
     pub wave_pause: f32,
+    /// Waves wait for an event of the map.
+    pub hold: bool,
+    /// A hostile that struck somebody in the last update.
+    pub last_attack: Option<(ZombieKind, Vec2)>,
 }
 
 impl Default for ZombieManager {
@@ -193,13 +224,16 @@ impl ZombieManager {
             to_spawn: 0,
             total_wave_zombies: 0,
             wave_pause: 0.0,
+            hold: false,
+            last_attack: None,
         };
         mgr.start_next_wave();
         mgr
     }
 
-    pub fn set_map(&mut self, map: MapId) {
-        self.map_id = map;
+    pub fn set_map(&mut self, world: &World) {
+        self.map_id = world.map_id;
+        self.grid = SpatialGrid::new(cell_for(world.arena_half_size, 2.5));
         self.reset();
     }
 
@@ -233,6 +267,7 @@ impl ZombieManager {
         self.to_spawn = 0;
         self.total_wave_zombies = 0;
         self.wave_pause = 0.0;
+        self.hold = false;
         self.start_next_wave();
     }
 
@@ -331,7 +366,7 @@ impl ZombieManager {
         let fwd = Vec3::new(sin, 0.0, cos);
         let right = Vec3::new(cos, 0.0, -sin);
         let scale = self.scale[i];
-        let runner = self.map_id == MapId::AlienHive && self.kind[i] == ZombieKind::Runner;
+        let runner = self.kind[i].is_xeno(self.map_id) && self.kind[i] == ZombieKind::Runner;
         let beast = self.kind[i].beast_mesh().is_some();
         let head = profile(self.map_id, self.kind[i]).head_h;
         let height = if runner { 0.61 } else if beast { head * 0.55 } else { 1.04 };
@@ -342,17 +377,26 @@ impl ZombieManager {
 
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
         let mut rng = rand::thread_rng();
-        let mut pos = if world.spawn_points.is_empty() {
+        let mut pos = if self.map_id == MapId::Refinery {
+            // The first wave comes out of the containers; later ones also over the crater rim.
+            let n = if self.wave == 1 { crate::game::world::refinery::BREACHES } else { world.spawn_points.len() };
+            world.spawn_points[rng.gen_range(0..n)] + Vec2::new(rng.gen_range(-0.7..0.7), rng.gen_range(-0.7..0.7))
+        } else if world.spawn_points.is_empty() {
             let angle = rng.gen_range(0.0..std::f32::consts::TAU);
-            let dist = rng.gen_range(40.0..48.5);
+            let dist = world.arena_half_size * rng.gen_range(0.77..0.93);
             Vec2::new(angle.cos() * dist, angle.sin() * dist)
         } else {
-            // Prefer entry points away from the player, jittered across the street width.
+            // Prefer entry points away from the player (on big maps, at walking distance), jittered across the street width.
             let n = world.spawn_points.len();
             let mut best = world.spawn_points[rng.gen_range(0..n)];
-            for _ in 0..2 {
+            let big = world.arena_half_size > 60.0;
+            let score = |p: Vec2| {
+                let d = p.distance(player_pos);
+                if big { -(d - 56.0).abs() } else { d }
+            };
+            for _ in 0..if big { 5 } else { 2 } {
                 let cand = world.spawn_points[rng.gen_range(0..n)];
-                if (cand - player_pos).length_squared() > (best - player_pos).length_squared() {
+                if score(cand) > score(best) {
                     best = cand;
                 }
             }
@@ -450,7 +494,48 @@ impl ZombieManager {
                     ZombieKind::Shambler
                 }
             }
-            MapId::EarthOutpost => match self.wave {
+            // Contaminated staff first, then what grew in the containers.
+            MapId::Refinery => {
+                let w = self.wave as f32;
+                let brute = if self.wave >= 3 { (0.06 + 0.02 * w).min(0.18) } else { 0.0 };
+                let (warrior, runner) = ((0.08 + 0.06 * w).min(0.30), (0.12 + 0.05 * w).min(0.30));
+                let roll: f32 = rng.gen();
+                if roll < brute {
+                    ZombieKind::Brute
+                } else if roll < brute + warrior {
+                    ZombieKind::Warrior
+                } else if roll < brute + warrior + runner {
+                    ZombieKind::Runner
+                } else {
+                    ZombieKind::Shambler
+                }
+            }
+            // Raptor packs, then the rex.
+            MapId::Jungle => {
+                let rex = match self.wave {
+                    1 => 0.0,
+                    w => (0.03 + 0.025 * (w as f32 - 1.0)).min(0.14),
+                };
+                if rng.gen::<f32>() < rex { ZombieKind::Rex } else { ZombieKind::Raptor }
+            }
+            // The frozen crew, then the thing they dug up.
+            MapId::Antarctica => {
+                let w = self.wave as f32;
+                let squid = if self.wave >= 2 { (0.05 + 0.025 * w).min(0.18) } else { 0.0 };
+                let brute = if self.wave >= 3 { (0.04 + 0.02 * w).min(0.16) } else { 0.0 };
+                let runner = (0.12 + 0.06 * w).min(0.38);
+                let roll: f32 = rng.gen();
+                if roll < squid {
+                    ZombieKind::Squid
+                } else if roll < squid + brute {
+                    ZombieKind::Brute
+                } else if roll < squid + brute + runner {
+                    ZombieKind::Runner
+                } else {
+                    ZombieKind::Shambler
+                }
+            }
+            MapId::EarthOutpost | MapId::Carrier => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
                     if rng.gen_bool(0.28) {
@@ -494,10 +579,14 @@ impl ZombieManager {
         let kinds: &[ZombieKind] = match self.map_id {
             MapId::NeonCity => &[ZombieKind::Shambler, ZombieKind::Raptor, ZombieKind::Squid, ZombieKind::Rex],
             MapId::Blackstorm => &[ZombieKind::Android, ZombieKind::Juggernaut, ZombieKind::Sentinel, ZombieKind::Walker],
+            MapId::Jungle => &[ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Rex],
+            MapId::Antarctica => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Squid],
             _ => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior],
         };
         let spacing = match self.map_id {
             MapId::NeonCity => 5.0,
+            MapId::Jungle => 4.5,
+            MapId::Antarctica => 4.0,
             MapId::Blackstorm => 6.0,
             _ => 3.0,
         };
@@ -555,17 +644,22 @@ impl ZombieManager {
     }
 
     /// Updates spawning, SpatialGrid rebuild, steering + separation, collision resolution,
-    /// corpse collapse timers, and returns total melee damage dealt to the player this frame.
+    /// and corpse collapse timers. Each hostile hunts the closest of `prey`; hits go to `bites`.
     pub fn update(
         &mut self,
         dt: f32,
         player_pos: Vec2,
-        player_radius: f32,
-        player_alive: bool,
+        prey: &[Prey],
         world: &World,
-    ) -> f32 {
+        nav: &Nav,
+        bites: &mut Vec<Bite>,
+    ) {
+        self.last_attack = None;
+        bites.clear();
         // Wave spawning cadence scales up so huge hordes flood in smoothly.
-        if self.to_spawn > 0 {
+        if self.hold {
+            // Nothing comes yet.
+        } else if self.to_spawn > 0 {
             self.spawn_timer -= dt;
             let spawn_interval = (0.55 / (1.0 + (self.wave as f32 - 1.0) * 0.65)).max(0.055);
             let max_per_frame = 4;
@@ -576,7 +670,7 @@ impl ZombieManager {
                 self.spawn_timer += spawn_interval;
                 spawned += 1;
             }
-        } else if self.alive_count() == 0 && player_alive {
+        } else if self.alive_count() == 0 && !prey.is_empty() {
             if self.wave_pause <= 0.0 {
                 self.wave_pause = 2.6;
             } else {
@@ -595,7 +689,6 @@ impl ZombieManager {
         let len = self.death_timer.len();
 
         // Compute steering & separation forces over tightly packed SoA slices.
-        let mut total_player_damage = 0.0;
         let blend = 1.0 - (-8.0 * dt).exp();
         let yaw_blend = (10.0 * dt).min(1.0);
         for i in 0..len {
@@ -641,18 +734,22 @@ impl ZombieManager {
                 }
             });
 
-            let to_player = player_pos - pos;
-            let dist_to_player = to_player.length();
-            let dir_to_player = if dist_to_player > 0.001 {
-                to_player / dist_to_player
-            } else {
-                Vec2::Y
-            };
+            let mut target = None;
+            let mut best = f32::INFINITY;
+            for (k, p) in prey.iter().enumerate() {
+                let d2 = p.pos.distance_squared(pos);
+                if d2 < best {
+                    (target, best) = (Some(k), d2);
+                }
+            }
+            let target_pos = target.map_or(pos, |k| prey[k].pos);
+            let dist_to_target = best.sqrt();
+            let dir_to_target = (target_pos - pos).normalize_or(Vec2::Y);
 
-            let seek_vel = if player_alive {
-                dir_to_player * speed
+            let seek_vel = if target.is_some() {
+                nav.hunt(pos, target_pos) * speed
             } else {
-                // Slow dramatic milling when player is dead
+                // Slow dramatic milling when nobody is left
                 let wander = (self.walk_phase[i] * 0.25).sin();
                 Vec2::new(wander.cos(), wander.sin()) * (speed * 0.28)
             };
@@ -679,23 +776,21 @@ impl ZombieManager {
             let anim_rate = pr.anim_rate;
             self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
-            let face_dir = if player_alive && dist_to_player < 5.0 {
-                dir_to_player
+            let face_dir = if dist_to_target < 5.0 {
+                dir_to_target
             } else if move_speed > 0.25 {
                 clamped_vel / move_speed
             } else {
-                dir_to_player
+                dir_to_target
             };
             let target_yaw = face_dir.x.atan2(face_dir.y);
             self.yaw[i] = lerp_angle(self.yaw[i], target_yaw, yaw_blend);
 
             // Melee attack check
-            if player_alive
-                && dist_to_player <= radius + player_radius + 0.42
-                && self.attack_cooldown[i] <= 0.0
-            {
-                total_player_damage += damage;
+            if let Some(k) = target.filter(|&k| dist_to_target <= radius + prey[k].radius + 0.42 && self.attack_cooldown[i] <= 0.0) {
+                bites.push(Bite { prey: k, damage });
                 self.attack_cooldown[i] = pr.cooldown;
+                self.last_attack = Some((kind, new_pos));
             }
         }
 
@@ -711,81 +806,88 @@ impl ZombieManager {
 
         // Re-sync grid after movement & removals so bullet raycasts right after update stay exact.
         self.rebuild_grid();
-
-        total_player_damage
     }
 
-    /// O(1)-cell accelerated bullet segment raycast against alive zombies.
-    /// Respects `max_t` (e.g., from obstacle raycast) and applies damage if hit.
-    pub fn raycast_and_hit(
-        &mut self,
-        a: Vec2,
-        b: Vec2,
-        max_t: f32,
-        damage: f32,
-        knockback_dir: Vec2,
-    ) -> Option<BulletHit> {
-        let seg = b - a;
-        let seg_len = seg.length();
-        if seg_len < 1e-4 {
-            return None;
-        }
-        let seg_len_sq = seg_len * seg_len;
-        let step_dist = 2.0_f32;
-        let steps = ((seg_len * max_t) / step_dist).ceil().max(1.0) as usize;
-
-        let mut best_idx: Option<usize> = None;
-        let mut best_t = max_t;
+    /// The first living hostile that a ray reaches within `range`: index, zone and distance.
+    pub fn trace(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(usize, Zone, f32)> {
+        /// Reach of the largest body around its feet.
+        const REACH: f32 = 3.6;
+        const STEP: f32 = 3.0;
         let len = self.death_timer.len();
-
-        for s in 0..=steps {
-            let frac = (s as f32 / steps as f32) * max_t;
-            let sample = a + seg * frac;
-            self.grid.for_each_in_radius(sample, 2.35, |idx| {
-                if idx >= len || self.death_timer[idx] >= 0.0 {
-                    return;
-                }
-
-                let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
-                let t = ((z_pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
-                if t >= best_t {
-                    return;
-                }
-                let closest = a + seg * t;
-                let hit_radius = self.radius[idx] + 0.16;
-                if (z_pos - closest).length_squared() <= hit_radius * hit_radius {
-                    best_t = t;
-                    best_idx = Some(idx);
-                }
-            });
-            // Early exit once we've marched safely past the closest confirmed hit.
-            if best_idx.is_some() && frac > best_t + 0.08 {
+        let mut best: Option<(usize, Zone, f32)> = None;
+        let mut s = 0.0;
+        while s <= range + STEP {
+            if best.is_some_and(|b| b.2 < s - REACH) {
                 break;
             }
+            let p = origin + dir * s;
+            self.grid.for_each_in_radius(Vec2::new(p.x, p.z), REACH, |i| {
+                if i >= len || self.death_timer[i] >= 0.0 {
+                    return;
+                }
+                let (body, ground) = self.volumes(i);
+                if let Some((zone, t)) = ballistics::hit(&body, ground, self.yaw[i], self.scale[i], origin, dir) {
+                    if t <= range && best.map_or(true, |b| t < b.2) {
+                        best = Some((i, zone, t));
+                    }
+                }
+            });
+            s += STEP;
         }
+        best
+    }
 
-        let idx = best_idx?;
-        let kind = self.kind[idx];
-        self.hp[idx] -= damage;
-        self.hit_flash[idx] = 1.0;
+    fn volumes(&self, i: usize) -> (ballistics::Body, Vec3) {
+        let (x, z) = (self.pos_x[i], self.pos_z[i]);
+        (ballistics::body(self.map_id, self.kind[i]), Vec3::new(x, terrain_height(x, z), z))
+    }
 
+    /// Where to aim to hit a zone of hostile `i`.
+    pub fn aim_point(&self, i: usize, zone: Zone) -> Vec3 {
+        let (body, ground) = self.volumes(i);
+        ballistics::aim_point(&body, ground, self.yaw[i], self.scale[i], zone)
+    }
+
+    /// Fires a bullet along `dir`: damage depends on the zone it reaches.
+    pub fn shoot(&mut self, origin: Vec3, dir: Vec3, range: f32, damage: f32) -> Option<BulletHit> {
+        let (i, zone, t) = self.trace(origin, dir, range)?;
+        let kind = self.kind[i];
         let kb = profile(self.map_id, kind).knockback;
-        self.vel_x[idx] += knockback_dir.x * kb;
-        self.vel_z[idx] += knockback_dir.y * kb;
+        self.vel_x[i] += dir.x * kb;
+        self.vel_z[i] += dir.z * kb;
+        let killed = self.hurt(i, damage * zone.damage());
+        Some(BulletHit { pos: origin + dir * t, killed, kind, zone })
+    }
 
-        let killed = self.hp[idx] <= 0.0;
+    /// Returns true if the damage killed hostile `i`.
+    fn hurt(&mut self, i: usize, damage: f32) -> bool {
+        self.hp[i] -= damage;
+        self.hit_flash[i] = 1.0;
+        let killed = self.hp[i] <= 0.0;
         if killed {
-            self.hp[idx] = 0.0;
-            self.death_timer[idx] = 0.0;
+            self.hp[i] = 0.0;
+            self.death_timer[i] = 0.0;
             self.alive_cached = self.alive_cached.saturating_sub(1);
             self.kills += 1;
         }
+        killed
+    }
 
-        Some(BulletHit {
-            pos_xz: a + seg * best_t,
-            killed,
-            kind,
-        })
+    /// Explosion at `center`: full damage in the middle, a third at the edge.
+    pub fn blast(&mut self, center: Vec3, radius: f32, damage: f32, out_hits: &mut Vec<BulletHit>) {
+        out_hits.clear();
+        let c = Vec2::new(center.x, center.z);
+        for i in 0..self.death_timer.len() {
+            let d = self.position(i).distance(c) - self.radius[i];
+            if self.death_timer[i] >= 0.0 || d > radius {
+                continue;
+            }
+            let push = (self.position(i) - c).normalize_or(Vec2::Y) * profile(self.map_id, self.kind[i]).knockback * 1.6;
+            self.vel_x[i] += push.x;
+            self.vel_z[i] += push.y;
+            let killed = self.hurt(i, damage * (1.0 - 0.67 * (d / radius).clamp(0.0, 1.0)));
+            out_hits.push(BulletHit { pos: self.aim_point(i, Zone::Torso), killed, kind: self.kind[i], zone: Zone::Torso });
+        }
     }
 
     /// AoE cone damage (used by Flamethrower) hitting all alive zombies inside `(range, cos_half_angle)`.
@@ -832,18 +934,47 @@ impl ZombieManager {
                 self.kills += 1;
             }
             out_hits.push(BulletHit {
-                pos_xz: z_pos,
+                pos: Vec3::new(z_pos.x, terrain_height(z_pos.x, z_pos.y) + 1.05, z_pos.y),
                 killed,
                 kind,
+                zone: Zone::Torso,
             });
         });
     }
 
-    /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
-    pub fn find_nearest_alive(&self, pos: Vec2, max_range: f32) -> Option<Vec2> {
+    /// The first living hostile within `range` of `pos`, searching from a random entry (`pick` 0..1).
+    pub fn near(&self, pick: f32, pos: Vec2, range: f32) -> Option<(ZombieKind, Vec2)> {
+        let len = self.death_timer.len();
+        let start = (pick * len as f32) as usize;
+        (0..len).map(|k| (start + k) % len).find_map(|i| {
+            let p = Vec2::new(self.pos_x[i], self.pos_z[i]);
+            (self.death_timer[i] < 0.0 && p.distance_squared(pos) < range * range).then_some((self.kind[i], p))
+        })
+    }
+
+    /// Position of every living hostile and whether it moves.
+    pub fn for_each_alive(&self, mut f: impl FnMut(Vec2, bool)) {
+        for i in 0..self.death_timer.len() {
+            if self.death_timer[i] < 0.0 {
+                let speed = Vec2::new(self.vel_x[i], self.vel_z[i]).length_squared();
+                f(self.position(i), speed > 0.09);
+            }
+        }
+    }
+
+    pub fn nth_alive(&self, n: usize) -> Option<usize> {
+        self.death_timer.iter().enumerate().filter(|(_, t)| **t < 0.0).nth(n).map(|(i, _)| i)
+    }
+
+    pub fn position(&self, i: usize) -> Vec2 {
+        Vec2::new(self.pos_x[i], self.pos_z[i])
+    }
+
+    /// Finds the closest living hostile within `max_range` of `pos` (zero allocations).
+    pub fn find_nearest_alive(&self, pos: Vec2, max_range: f32) -> Option<usize> {
         let len = self.death_timer.len();
         let mut best_dist_sq = max_range * max_range;
-        let mut best_pos = None;
+        let mut best = None;
         self.grid.for_each_in_radius(pos, max_range, |idx| {
             if idx >= len || self.death_timer[idx] >= 0.0 {
                 return;
@@ -852,15 +983,14 @@ impl ZombieManager {
             let d2 = (z_pos - pos).length_squared();
             if d2 < best_dist_sq {
                 best_dist_sq = d2;
-                best_pos = Some(z_pos);
+                best = Some(idx);
             }
         });
-        best_pos
+        best
     }
 
     pub fn render(&self, renderer: &mut Renderer) {
         let len = self.death_timer.len();
-        let is_alien = self.map_id == MapId::AlienHive;
         for i in 0..len {
             let px = self.pos_x[i];
             let pz = self.pos_z[i];
@@ -901,7 +1031,7 @@ impl ZombieManager {
                     color: [tint(r), tint(g), tint(b), flash],
                 };
                 renderer.submit_beast(mesh, inst, cull_center, cull_radius * reach);
-            } else if is_alien {
+            } else if self.kind[i].is_xeno(self.map_id) {
                 let kind = self.kind[i];
                 let (base_r, base_g, base_b) = match kind {
                     ZombieKind::Shambler => (18.0_f32, 22.0_f32, 26.0_f32), // Drone: glossy pitch-black
@@ -935,6 +1065,9 @@ impl ZombieManager {
                     ZombieKind::Brute => (0.66_f32, 0.54_f32, 0.66_f32),
                     _ => (0.80_f32, 0.80_f32, 0.80_f32),
                 };
+                // Frost on the crew of the station
+                let frost = if self.map_id == MapId::Antarctica { 0.55 } else { 0.0 };
+                let (base_r, base_g, base_b) = (base_r + (0.72 - base_r) * frost, base_g + (0.88 - base_g) * frost, base_b + (1.0 - base_b) * frost);
                 let mul = self.tint_var[i] * fade * 255.0;
                 let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;
                 let g = (base_g * mul).clamp(0.0, 255.0).round() as u8;
@@ -986,11 +1119,13 @@ mod tests {
     fn grid_follows_spawns_kills_and_removals() {
         let world = World::generate(MapId::EarthOutpost);
         let player = Vec2::ZERO;
+        let (nav, mut bites) = (Nav::new(&world), Vec::new());
+        let prey = [Prey { pos: player, radius: 0.5 }];
         let mut mgr = ZombieManager::new();
         mgr.to_spawn = 0;
         mgr.debug_spawn(60, &world, player);
         assert!(mgr.grid_stale);
-        mgr.update(0.016, player, 0.5, true, &world);
+        mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
         assert!(!mgr.grid_stale);
         assert_grid_matches(&mgr);
 
@@ -1000,14 +1135,14 @@ mod tests {
 
         // Run past the corpse lifetime so the dead are swap-removed.
         for _ in 0..200 {
-            mgr.update(0.016, player, 0.5, true, &world);
+            mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
             assert_grid_matches(&mgr);
         }
         assert_eq!(mgr.death_timer.len() as u32, mgr.alive_count());
 
         mgr.reset();
         mgr.to_spawn = 0;
-        mgr.update(0.016, player, 0.5, true, &world);
+        mgr.update(0.016, player, &prey, &world, &nav, &mut bites);
         assert_grid_matches(&mgr);
     }
 }

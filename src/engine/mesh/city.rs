@@ -3,169 +3,289 @@
 use super::flat::*;
 use glam::vec3 as v;
 
-/// City street layout shared with `world.rs`: avenue along Z, cross street along X.
-pub const AVE_HALF: f32 = 9.0;
-pub const STREET_HALF: f32 = 7.0;
-pub const SIDEWALK: f32 = 4.0;
+/// City street layout shared with `world/city.rs`. Three avenues run along Z and three streets along
+/// X; the middle ones are the wide ones. Blocks fill the space between them.
+pub const AVE_HALF: f32 = 13.0;
+pub const STREET_HALF: f32 = 11.0;
+/// Center lines and half width of the outer avenues and streets.
+pub const SIDE_AVE: f32 = 58.0;
+pub const SIDE_STREET: f32 = 52.0;
+pub const SIDE_HALF: f32 = 8.0;
+pub const SIDEWALK: f32 = 4.5;
 pub const CURB_H: f32 = 0.15;
-/// Pedestrian plaza island on the avenue, north of the crossing (x half-width, z range).
-pub const PLAZA_HALF_X: f32 = 4.6;
-pub const PLAZA_Z: (f32, f32) = (12.5, 36.0);
+/// Half side of the ground.
+pub const CITY_HALF: f32 = 136.0;
+
+/// Curb to curb spans of the blocks along X and along Z, on the positive side.
+pub const BLOCKS_X: [(f32, f32); 2] = [(AVE_HALF, SIDE_AVE - SIDE_HALF), (SIDE_AVE + SIDE_HALF, CITY_HALF)];
+pub const BLOCKS_Z: [(f32, f32); 2] = [(STREET_HALF, SIDE_STREET - SIDE_HALF), (SIDE_STREET + SIDE_HALF, CITY_HALF)];
+
+/// Whether a point is on a raised block (sidewalk or lot) instead of on the asphalt.
+pub fn on_block(x: f32, z: f32) -> bool {
+    let within = |spans: &[(f32, f32); 2], v: f32| spans.iter().any(|s| v > s.0 && v < s.1);
+    within(&BLOCKS_X, x.abs()) && within(&BLOCKS_Z, z.abs())
+}
 
 const ASPHALT: [f32; 3] = [0.060, 0.062, 0.068];
 const CONCRETE: [f32; 3] = [0.25, 0.245, 0.23];
 const PAINT_W: [f32; 3] = [0.70, 0.70, 0.66];
 const PAINT_Y: [f32; 3] = [0.75, 0.52, 0.05];
 
-/// Flat 140 m city ground: asphalt, raised sidewalk blocks, plaza island, lane paint, crosswalks.
+/// City ground: asphalt, raised blocks, lane paint, crosswalks and stop lines.
 pub(super) fn terrain_city() -> MeshData {
     let mut b = MeshBuilder::new();
-    let half = 70.0_f32;
+    let half = CITY_HALF;
     // Asphalt base with low-frequency wear so the street does not read as a flat colour.
-    let n = 28;
+    let n = 46;
     let step = 2.0 * half / n as f32;
+    let wear = |x: f32, z: f32| {
+        let h = hash2((x * 0.5) as i32, (z * 0.5) as i32);
+        let stain = ((x * 0.11).sin() * (z * 0.09).cos() * 0.5 + 0.5) * 0.35;
+        mul_rgb(ASPHALT, 0.85 + h * 0.3 + stain)
+    };
     for i in 0..n {
         for j in 0..n {
-            let x0 = -half + i as f32 * step;
-            let z0 = -half + j as f32 * step;
-            let c = |x: f32, z: f32| {
-                let h = hash2((x * 0.5) as i32, (z * 0.5) as i32);
-                let stain = ((x * 0.11).sin() * (z * 0.09).cos() * 0.5 + 0.5) * 0.35;
-                mul_rgb(ASPHALT, 0.85 + h * 0.3 + stain)
-            };
+            let (x0, z0) = (-half + i as f32 * step, -half + j as f32 * step);
             let (x1, z1) = (x0 + step, z0 + step);
-            b.quad_flat_vc(
-                v(x0, 0., z0),
-                v(x0, 0., z1),
-                v(x1, 0., z1),
-                v(x1, 0., z0),
-                c(x0, z0),
-                c(x0, z1),
-                c(x1, z1),
-                c(x1, z0),
-                Vec3::Y,
-            );
-        }
-    }
-    // Raised sidewalk / lot slabs in the four quadrants.
-    let inner_x = AVE_HALF;
-    let inner_z = STREET_HALF;
-    for sx in [-1.0_f32, 1.0] {
-        for sz in [-1.0_f32, 1.0] {
-            let cx = sx * (inner_x + half) * 0.5;
-            let cz = sz * (inner_z + half) * 0.5;
-            b.add_box_ao(v(cx, CURB_H * 0.5, cz), v(half - inner_x, CURB_H, half - inner_z), CONCRETE, 1.0, 0.6);
-            // Paving joints along the sidewalk band.
-            let mut d = 1.0;
-            while d < 60.0 {
-                let x = sx * (inner_x + 0.02);
-                let z = sz * (inner_z + d);
-                b.quad_flat(v(x, CURB_H + 0.004, z - 0.03), v(x + sx * SIDEWALK, CURB_H + 0.004, z - 0.03), v(x + sx * SIDEWALK, CURB_H + 0.004, z + 0.03), v(x, CURB_H + 0.004, z + 0.03), mul_rgb(CONCRETE, 0.7), Vec3::Y);
-                let z2 = sz * (inner_z + 0.02);
-                let x2 = sx * (inner_x + d);
-                b.quad_flat(v(x2 - 0.03, CURB_H + 0.004, z2), v(x2 + 0.03, CURB_H + 0.004, z2), v(x2 + 0.03, CURB_H + 0.004, z2 + sz * SIDEWALK), v(x2 - 0.03, CURB_H + 0.004, z2 + sz * SIDEWALK), mul_rgb(CONCRETE, 0.7), Vec3::Y);
-                d += 2.0;
+            // Nothing to see under the lots.
+            if on_block(x0, z0) && on_block(x1, z1) && on_block(x0, z1) && on_block(x1, z0) {
+                continue;
             }
+            b.quad_flat_vc(v(x0, 0., z0), v(x0, 0., z1), v(x1, 0., z1), v(x1, 0., z0), wear(x0, z0), wear(x0, z1), wear(x1, z1), wear(x1, z0), Vec3::Y);
         }
     }
-    // Plaza island (pedestrian zone) with a warm paving tone.
-    let (pz0, pz1) = PLAZA_Z;
-    b.add_box_ao(v(0., CURB_H * 0.5, (pz0 + pz1) * 0.5), v(PLAZA_HALF_X * 2.0, CURB_H, pz1 - pz0), [0.30, 0.25, 0.22], 1.0, 0.6);
-    let y = 0.006;
-    let flat = |b: &mut MeshBuilder, x0: f32, z0: f32, x1: f32, z1: f32, c: [f32; 3], y: f32| {
+    // Raised blocks with paving joints along the sidewalks
+    let joint = mul_rgb(CONCRETE, 0.7);
+    let y = CURB_H + 0.004;
+    let mut flat = |x0: f32, z0: f32, x1: f32, z1: f32, y: f32, c: [f32; 3]| {
+        let (x0, x1, z0, z1) = (x0.min(x1), x0.max(x1), z0.min(z1), z0.max(z1));
         b.quad_flat(v(x0, y, z0), v(x0, y, z1), v(x1, y, z1), v(x1, y, z0), c, Vec3::Y);
     };
-    // Avenue: double yellow centre line (south of the plaza) and dashed lane lines.
-    for s in [-1.0_f32, 1.0] {
-        let z_from = if s > 0.0 { pz1 } else { inner_z + SIDEWALK };
-        let (a, c) = if s > 0.0 { (z_from, half) } else { (-half, -z_from) };
-        flat(&mut b, -0.22, a, -0.08, c, PAINT_Y, y);
-        flat(&mut b, 0.08, a, 0.22, c, PAINT_Y, y);
-        let mut z = -half;
-        while z < half {
-            if z.abs() > inner_z + SIDEWALK {
-                for x in [-4.8_f32, 4.8] {
-                    flat(&mut b, x - 0.08, z, x + 0.08, z + 2.6, PAINT_W, y);
+    for sx in [-1.0_f32, 1.0] {
+        for sz in [-1.0_f32, 1.0] {
+            for (bx, (x0, x1)) in BLOCKS_X.into_iter().enumerate() {
+                for (bz, (z0, z1)) in BLOCKS_Z.into_iter().enumerate() {
+                    let mut d = 1.5;
+                    while d < (z1 - z0).min(44.0) {
+                        flat(sx * x0, sz * (z0 + d) - 0.03, sx * (x0 + SIDEWALK), sz * (z0 + d) + 0.03, y, joint);
+                        if bx == 0 {
+                            flat(sx * x1, sz * (z0 + d) - 0.03, sx * (x1 - SIDEWALK), sz * (z0 + d) + 0.03, y, joint);
+                        }
+                        d += 3.0;
+                    }
+                    let mut d = 1.5;
+                    while d < (x1 - x0).min(44.0) {
+                        flat(sx * (x0 + d) - 0.03, sz * z0, sx * (x0 + d) + 0.03, sz * (z0 + SIDEWALK), y, joint);
+                        if bz == 0 {
+                            flat(sx * (x0 + d) - 0.03, sz * z1, sx * (x0 + d) + 0.03, sz * (z1 - SIDEWALK), y, joint);
+                        }
+                        d += 3.0;
+                    }
                 }
             }
-            z += 6.0;
-        }
-        let mut x = -half;
-        while x < half {
-            if x.abs() > inner_x + SIDEWALK {
-                flat(&mut b, x, -0.22, x + 2.6, -0.08, PAINT_W, y);
-                flat(&mut b, x, 0.08, x + 2.6, 0.22, PAINT_W, y);
-            }
-            x += 6.0;
         }
     }
-    // Zebra crosswalks on all four approaches.
-    for s in [-1.0_f32, 1.0] {
-        let mut x = -AVE_HALF + 0.6;
-        while x < AVE_HALF - 0.5 {
-            let z0 = s * (inner_z + 0.8);
-            let z1 = s * (inner_z + 3.4);
-            flat(&mut b, x, z0.min(z1), x + 0.55, z0.max(z1), PAINT_W, y + 0.001);
-            x += 1.1;
+    // Lane paint. `cuts` are the crossings of a road, where the lines stop.
+    let y = 0.008;
+    let clear = |t: f32, cuts: &[(f32, f32)]| cuts.iter().all(|c| (t - c.0).abs() > c.1 + 5.2);
+    for (axis, center, width, cuts) in [
+        (0, 0.0, AVE_HALF, [(0.0, STREET_HALF), (-SIDE_STREET, SIDE_HALF), (SIDE_STREET, SIDE_HALF)]),
+        (0, -SIDE_AVE, SIDE_HALF, [(0.0, STREET_HALF), (-SIDE_STREET, SIDE_HALF), (SIDE_STREET, SIDE_HALF)]),
+        (0, SIDE_AVE, SIDE_HALF, [(0.0, STREET_HALF), (-SIDE_STREET, SIDE_HALF), (SIDE_STREET, SIDE_HALF)]),
+        (1, 0.0, STREET_HALF, [(0.0, AVE_HALF), (-SIDE_AVE, SIDE_HALF), (SIDE_AVE, SIDE_HALF)]),
+        (1, -SIDE_STREET, SIDE_HALF, [(0.0, AVE_HALF), (-SIDE_AVE, SIDE_HALF), (SIDE_AVE, SIDE_HALF)]),
+        (1, SIDE_STREET, SIDE_HALF, [(0.0, AVE_HALF), (-SIDE_AVE, SIDE_HALF), (SIDE_AVE, SIDE_HALF)]),
+    ] {
+        // `u` runs along the road and `w` across it.
+        let mut mark = |u0: f32, w0: f32, u1: f32, w1: f32, c: [f32; 3], y: f32| {
+            if axis == 0 { flat(center + w0, u0, center + w1, u1, y, c) } else { flat(u0, center + w0, u1, center + w1, y, c) }
+        };
+        let mut u = -half;
+        while u < half {
+            if clear(u, &cuts) && clear(u + 3.4, &cuts) {
+                mark(u, -0.26, u + 3.4, -0.10, PAINT_Y, y);
+                mark(u, 0.10, u + 3.4, 0.26, PAINT_Y, y);
+                if (u / 3.4) as i32 % 2 == 0 {
+                    let lanes: &[f32] = if width > 10.0 { &[4.3, 8.6] } else { &[4.0] };
+                    for w in lanes {
+                        mark(u, w - 0.09, u + 3.0, w + 0.09, PAINT_W, y);
+                        mark(u, -w - 0.09, u + 3.0, -w + 0.09, PAINT_W, y);
+                    }
+                }
+            }
+            u += 3.4;
         }
-        let mut z = -STREET_HALF + 0.6;
-        while z < STREET_HALF - 0.5 {
-            let x0 = s * (inner_x + 0.8);
-            let x1 = s * (inner_x + 3.4);
-            flat(&mut b, x0.min(x1), z, x0.max(x1), z + 0.55, PAINT_W, y + 0.001);
-            z += 1.1;
+        for (c, h) in cuts {
+            for s in [-1.0_f32, 1.0] {
+                let mut w = -width + 0.7;
+                while w < width - 0.7 {
+                    mark(c + s * (h + 0.7), w, c + s * (h + 4.0), w + 0.65, PAINT_W, y + 0.002);
+                    w += 1.3;
+                }
+                let lane = if s > 0.0 { (0.3, width - 0.4) } else { (-width + 0.4, -0.3) };
+                mark(c + s * (h + 4.6), lane.0, c + s * (h + 5.0), lane.1, PAINT_W, y);
+            }
         }
-        // Stop lines
-        flat(&mut b, -AVE_HALF + 0.4, s * (inner_z + 3.9) - 0.2, AVE_HALF - 0.4, s * (inner_z + 3.9) + 0.2, PAINT_W, y);
+    }
+    for sx in [-1.0_f32, 1.0] {
+        for sz in [-1.0_f32, 1.0] {
+            for (x0, x1) in BLOCKS_X {
+                for (z0, z1) in BLOCKS_Z {
+                    b.add_box_ao(v(sx * (x0 + x1) * 0.5, CURB_H * 0.5, sz * (z0 + z1) * 0.5), v(x1 - x0, CURB_H, z1 - z0), CONCRETE, 1.0, 0.6);
+                }
+            }
+        }
     }
     b.finish()
 }
 
-/// Facade tower with window grid. `lit` is the fraction of glowing windows.
-fn tower(w: f32, d: f32, h: f32, floor_h: f32, bay: f32, lit: f32, seed: i32) -> MeshData {
-    let mut b = MeshBuilder::new();
-    let wall = [0.56, 0.55, 0.53];
-    let frame = [0.08, 0.085, 0.09];
-    b.add_box_ao(v(0., h * 0.5, 0.), v(w, h, d), wall, 1.0, 0.55);
-    // Ground-floor storefront band (glowing) and a cornice on top.
-    let warm = [0.85, 0.62, 0.38];
+/// Footprints (x, height, z) of the towers, to fit them to a lot.
+pub const TOWER_TALL: Vec3 = Vec3::new(26.0, 104.0, 24.0);
+pub const TOWER_BLOCK: Vec3 = Vec3::new(26.0, 38.0, 24.0);
+pub const TOWER_GLASS: Vec3 = Vec3::new(24.0, 78.0, 24.0);
+
+const WALL: [f32; 3] = [0.56, 0.55, 0.53];
+const FRAME: [f32; 3] = [0.08, 0.085, 0.09];
+
+/// Runs `f(at, normal, length)` for the four sides of a box; `at(u, y)` is a point on the side.
+fn sides(w: f32, d: f32, gap: f32, mut f: impl FnMut(&dyn Fn(f32, f32) -> Vec3, Vec3, f32, i32)) {
     for (axis, len, depth) in [(0, w, d), (1, d, w)] {
         for s in [-1.0_f32, 1.0] {
-            let nrm = if axis == 0 { v(0., 0., s) } else { v(s, 0., 0.) };
-            let off = depth * 0.5 + 0.03;
-            let at = |u: f32, y: f32| if axis == 0 { v(u, y, s * off) } else { v(s * off, y, u) };
-            b.set_glow(true);
-            b.quad_flat(at(-len * 0.45, 0.35), at(len * 0.45, 0.35), at(len * 0.45, 2.6), at(-len * 0.45, 2.6), warm, nrm);
-            b.set_glow(false);
-            b.quad_flat(at(-len * 0.5, 2.6), at(len * 0.5, 2.6), at(len * 0.5, 3.3), at(-len * 0.5, 3.3), frame, nrm);
-            let cols = (len / bay).floor().max(1.0) as i32;
-            let rows = ((h - 4.0) / floor_h).floor().max(1.0) as i32;
-            let cw = len / cols as f32;
-            for r in 0..rows {
-                let y0 = 3.8 + r as f32 * floor_h;
-                for c in 0..cols {
-                    let u0 = -len * 0.5 + c as f32 * cw + cw * 0.18;
-                    let u1 = u0 + cw * 0.64;
-                    let hsh = hash2(c + seed * 31 + axis * 7 + (s as i32) * 3, r + seed * 17);
-                    let on = hsh < lit;
-                    let col = if on {
-                        if hsh < lit * 0.35 { [0.36, 0.46, 0.62] } else { [0.62, 0.46, 0.26] }
-                    } else {
-                        [0.03, 0.04, 0.05]
-                    };
-                    b.set_glow(on);
-                    b.quad_flat(at(u0, y0), at(u1, y0), at(u1, y0 + floor_h * 0.58), at(u0, y0 + floor_h * 0.58), col, nrm);
-                    b.set_glow(false);
-                }
-            }
+            let off = s * (depth * 0.5 + gap);
+            let at = move |u: f32, y: f32| if axis == 0 { v(u, y, off) } else { v(off, y, u) };
+            f(&at, if axis == 0 { v(0., 0., s) } else { v(s, 0., 0.) }, len, axis * 2 + (s > 0.0) as i32);
         }
     }
-    b.add_box_ao(v(0., h + 0.3, 0.), v(w + 0.4, 0.6, d + 0.4), frame, 1.0, 0.8);
-    // Rooftop water tank and antenna mast with a red aviation beacon.
-    b.add_frustum((w * 0.22, -d * 0.18), h + 0.6, h + 3.2, 1.2, 1.2, 8, 0., [0.22, 0.17, 0.12], [0.26, 0.20, 0.14], false, true);
-    b.add_frustum((w * 0.22, -d * 0.18), h + 3.2, h + 4.2, 1.25, 0.0, 8, 0., [0.18, 0.15, 0.12], [0.18, 0.15, 0.12], false, false);
-    b.add_tapered_segment(v(-w * 0.25, h + 0.6, d * 0.2), v(-w * 0.25, h + 9.0, d * 0.2), 0.12, 0.04, 5, frame, frame, false, false);
-    b.glow_box_pub(v(-w * 0.25, h + 9.1, d * 0.2), Vec3::splat(0.3), [1.0, 0.05, 0.03]);
+}
+
+/// One tier of a masonry tower: wall, piers between the bays, window grid and cornice.
+fn tier(b: &mut MeshBuilder, w: f32, d: f32, y0: f32, y1: f32, floor_h: f32, bay: f32, lit: f32, seed: i32) {
+    b.add_box_ao(v(0., (y0 + y1) * 0.5, 0.), v(w, y1 - y0, d), WALL, 1.0, 0.6);
+    let rows = ((y1 - y0 - 1.2) / floor_h).floor().max(1.0) as i32;
+    sides(w, d, 0.03, |at, n, len, side| {
+        let cols = (len / bay).floor().max(1.0) as i32;
+        let cw = len / cols as f32;
+        for c in 0..=cols {
+            // Piers give the facade relief and break the light.
+            let u = -len * 0.5 + c as f32 * cw;
+            let p = at(u.clamp(-len * 0.5 + 0.25, len * 0.5 - 0.25), (y0 + y1) * 0.5) + n * 0.1;
+            let size = n.abs() * 0.34 + Vec3::Y * (y1 - y0) + (Vec3::ONE - n.abs() - Vec3::Y) * 0.5;
+            b.add_box_ao(p, size, mul_rgb(WALL, 0.92), 1.0, 0.7);
+        }
+        for r in 0..rows {
+            let y = y0 + 0.9 + r as f32 * floor_h;
+            for c in 0..cols {
+                let u0 = -len * 0.5 + c as f32 * cw + cw * 0.17;
+                let u1 = u0 + cw * 0.66;
+                let h = hash2(c + seed * 31 + side * 7, r + seed * 17 + side);
+                let on = h < lit;
+                let col = if !on { [0.03, 0.04, 0.05] } else if h < lit * 0.35 { [0.36, 0.46, 0.62] } else { [0.62, 0.46, 0.26] };
+                b.set_glow(on);
+                b.quad_flat(at(u0, y), at(u1, y), at(u1, y + floor_h * 0.6), at(u0, y + floor_h * 0.6), col, n);
+                b.set_glow(false);
+            }
+        }
+    });
+    b.add_box_ao(v(0., y1 + 0.25, 0.), v(w + 0.9, 0.6, d + 0.9), FRAME, 1.0, 0.8);
+}
+
+/// Double-height ground floor: lit shop windows between columns and a canopy band.
+fn storefront(b: &mut MeshBuilder, w: f32, d: f32, h: f32) {
+    b.add_box_ao(v(0., h * 0.5, 0.), v(w - 0.6, h, d - 0.6), FRAME, 1.0, 0.7);
+    sides(w, d, -0.25, |at, n, len, side| {
+        let shops = (len / 6.0).round().max(1.0) as i32;
+        let sw = len / shops as f32;
+        for k in 0..shops {
+            let u = -len * 0.5 + k as f32 * sw;
+            let warm = match hash2(k + side * 5, side) {
+                x if x < 0.35 => [0.55, 0.70, 0.90],
+                x if x < 0.5 => [0.90, 0.40, 0.50],
+                _ => [0.90, 0.66, 0.40],
+            };
+            b.set_glow(true);
+            b.quad_flat(at(u + 0.7, 0.5), at(u + sw - 0.7, 0.5), at(u + sw - 0.7, h - 1.1), at(u + 0.7, h - 1.1), warm, n);
+            b.set_glow(false);
+            b.add_box_ao(at(u + 0.3, h * 0.5) + n * 0.12, Vec3::new(0.7, h, 0.7), mul_rgb(WALL, 0.8), 1.0, 0.7);
+        }
+        b.add_box(at(0.0, h - 0.5) + n * 0.55, n.abs() * 1.5 + Vec3::Y * 0.35 + (Vec3::ONE - n.abs() - Vec3::Y) * (len - 1.0), FRAME);
+    });
+}
+
+fn roof_gear(b: &mut MeshBuilder, w: f32, d: f32, h: f32) {
+    b.add_box_ao(v(-w * 0.18, h + 1.6, d * 0.12), v(w * 0.34, 2.8, d * 0.3), mul_rgb(WALL, 0.6), 1.0, 0.7);
+    for k in 0..3 {
+        b.add_box_ao(v(w * 0.16, h + 1.0, d * (-0.3 + 0.2 * k as f32)), v(2.6, 1.6, 1.8), [0.30, 0.31, 0.32], 1.1, 0.6);
+    }
+}
+
+fn beacon_mast(b: &mut MeshBuilder, x: f32, z: f32, y0: f32, y1: f32) {
+    b.add_tapered_segment(v(x, y0, z), v(x, y1, z), 0.32, 0.07, 6, FRAME, FRAME, false, false);
+    b.glow_box_pub(v(x, y1 + 0.2, z), Vec3::splat(0.5), [1.0, 0.05, 0.03]);
+}
+
+/// Stepped skyscraper, 104 m to the crown.
+pub(super) fn tower_tall() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let Vec3 { x: w, z: d, .. } = TOWER_TALL;
+    storefront(&mut b, w, d, 6.0);
+    tier(&mut b, w, d, 6.0, 56.0, 4.0, 2.9, 0.30, 1);
+    tier(&mut b, w - 6.0, d - 6.0, 56.5, 84.0, 4.0, 2.9, 0.34, 5);
+    tier(&mut b, w - 13.0, d - 12.0, 84.5, 98.0, 4.0, 2.6, 0.40, 9);
+    b.set_glow(true);
+    b.add_box(v(0., 100.0, 0.), v(w - 15.0, 2.2, d - 14.0), [0.70, 0.42, 0.18]);
+    b.set_glow(false);
+    b.add_tapered_box((0., 0.), 101.0, 104.0, w - 14.0, d - 13.0, 3.0, 3.0, FRAME, FRAME);
+    beacon_mast(&mut b, 0.0, 0.0, 104.0, 122.0);
+    b.finish()
+}
+
+/// Broad masonry block with a water tank and a setback on the roof.
+pub(super) fn tower_block() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let Vec3 { x: w, z: d, .. } = TOWER_BLOCK;
+    storefront(&mut b, w, d, 5.4);
+    tier(&mut b, w, d, 5.4, 32.0, 3.7, 2.6, 0.38, 2);
+    tier(&mut b, w - 8.0, d - 8.0, 32.5, 38.0, 3.7, 2.6, 0.45, 3);
+    b.add_frustum((w * 0.40, -d * 0.38), 33.0, 35.2, 0.2, 0.2, 4, 0., FRAME, FRAME, false, false);
+    b.add_frustum((w * 0.40, -d * 0.38), 35.2, 38.6, 1.7, 1.7, 10, 0., [0.22, 0.17, 0.12], [0.26, 0.20, 0.14], true, true);
+    b.add_frustum((w * 0.40, -d * 0.38), 38.6, 40.0, 1.8, 0.0, 10, 0., [0.18, 0.15, 0.12], [0.18, 0.15, 0.12], false, false);
+    beacon_mast(&mut b, -w * 0.25, 0.0, 38.0, 47.0);
+    b.finish()
+}
+
+/// Curtain-wall tower: glass bands lit floor by floor, corner fins and an inclined top.
+pub(super) fn tower_glass() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let Vec3 { x: w, y: h, z: d } = TOWER_GLASS;
+    storefront(&mut b, w, d, 7.0);
+    let skin = [0.05, 0.075, 0.10];
+    b.add_box_ao(v(0., (h + 7.0) * 0.5, 0.), v(w, h - 7.0, d), skin, 1.0, 0.8);
+    let rows = ((h - 9.0) / 4.0) as i32;
+    sides(w, d, 0.04, |at, n, len, side| {
+        for r in 0..rows {
+            let y = 8.0 + r as f32 * 4.0;
+            // Offices: whole stretches of a floor are lit together.
+            let parts = 6;
+            for c in 0..parts {
+                let hsh = hash2(c / 2 + side * 13, r * 3 + side);
+                let (u0, u1) = (-len * 0.5 + 0.5 + c as f32 * (len - 1.0) / parts as f32, -len * 0.5 + 0.3 + (c + 1) as f32 * (len - 1.0) / parts as f32);
+                let on = hsh < 0.42;
+                let col = if on { lerp_rgb([0.34, 0.50, 0.62], [0.60, 0.58, 0.48], hash2(r, side)) } else { [0.045, 0.08, 0.11] };
+                b.set_glow(on);
+                b.quad_flat(at(u0, y), at(u1, y), at(u1, y + 2.7), at(u0, y + 2.7), col, n);
+                b.set_glow(false);
+            }
+        }
+        for u in [-0.5_f32, -0.167, 0.167, 0.5] {
+            b.add_box(at(u * len, (h + 7.0) * 0.5) + n * 0.12, n.abs() * 0.5 + Vec3::Y * (h - 7.0) + (Vec3::ONE - n.abs() - Vec3::Y) * 0.35, [0.30, 0.32, 0.34]);
+        }
+    });
+    b.set_glow(true);
+    b.add_box(v(0., h + 0.3, 0.), v(w + 0.3, 0.6, d + 0.3), [0.25, 0.65, 0.95]);
+    b.set_glow(false);
+    b.add_tapered_box((0., 0.), h + 0.6, h + 8.0, w - 2.0, d - 2.0, w - 14.0, d - 4.0, skin, [0.09, 0.12, 0.15]);
+    roof_gear(&mut b, 6.0, 12.0, h + 8.0);
+    beacon_mast(&mut b, 0.0, -4.0, h + 8.0, h + 22.0);
     b.finish()
 }
 
@@ -181,14 +301,6 @@ impl MeshBuilder {
         self.quad_flat(p[0], p[1], p[2], p[3], color, n);
         self.set_glow(false);
     }
-}
-
-pub(super) fn tower_tall() -> MeshData {
-    tower(16.0, 16.0, 54.0, 3.4, 2.0, 0.30, 1)
-}
-
-pub(super) fn tower_block() -> MeshData {
-    tower(14.0, 12.0, 26.0, 3.3, 2.3, 0.38, 2)
 }
 
 /// LED billboard face (x -0.5..0.5, y 0..1) facing +Z. Pattern: logo disc + text bars + border.
@@ -333,6 +445,69 @@ pub(super) fn ambulance() -> MeshData {
         b.glow_box_pub(v(s * 0.92, 0.75, -2.99), v(0.18, 0.30, 0.04), [1.0, 0.04, 0.02]);
     }
     b.add_box(v(0., 2.72, 2.0), v(1.6, 0.10, 0.3), trim);
+    b.finish()
+}
+
+/// City bus, 3 m wide and 12.5 m long. The tint paints the body.
+pub(super) fn bus() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let (paint, glass, rubber, trim) = ([0.85, 0.85, 0.85], [0.03, 0.045, 0.06], [0.02, 0.02, 0.022], [0.10, 0.10, 0.11]);
+    b.add_box_ao(v(0., 1.05, 0.), v(3.0, 1.3, 12.5), paint, 1.05, 0.65);
+    b.add_box_ao(v(0., 2.30, 0.), v(2.9, 1.3, 12.3), glass, 1.0, 1.0);
+    b.add_box_ao(v(0., 3.20, 0.), v(3.0, 0.55, 12.5), paint, 1.1, 0.9);
+    b.add_box(v(0., 3.62, -2.0), v(1.9, 0.3, 3.2), trim);
+    b.add_box(v(0., 0.45, 0.), v(3.04, 0.22, 12.55), trim);
+    for s in [-1.0_f32, 1.0] {
+        for k in 0..8 {
+            b.add_box(v(s * 1.47, 2.3, -6.0 + k as f32 * 1.714), v(0.08, 1.35, 0.22), paint);
+        }
+        // Lit interior seen through the side windows
+        for k in 0..7 {
+            let z = -5.75 + k as f32 * 1.714;
+            if hash2(k, s as i32) < 0.55 {
+                b.glow_quad([v(s * 1.456, 1.85, z), v(s * 1.456, 1.85, z + 1.2), v(s * 1.456, 2.75, z + 1.2), v(s * 1.456, 2.75, z)], [0.55, 0.52, 0.40], v(s, 0., 0.));
+            }
+        }
+        for z in [-3.9_f32, 3.9] {
+            b.add_tapered_segment(v(s * 1.18, 0.52, z), v(s * 1.53, 0.52, z), 0.52, 0.52, 12, rubber, rubber, true, true);
+            b.add_tapered_segment(v(s * 1.2, 0.52, z), v(s * 1.55, 0.52, z), 0.25, 0.25, 8, trim, trim, true, true);
+        }
+        b.glow_box_pub(v(s * 1.15, 0.85, 6.27), v(0.45, 0.22, 0.05), [1.0, 0.95, 0.80]);
+        b.glow_box_pub(v(s * 1.25, 1.05, -6.27), v(0.25, 0.45, 0.05), [1.0, 0.04, 0.02]);
+    }
+    b.add_box(v(0., 2.25, 6.2), v(2.6, 1.5, 0.12), glass);
+    b.glow_box_pub(v(0., 3.22, 6.27), v(1.9, 0.32, 0.05), [1.0, 0.55, 0.10]);
+    b.finish()
+}
+
+/// Ladder fire engine, 2.9 m wide and 10.5 m long.
+pub(super) fn fire_truck() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let (red, white, glass) = ([0.60, 0.025, 0.02], [0.80, 0.80, 0.78], [0.03, 0.045, 0.06]);
+    let (rubber, trim, steel) = ([0.02, 0.02, 0.022], [0.12, 0.12, 0.13], [0.45, 0.46, 0.48]);
+    b.add_box_ao(v(0., 1.75, 3.9), v(2.9, 2.5, 2.7), red, 1.05, 0.65);
+    b.add_box_ao(v(0., 1.55, -1.4), v(2.9, 2.1, 7.6), red, 1.05, 0.65);
+    b.add_box(v(0., 2.35, 5.27), v(2.5, 1.0, 0.06), glass);
+    b.add_box(v(0., 1.05, 5.30), v(2.92, 0.45, 0.12), white);
+    b.add_box(v(0., 0.55, 0.), v(2.96, 0.24, 10.4), trim);
+    for s in [-1.0_f32, 1.0] {
+        b.add_box(v(s * 1.46, 1.35, -0.2), v(0.03, 0.26, 10.0), white);
+        b.add_box(v(s * 1.46, 2.35, 3.9), v(0.03, 0.9, 1.7), glass);
+        for k in 0..4 {
+            b.add_box(v(s * 1.46, 1.95, -4.3 + k as f32 * 1.7), v(0.04, 0.8, 1.45), steel);
+        }
+        for z in [-3.7_f32, -2.4, 3.6] {
+            b.add_tapered_segment(v(s * 1.10, 0.55, z), v(s * 1.48, 0.55, z), 0.55, 0.55, 12, rubber, rubber, true, true);
+        }
+        // Ladder rails
+        b.add_box(v(s * 0.42, 3.15, -0.4), v(0.10, 0.22, 9.4), steel);
+        b.glow_box_pub(v(s * 1.05, 1.05, 5.38), v(0.45, 0.25, 0.05), [1.0, 0.95, 0.80]);
+        b.glow_box_pub(v(s * 1.15, 1.10, -5.22), v(0.30, 0.45, 0.05), [1.0, 0.04, 0.02]);
+    }
+    for k in 0..16 {
+        b.add_box(v(0., 3.15, -4.9 + k as f32 * 0.6), v(0.84, 0.07, 0.07), steel);
+    }
+    b.add_frustum((0., -3.4), 2.6, 3.05, 0.9, 0.7, 10, 0., trim, trim, false, true);
     b.finish()
 }
 

@@ -3,8 +3,8 @@
 //! `.chr` (little endian): `WCH1`, vertex and index counts, three LOD ranges
 //! `(first index, index count, leading arm indices)`, shoulder and neck offsets from the hips,
 //! 13 inverse bind matrices, 28-byte vertices, u16 indices.
-//! `.tex`: two 2048 BC1 sRGB color layers, then two 1024 BC3 layers (normal xy in A and G,
-//! roughness in R). Every layer stores its mips down to 4x4.
+//! `.tex`: two BC1 sRGB color layers (2048, or 1024 for civilians), then two BC3 layers of half
+//! the size (normal xy in A and G, roughness in R). Every layer stores its mips down to 4x4.
 //!
 //! Needs BC texture support. Without it `Characters::new` returns `None` and soldiers fall back
 //! to the procedural models.
@@ -19,8 +19,7 @@ const LODS: usize = 3;
 const VERTEX_SIZE: usize = 28;
 const HEADER: usize = 12 + LODS * 12 + 24 + BONES * 64;
 const LAYERS: u32 = 2;
-const COLOR_SIZE: u32 = 2048;
-const DETAIL_SIZE: u32 = 1024;
+const MODELS: usize = 5;
 /// Dynamic uniform stride: 13 matrices and a tint, rounded up to the 256-byte alignment.
 const STRIDE: usize = 1024;
 const INITIAL_CAPACITY: usize = 16;
@@ -50,11 +49,17 @@ pub enum Bone {
 pub enum CharacterId {
     Officer,
     Marine,
+    ScientistM,
+    ScientistF,
+    Worker,
 }
 
-const FILES: [(&[u8], &[u8]); 2] = [
+const FILES: [(&[u8], &[u8]); MODELS] = [
     (include_bytes!("../../assets/characters/officer.chr"), include_bytes!("../../assets/characters/officer.tex")),
     (include_bytes!("../../assets/characters/marine.chr"), include_bytes!("../../assets/characters/marine.tex")),
+    (include_bytes!("../../assets/characters/scientist_m.chr"), include_bytes!("../../assets/characters/scientist_m.tex")),
+    (include_bytes!("../../assets/characters/scientist_f.chr"), include_bytes!("../../assets/characters/scientist_f.tex")),
+    (include_bytes!("../../assets/characters/worker.chr"), include_bytes!("../../assets/characters/worker.tex")),
 ];
 
 /// Joint offsets from the hip center, which differ from the procedural soldier.
@@ -118,12 +123,12 @@ struct Draw {
 }
 
 pub struct Characters {
-    models: [Model; 2],
+    models: [Model; MODELS],
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     capacity: usize,
-    groups: [wgpu::BindGroup; 2],
+    groups: [wgpu::BindGroup; MODELS],
     shadow: wgpu::RenderPipeline,
     toaster: wgpu::RenderPipeline,
     photoreal: wgpu::RenderPipeline,
@@ -148,6 +153,15 @@ fn mip_count(size: u32) -> u32 {
 /// Bytes of one layer with its mips down to 4x4.
 fn layer_bytes(size: u32, block: usize) -> usize {
     (0..mip_count(size)).map(|m| ((size >> m) as usize / 4).pow(2) * block).sum()
+}
+
+/// Bytes of a `.tex` file with color layers of `size`.
+fn tex_bytes(size: u32) -> usize {
+    (layer_bytes(size, 8) + layer_bytes(size / 2, 16)) * LAYERS as usize
+}
+
+fn color_size(tex: &[u8]) -> u32 {
+    if tex.len() == tex_bytes(1024) { 1024 } else { 2048 }
 }
 
 impl Characters {
@@ -176,7 +190,8 @@ impl Characters {
         };
         let models = FILES.map(|(mesh, tex)| {
             let p = parse(mesh).expect("embedded character is valid");
-            let (color, detail) = tex.split_at(layer_bytes(COLOR_SIZE, 8) * LAYERS as usize);
+            let size = color_size(tex);
+            let (color, detail) = tex.split_at(layer_bytes(size, 8) * LAYERS as usize);
             let buffer = |contents, usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("character_mesh"), contents, usage });
             Model {
                 frame: p.frame,
@@ -184,8 +199,8 @@ impl Characters {
                 lods: p.lods,
                 vertices: buffer(p.vertices, wgpu::BufferUsages::VERTEX),
                 indices: buffer(p.indices, wgpu::BufferUsages::INDEX),
-                color: texture(COLOR_SIZE, wgpu::TextureFormat::Bc1RgbaUnormSrgb, color),
-                detail: texture(DETAIL_SIZE, wgpu::TextureFormat::Bc3RgbaUnorm, detail),
+                color: texture(size, wgpu::TextureFormat::Bc1RgbaUnormSrgb, color),
+                detail: texture(size / 2, wgpu::TextureFormat::Bc3RgbaUnorm, detail),
             }
         });
 
@@ -364,7 +379,7 @@ fn uniform_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     })
 }
 
-fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[Model; 2], sampler: &wgpu::Sampler, uniforms: &wgpu::Buffer) -> [wgpu::BindGroup; 2] {
+fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[Model; MODELS], sampler: &wgpu::Sampler, uniforms: &wgpu::Buffer) -> [wgpu::BindGroup; MODELS] {
     std::array::from_fn(|i| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("character_bind_group"),
@@ -391,7 +406,7 @@ mod tests {
     fn embedded_characters_are_complete() {
         for (mesh, tex) in FILES {
             let p = parse(mesh).unwrap();
-            assert_eq!(tex.len(), (layer_bytes(COLOR_SIZE, 8) + layer_bytes(DETAIL_SIZE, 16)) * LAYERS as usize);
+            assert_eq!(tex.len(), tex_bytes(color_size(tex)));
             let verts = p.vertices.len() / VERTEX_SIZE;
             assert!(p.indices.chunks_exact(2).all(|i| (u16::from_le_bytes([i[0], i[1]]) as usize) < verts));
             assert_eq!(p.lods.iter().map(|l| l.count as usize).sum::<usize>(), p.indices.len() / 2);

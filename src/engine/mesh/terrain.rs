@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use glam::Vec3;
 
 use super::builder::*;
-use super::city;
+use super::{antarctica, jungle, carrier, city};
+use crate::engine::math::Ray;
 use crate::engine::types::*;
 
 /// Ground profile selected by the active map (read by every `terrain_height` caller).
@@ -14,27 +15,109 @@ use crate::engine::types::*;
 pub enum GroundProfile {
     Rolling = 0,
     City = 1,
+    Refinery = 2,
+    Carrier = 3,
+    Jungle = 4,
+    Antarctica = 5,
 }
 
+#[cfg(not(test))]
 static GROUND_PROFILE: AtomicU8 = AtomicU8::new(GroundProfile::Rolling as u8);
 
+#[cfg(not(test))]
 pub fn set_ground_profile(p: GroundProfile) {
     GROUND_PROFILE.store(p as u8, Ordering::Relaxed);
 }
 
-/// City ground: streets at 0, raised sidewalks / lots and the plaza island at curb height.
+#[cfg(not(test))]
+#[inline]
+fn ground_profile() -> u8 {
+    GROUND_PROFILE.load(Ordering::Relaxed)
+}
+
+// Tests run in parallel: each thread has its own ground.
+#[cfg(test)]
+thread_local!(static GROUND_PROFILE: AtomicU8 = const { AtomicU8::new(GroundProfile::Rolling as u8) });
+
+#[cfg(test)]
+pub fn set_ground_profile(p: GroundProfile) {
+    GROUND_PROFILE.with(|g| g.store(p as u8, Ordering::Relaxed));
+}
+
+#[cfg(test)]
+fn ground_profile() -> u8 {
+    GROUND_PROFILE.with(|g| g.load(Ordering::Relaxed))
+}
+
+/// City ground: streets at 0, raised sidewalks and lots at curb height.
 fn city_height(x: f32, z: f32) -> f32 {
-    let on_block = x.abs() > city::AVE_HALF && z.abs() > city::STREET_HALF;
-    let on_plaza = x.abs() < city::PLAZA_HALF_X && z > city::PLAZA_Z.0 && z < city::PLAZA_Z.1;
-    if on_block || on_plaza { city::CURB_H } else { 0.0 }
+    if city::on_block(x, z) { city::CURB_H } else { 0.0 }
+}
+
+/// Upper bound of `terrain_height` where fights happen; particles above it skip the ground test.
+pub fn terrain_ceiling() -> f32 {
+    match ground_profile() {
+        p if p == GroundProfile::City as u8 => city::CURB_H,
+        p if p == GroundProfile::Refinery as u8 => 16.0,
+        p if p == GroundProfile::Carrier as u8 => carrier::DECK_H,
+        p if p == GroundProfile::Jungle as u8 => jungle::MAX_HEIGHT,
+        p if p == GroundProfile::Antarctica as u8 => antarctica::MAX_HEIGHT,
+        _ => ROLLING_MAX,
+    }
+}
+
+/// Upper bound of `rolling_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
+pub const ROLLING_MAX: f32 = 1.63;
+
+/// Where a ray meets the ground: marches down from the highest ground, then bisects.
+pub fn raycast_ground(ray: &Ray, range: f32) -> Option<Vec3> {
+    let at = |t: f32| ray.origin + ray.dir * t;
+    let above = |p: Vec3| p.y > terrain_height(p.x, p.z);
+    let top = terrain_ceiling();
+    let mut t = if ray.origin.y > top {
+        if ray.dir.y >= -1e-4 {
+            return None;
+        }
+        (top - ray.origin.y) / ray.dir.y
+    } else {
+        0.0
+    };
+    while t < range {
+        let next = t + 0.8;
+        if !above(at(next)) {
+            let (mut lo, mut hi) = (t, next);
+            for _ in 0..12 {
+                let mid = (lo + hi) * 0.5;
+                if above(at(mid)) { lo = mid } else { hi = mid }
+            }
+            return Some(at(hi));
+        }
+        t = next;
+    }
+    None
 }
 
 /// Ground height of the active map.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
-    if GROUND_PROFILE.load(Ordering::Relaxed) == GroundProfile::City as u8 {
-        return city_height(x, z);
+    match ground_profile() {
+        p if p == GroundProfile::City as u8 => city_height(x, z),
+        p if p == GroundProfile::Refinery as u8 => crater_height(x, z),
+        p if p == GroundProfile::Carrier as u8 => carrier::height(x, z),
+        p if p == GroundProfile::Jungle as u8 => jungle::height(x, z),
+        p if p == GroundProfile::Antarctica as u8 => antarctica::height(x, z),
+        _ => rolling_height(x, z),
     }
-    rolling_height(x, z)
+}
+
+/// LV-2: level ground inside the rim of a crater. The far sets of the opening are level too.
+fn crater_height(x: f32, z: f32) -> f32 {
+    let r2 = x * x + z * z;
+    if !(55.0 * 55.0..120.0 * 120.0).contains(&r2) {
+        return 0.0;
+    }
+    let r = r2.sqrt();
+    let t = ((r - 55.0) / 24.0).min(1.0);
+    t * t * (9.0 + 5.0 * (x * 0.11).sin() * (z * 0.09).cos() + 2.0 * (x * 0.31 + z * 0.23).sin())
 }
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
@@ -82,11 +165,10 @@ pub const TERRAIN_SIZE: f32 = 140.0;
 pub const CHUNKS: usize = 10;
 pub const CHUNK_QUADS: usize = 16;
 
-/// 87 cm grid over 140 m. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
+/// 160 x 160 quads over `size` meters. Indices are grouped by chunk (row-major) for frustum culling: vertex colors carry the macro ground variation, the tiled PBR
 /// material carries everything below 3 m.
-fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+pub(super) fn grid(size: f32, mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
     let n = CHUNKS * CHUNK_QUADS;
-    let size = TERRAIN_SIZE;
     let step = size / n as f32;
     let eps = 0.5_f32;
     let mut vertices = Vec::with_capacity((n + 1) * (n + 1));
@@ -94,11 +176,11 @@ fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
         let z = -size * 0.5 + gz as f32 * step;
         for gx in 0..=n {
             let x = -size * 0.5 + gx as f32 * step;
-            let y = rolling_height(x, z);
+            let y = height(x, z);
             let normal = Vec3::new(
-                rolling_height(x - eps, z) - rolling_height(x + eps, z),
+                height(x - eps, z) - height(x + eps, z),
                 2.0 * eps,
-                rolling_height(x, z - eps) - rolling_height(x, z + eps),
+                height(x, z - eps) - height(x, z + eps),
             )
             .normalize();
             vertices.push(Vertex::pack_full([x, y, z], normal.to_array(), color(x, y, z, normal), 0, mat));
@@ -126,7 +208,7 @@ pub fn earth() -> MeshData {
     let dirt = srgb(0.50, 0.42, 0.32);
     let mud = srgb(0.31, 0.25, 0.19);
     let ash = srgb(0.16, 0.15, 0.14);
-    grid(MAT_TERRAIN, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.16 + Vec3::splat(5.0), 4);
@@ -159,7 +241,7 @@ pub fn alien() -> MeshData {
     let ash = srgb(0.55, 0.53, 0.49);
     let wet = srgb(0.20, 0.22, 0.24);
     let creep = srgb(0.21, 0.27, 0.26);
-    grid(MAT_ROCK, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_ROCK, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let n1 = fbm3(p * 0.11 + Vec3::splat(9.0), 4);
         let n2 = fbm3(p * 0.6, 3);
@@ -183,7 +265,7 @@ pub fn waste() -> MeshData {
     let clay = srgb(0.48, 0.44, 0.39);
     let mud = srgb(0.27, 0.245, 0.22);
     let burnt = srgb(0.13, 0.125, 0.12);
-    grid(MAT_TERRAIN, |x, y, z, _| {
+    grid(TERRAIN_SIZE, MAT_TERRAIN, rolling_height, |x, y, z, _| {
         let p = Vec3::new(x, 0.0, z);
         let (a, b) = road_distance(x, z);
         let n1 = fbm3(p * 0.13 + Vec3::splat(21.0), 4);
@@ -193,6 +275,26 @@ pub fn waste() -> MeshData {
         let edge = (n2 - 0.5) * 1.6;
         c = lerp_rgb(c, mud, smooth(3.6, 2.0, a + edge).max(smooth(3.1, 1.8, b + edge)) * 0.7);
         c = lerp_rgb(c, mud, smooth(0.02, -0.12, y) * 0.5);
+        mul_rgb(c, 0.78 + 0.44 * n2)
+    })
+}
+
+/// LV-2: ochre dust packed by traffic, oil stains, paved lanes from the pad to the warehouse.
+pub fn refinery() -> MeshData {
+    let dust = srgb(0.50, 0.41, 0.32);
+    let sand = srgb(0.58, 0.48, 0.37);
+    let rock = srgb(0.30, 0.25, 0.22);
+    let paved = srgb(0.33, 0.33, 0.32);
+    let oil = srgb(0.12, 0.11, 0.10);
+    grid(TERRAIN_SIZE, MAT_TERRAIN, crater_height, |x, y, z, n| {
+        let p = Vec3::new(x, 0.0, z);
+        let n1 = fbm3(p * 0.11 + Vec3::splat(33.0), 4);
+        let n2 = fbm3(p * 0.7, 3);
+        let mut c = lerp_rgb(dust, sand, smooth(0.38, 0.64, n1));
+        let lane = (x.abs() - 5.0).max(z - 8.0).min((z + 12.0).abs() - 4.0) + (n2 - 0.5) * 1.8;
+        c = lerp_rgb(c, paved, smooth(1.2, -0.6, lane) * 0.9);
+        c = lerp_rgb(c, oil, smooth(0.62, 0.72, fbm3(p * 0.23 + Vec3::splat(9.0), 3)) * 0.7);
+        c = lerp_rgb(c, rock, smooth(0.6, 5.0, y).max(smooth(0.94, 0.80, n.y)));
         mul_rgb(c, 0.78 + 0.44 * n2)
     })
 }

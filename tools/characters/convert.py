@@ -1,7 +1,7 @@
 """Converts Microsoft Rocketbox avatars (MIT) into the engine's textured character format.
 
     python -m venv venv && venv/bin/pip install bpy numpy pillow etcpak
-    venv/bin/python tools/characters/convert.py <Rocketbox>/Assets/Avatars/Professions assets/characters
+    venv/bin/python tools/characters/convert.py <Rocketbox>/Assets/Avatars/Professions assets/characters [NAME..]
 
 Per character it writes `<name>.chr` (skinned mesh, three LODs) and `<name>.tex` (BC1 color,
 BC3 normal + roughness). The layouts are documented in `src/engine/characters.rs`.
@@ -17,9 +17,13 @@ import etcpak
 import numpy as np
 from PIL import Image
 
+# Avatar, texture prefix, color variant and texture size (color; details use half).
 CHARACTERS = {
-    "officer": ("Police_Male_02", "m158", ""),
-    "marine": ("Military_Male_03", "sm004", "_acu"),
+    "officer": ("Police_Male_02", "m158", "", 2048),
+    "marine": ("Military_Male_03", "sm004", "_acu", 2048),
+    "scientist_m": ("Medical_Male_03", "m153", "", 1024),
+    "scientist_f": ("Medical_Female_02", "f153", "", 1024),
+    "worker": ("Construction_Male_08", "m108", "", 1024),
 }
 LODS = (1.0, 0.35, 0.10)
 COLOR, DETAIL = 2048, 1024
@@ -30,6 +34,7 @@ ATLAS = {
     "helmet": (1, 1024, 0, 1024),
     "equipment": (1, 0, 1024, 1024),
     "pistol": (1, 1024, 1024, 512),
+    "stetoskop": (1, 1024, 1024, 512),
     "opacity": (1, 1536, 1024, 512),
 }
 
@@ -156,7 +161,7 @@ def to_engine(v):
     return np.stack([v[..., 0], v[..., 2], -v[..., 1]], -1)
 
 
-def extract(obj, maps):
+def extract(obj, maps, skip_opacity):
     """Posed, welded vertices and triangles of one mesh object."""
     mesh = obj.data
     mesh.calc_loop_triangles()
@@ -168,6 +173,9 @@ def extract(obj, maps):
     skin = np.zeros((len(co), BONES))
     for i, v in enumerate(mesh.vertices):
         groups = [(names[g.group], g.weight) for g in v.groups if g.weight > 1e-4 and names[g.group] in maps]
+        if not groups:
+            # Rigid accessories without a known bone follow the nearest large one.
+            groups = [("Head" if co[i][1] > 1.5 else "Spine2", 1.0)]
         total = sum(w for _, w in groups)
         m = np.zeros((4, 4))
         for name, w in groups:
@@ -190,6 +198,9 @@ def extract(obj, maps):
     slots = [m.name.rsplit("_", 1)[-1] for m in mesh.materials]
     seen, verts, tris = {}, [], []
     for t in mesh.loop_triangles:
+        # Hair cards need alpha, which this format does not store.
+        if skip_opacity and slots[t.material_index] == "opacity":
+            continue
         layer, ax, ay, size = ATLAS[slots[t.material_index]]
         tri = []
         for k, (li, vi) in enumerate(zip(t.loops, t.vertices)):
@@ -257,7 +268,7 @@ def navy_cloth(paint):
     return np.clip(a + (dyed - a) * k[..., None], 0, 255).astype(np.uint8)
 
 
-def textures(folder, prefix, tint, navy):
+def textures(folder, prefix, tint, navy, target):
     color = np.zeros((2, COLOR, COLOR, 4), np.uint8)
     detail = np.zeros((2, DETAIL, DETAIL, 4), np.uint8)
     color[..., 3] = 255
@@ -273,6 +284,8 @@ def textures(folder, prefix, tint, navy):
             paint = navy_cloth(paint)
         color[layer, y : y + size, x : x + size, :3] = paint
         s, x, y = size // 2, x // 2, y // 2
+        if not (folder / f"{prefix}_{part}_specular.tga").exists():
+            continue
         n = load(folder / f"{prefix}_{part}_normal.tga", s).astype(np.float32) / 127.5 - 1
         directx, opengl = curl(n)
         print(f"  {part}: normal map curl directx={directx:.4f} opengl={opengl:.4f}")
@@ -287,13 +300,16 @@ def textures(folder, prefix, tint, navy):
         cell[..., 0] = np.round(rough * 255)
         cell[..., 1] = np.round((n[..., 1] * 0.5 + 0.5) * 255)
         cell[..., 3] = np.round((n[..., 0] * 0.5 + 0.5) * 255)
+    k = COLOR // target
+    shrink = lambda a: a.reshape(len(a), a.shape[1] // k, k, a.shape[2] // k, k, 4).mean((2, 4)).round().astype(np.uint8)
+    color, detail = shrink(color), shrink(detail)
     bc1 = lambda a: etcpak.compress_bc1(a.tobytes(), a.shape[1], a.shape[0])
     bc3 = lambda a: etcpak.compress_bc3(a.tobytes(), a.shape[1], a.shape[0])
     return b"".join(mips(c, bc1, srgb=True) for c in color) + b"".join(mips(d, bc3, renorm=True) for d in detail)
 
 
 def convert(name, source, out):
-    avatar, prefix, tint = CHARACTERS[name]
+    avatar, prefix, tint, size = CHARACTERS[name]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=str(source / avatar / "Export" / f"{avatar}.fbx"))
     obj = next(o for o in bpy.data.objects if o.type == "MESH")
@@ -314,7 +330,7 @@ def convert(name, source, out):
             baked = bpy.data.meshes.new_from_object(copy.evaluated_get(bpy.context.evaluated_depsgraph_get()))
             copy.modifiers.clear()
             copy.data = baked
-        packed, n, tris, arms = extract(copy, maps)
+        packed, n, tris, arms = extract(copy, maps, name.startswith("scientist"))
         ranges.append((sum(len(i) for i in indices), tris.size, arms))
         indices.append((tris + count).ravel())
         verts += packed
@@ -329,11 +345,11 @@ def convert(name, source, out):
     for m in bind:
         data += np.linalg.inv(m).T.astype("<f4").tobytes()  # column-major
     (out / f"{name}.chr").write_bytes(data + bytes(verts) + index.tobytes())
-    (out / f"{name}.tex").write_bytes(textures(source / avatar / "Textures", prefix, tint, name == "officer"))
+    (out / f"{name}.tex").write_bytes(textures(source / avatar / "Textures", prefix, tint, name == "officer", size))
 
 
 if __name__ == "__main__":
     src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-    for character in CHARACTERS:
+    for character in sys.argv[3:] or CHARACTERS:
         print(character)
         convert(character, src, dst)

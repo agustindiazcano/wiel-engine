@@ -4,50 +4,14 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::font::{draw_text, draw_text_centered};
-use crate::engine::mesh::terrain_height;
+use crate::engine::font::{draw_text, draw_text_centered, StackText};
+use crate::engine::mesh::{terrain_ceiling, terrain_height};
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
-use crate::game::allies::AllyManager;
+use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
 
-/// Fixed-capacity stack string buffer to avoid heap allocations in the HUD hot loop.
-struct StackText<const N: usize> {
-    buf: [u8; N],
-    len: usize,
-}
-
-impl<const N: usize> StackText<N> {
-    #[inline]
-    fn new() -> Self {
-        Self {
-            buf: [0; N],
-            len: 0,
-        }
-    }
-
-    #[inline]
-    fn as_str(&self) -> &str {
-        // SAFETY: only valid UTF-8 is appended via fmt::Write.
-        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
-    }
-}
-
-impl<const N: usize> std::fmt::Write for StackText<N> {
-    #[inline]
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let bytes = s.as_bytes();
-        let avail = N.saturating_sub(self.len);
-        let copy_len = bytes.len().min(avail);
-        self.buf[self.len..self.len + copy_len].copy_from_slice(&bytes[..copy_len]);
-        self.len += copy_len;
-        Ok(())
-    }
-}
-
-/// Upper bound of `terrain_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
-pub(crate) const TERRAIN_MAX_HEIGHT: f32 = 1.63;
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -76,8 +40,11 @@ pub struct Effects {
     pub damage_vignette: f32,
     pub hit_marker: f32,
     pub kill_marker: f32,
+    pub head_marker: f32,
     /// Glowing green xenomorph acid instead of red blood (LV-426 map).
     pub acid_blood: bool,
+    /// Light of the last explosion: place and strength.
+    blast: (Vec3, f32),
 }
 
 impl Default for Effects {
@@ -97,7 +64,9 @@ impl Effects {
             damage_vignette: 0.0,
             hit_marker: 0.0,
             kill_marker: 0.0,
+            head_marker: 0.0,
             acid_blood: false,
+            blast: (Vec3::ZERO, 0.0),
         }
     }
 
@@ -107,14 +76,18 @@ impl Effects {
         self.damage_vignette = 0.0;
         self.hit_marker = 0.0;
         self.kill_marker = 0.0;
+        self.head_marker = 0.0;
     }
 
     pub fn trigger_damage(&mut self, strength: f32) {
         self.damage_vignette = (self.damage_vignette + strength).min(1.0);
     }
 
-    pub fn trigger_hit_marker(&mut self, killed: bool) {
+    pub fn trigger_hit_marker(&mut self, killed: bool, head: bool) {
         self.hit_marker = 1.0;
+        if head {
+            self.head_marker = 1.0;
+        }
         if killed {
             self.kill_marker = 1.0;
         }
@@ -196,7 +169,16 @@ impl Effects {
         }
     }
 
+    /// Blood of hostiles: acid on the maps with xenomorphs.
     pub fn spawn_blood(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool) {
+        self.splash(pos, impact_dir_xz, is_kill, self.acid_blood);
+    }
+
+    pub fn spawn_human_blood(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool) {
+        self.splash(pos, impact_dir_xz, is_kill, false);
+    }
+
+    fn splash(&mut self, pos: Vec3, impact_dir_xz: Vec2, is_kill: bool, acid: bool) {
         let mut rng = rand::thread_rng();
         let count = if is_kill { 16 } else { 7 };
         let base_dir = Vec3::new(impact_dir_xz.x, 0.25, impact_dir_xz.y);
@@ -216,7 +198,7 @@ impl Effects {
                 size: rng.gen_range(0.07..if is_kill { 0.19 } else { 0.14 }),
                 life: max_life,
                 max_life,
-                color: if self.acid_blood {
+                color: if acid {
                     // HDR alpha > 1.0 => emissive acid that blooms in PHOTOREAL mode
                     [0.42 * dark, 1.0 * dark, 0.12 * dark, 1.7]
                 } else {
@@ -271,6 +253,64 @@ impl Effects {
         }
     }
 
+    pub fn spawn_smoke(&mut self, pos: Vec3, size: f32) {
+        let mut rng = rand::thread_rng();
+        let life = rng.gen_range(0.35..0.75);
+        let g = rng.gen_range(0.34..0.52);
+        self.push_particle(Particle {
+            pos,
+            vel: Vec3::new(rng.gen_range(-0.5..0.5), rng.gen_range(0.2..0.9), rng.gen_range(-0.5..0.5)),
+            size: size * rng.gen_range(0.8..1.4),
+            life,
+            max_life: life,
+            color: [g, g, g * 1.02, 0.8],
+            gravity: -0.8,
+            bounce: 0.0,
+        });
+    }
+
+    /// Fireball, shrapnel and smoke.
+    pub fn spawn_explosion(&mut self, pos: Vec3) {
+        let mut rng = rand::thread_rng();
+        self.blast = (pos, 1.0);
+        for _ in 0..26 {
+            let dir = Vec3::new(rng.gen_range(-1.0..1.0), rng.gen_range(-0.1..1.0), rng.gen_range(-1.0..1.0)).normalize_or(Vec3::Y);
+            let life = rng.gen_range(0.18..0.45);
+            self.push_particle(Particle {
+                pos: pos + dir * 0.2,
+                vel: dir * rng.gen_range(3.0..11.0),
+                size: rng.gen_range(0.22..0.50),
+                life,
+                max_life: life,
+                color: [1.0, rng.gen_range(0.32..0.78), 0.10, 2.8],
+                gravity: -1.5,
+                bounce: 0.0,
+            });
+        }
+        for _ in 0..14 {
+            self.spawn_smoke(pos + Vec3::new(rng.gen_range(-1.2..1.2), rng.gen_range(0.1..1.4), rng.gen_range(-1.2..1.2)), 0.42);
+        }
+        self.spawn_sparks(pos, Vec2::ZERO, 12);
+    }
+
+    /// A bullet that reached the ground.
+    pub fn spawn_dirt(&mut self, pos: Vec3) {
+        let mut rng = rand::thread_rng();
+        for _ in 0..4 {
+            let life = rng.gen_range(0.18..0.40);
+            self.push_particle(Particle {
+                pos: pos + Vec3::Y * 0.05,
+                vel: Vec3::new(rng.gen_range(-0.9..0.9), rng.gen_range(1.4..3.8), rng.gen_range(-0.9..0.9)),
+                size: rng.gen_range(0.06..0.13),
+                life,
+                max_life: life,
+                color: [0.50, 0.45, 0.36, 0.85],
+                gravity: 9.0,
+                bounce: 0.0,
+            });
+        }
+    }
+
     pub fn spawn_dash_dust(&mut self, pos_xz: Vec2, move_dir_xz: Vec2) {
         let mut rng = rand::thread_rng();
         let y = terrain_height(pos_xz.x, pos_xz.y) + 0.12;
@@ -297,6 +337,32 @@ impl Effects {
         }
     }
 
+    /// Snow carried by the wind around `center`. The flakes land or fade in two seconds.
+    pub fn blow_snow(&mut self, center: Vec3) {
+        // Leaves most of the particles to the fight.
+        if self.particles.len() > Self::MAX_PARTICLES / 2 {
+            return;
+        }
+        let mut rng = rand::thread_rng();
+        for _ in 0..2 {
+            let mut around = |r: f32| rng.gen_range(-r..r);
+            let pos = center + Vec3::new(around(16.0) - 6.0, 5.0 + around(4.0), around(16.0));
+            let vel = Vec3::new(7.0 + around(1.5), -2.4 + around(0.6), 1.5 + around(1.0));
+            self.push_particle(Particle { pos, vel, size: 0.045, life: 2.0, max_life: 2.0, color: [0.92, 0.95, 1.0, 0.9], gravity: 0.0, bounce: 0.0 });
+        }
+    }
+
+    /// Water thrown up by a hull or a rotor.
+    pub fn spawn_spray(&mut self, pos: Vec3, vel: Vec3, size: f32) {
+        let mut rng = rand::thread_rng();
+        for _ in 0..2 {
+            let mut around = || rng.gen_range(-0.5..0.5_f32);
+            let (jitter, kick) = (Vec3::new(around(), 0.0, around()) * size, Vec3::new(around(), around(), around()) * 1.6);
+            let max_life = 0.55 + 0.3 * around();
+            self.push_particle(Particle { pos: pos + jitter, vel: vel + kick, size: size * 0.42, life: max_life, max_life, color: [0.82, 0.90, 0.94, 0.8], gravity: 6.0, bounce: 0.0 });
+        }
+    }
+
     fn push_particle(&mut self, p: Particle) {
         if self.particles.len() >= Self::MAX_PARTICLES {
             self.particles.swap_remove(0);
@@ -305,9 +371,12 @@ impl Effects {
     }
 
     pub fn update(&mut self, dt: f32) {
+        let ceiling = terrain_ceiling();
+        self.blast.1 = (self.blast.1 - dt * 3.2).max(0.0);
         self.damage_vignette = (self.damage_vignette - dt * 1.9).max(0.0);
         self.hit_marker = (self.hit_marker - dt * 7.0).max(0.0);
         self.kill_marker = (self.kill_marker - dt * 4.5).max(0.0);
+        self.head_marker = (self.head_marker - dt * 1.8).max(0.0);
 
         // Draw order does not matter, so the dead are swap-removed. The element moved
         // into slot `i` has not been stepped yet and is handled next.
@@ -335,7 +404,7 @@ impl Effects {
 
             let rest = p.size * 0.4;
             // Nothing this high can touch the ground.
-            if p.pos.y >= TERRAIN_MAX_HEIGHT + rest {
+            if p.pos.y >= ceiling + rest {
                 continue;
             }
             let ground = terrain_height(p.pos.x, p.pos.z) + rest;
@@ -353,6 +422,7 @@ impl Effects {
     }
 
     pub fn render(&self, renderer: &mut Renderer) {
+        renderer.push_point_light(self.blast.0 + Vec3::Y * 0.6, 14.0, [1.0, 0.58, 0.24], 4.5 * self.blast.1);
         // Glowing bullet tracers oriented from start -> end
         for t in &self.tracers {
             let delta = t.end - t.start;
@@ -447,7 +517,7 @@ impl Effects {
         });
 
         // 1b. World-space green mini health bars above damaged allies
-        allies.for_each_damaged(|head_pos, ratio| {
+        allies.for_each_damaged(|head_pos, ratio, vital| {
             let Some(uv) = camera.world_to_screen01(head_pos) else {
                 return;
             };
@@ -468,8 +538,17 @@ impl Effects {
                 uv.y - h * 0.5,
                 w * ratio.clamp(0.0, 1.0),
                 h,
-                [0.26, 0.88, 0.36, 0.94],
+                if vital == Vital::Up { [0.26, 0.88, 0.36, 0.94] } else { [0.98, 0.66, 0.16, 0.96] },
             );
+            if let Vital::Down(left) = vital {
+                // Red cross and the seconds left.
+                let (s, y) = (0.020, uv.y - 0.026);
+                renderer.submit_hud_rect(uv.x - s * 0.5 / aspect, y - s * 0.17, s / aspect, s * 0.34, [1.0, 0.16, 0.12, 0.95]);
+                renderer.submit_hud_rect(uv.x - s * 0.17 / aspect, y - s * 0.5, s * 0.34 / aspect, s, [1.0, 0.16, 0.12, 0.95]);
+                let mut t = StackText::<8>::new();
+                let _ = write!(t, "{left:.0}");
+                draw_text(renderer, t.as_str(), uv.x + s * 0.8 / aspect, y - 0.007, 0.010 / aspect, 0.014, [1.0, 0.86, 0.62, 0.95]);
+            }
         });
 
         // 2. Top-left tactical player status bars (HP, Stamina, Ammo pips/bar, Dash, Text readouts)
@@ -670,7 +749,7 @@ impl Effects {
             renderer.submit_hud_rect(strip_x, strip_y, strip_w, 0.028, [0.04, 0.05, 0.04, 0.44]);
             draw_text_centered(
                 renderer,
-                "C: FPS/3RD   B: SHOP   1-5: WEAPONS   ESC: MENU",
+                "C: FPS/3RD   V: COMMAND   B: SHOP   1-5: WEAPONS   ESC: MENU",
                 0.5,
                 strip_y + 0.008,
                 hint_w,
@@ -679,7 +758,8 @@ impl Effects {
             );
         }
 
-        // 3. Top-right wave progress bar & wave pips
+        // 3. Top-right wave progress bar & wave pips (nobody attacks on the open sea)
+        if zombies.map_id != MapId::Carrier {
         let wave_w = 0.175;
         let wave_x = 1.0 - 0.020 - wave_w;
         let wave_y = 0.028;
@@ -725,6 +805,7 @@ impl Effects {
             let x = wave_x + wave_w - (i + 1) as f32 * (p_w + p_gap) + p_gap;
             renderer.submit_hud_rect(x, wave_y + 0.029, p_w, 0.009, [0.95, 0.62, 0.24, 0.92]);
         }
+        }
 
         // 4. Red screen vignette on player damage (or subtle low-HP pulse)
         let low_hp_pulse = if player.alive && hp_ratio < 0.30 {
@@ -766,7 +847,7 @@ impl Effects {
                 )
             };
             let spread = 0.0075
-                + player.recoil * 0.009
+                + player.recoil * 0.016
                 + if player.is_sprinting {
                     0.006
                 } else if player.is_moving {
@@ -791,6 +872,16 @@ impl Effects {
                 [0.96, 0.98, 0.90, 0.92]
             };
 
+            if self.head_marker > 0.02 {
+                let a = self.head_marker.min(0.6) / 0.6;
+                draw_text_centered(renderer, "HEADSHOT", mx, my + 0.040, 0.0085 / aspect * 1.4, 0.016, [1.0, 0.42, 0.22, a]);
+            }
+            // With the sights up they are the crosshair: only the dot stays.
+            if player.sights > 0.6 {
+                let d = 0.0040;
+                renderer.submit_hud_rect(mx - d * 0.5 / aspect, my - d * 0.5, d / aspect, d, [1.0, 0.16, 0.10, 0.95]);
+                return;
+            }
             // Horizontal arms
             renderer.submit_hud_rect(mx - gap_x - len_x, my - th_y * 0.5, len_x, th_y, col);
             renderer.submit_hud_rect(mx + gap_x, my - th_y * 0.5, len_x, th_y, col);

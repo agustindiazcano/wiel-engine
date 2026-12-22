@@ -72,6 +72,14 @@ pub enum MapId {
     AlienHive = 1,
     NeonCity = 2,
     Blackstorm = 3,
+    /// LV-2: a refinery with a contaminated warehouse.
+    Refinery = 4,
+    /// Aircraft carrier at sea: vehicles, no hostiles.
+    Carrier = 5,
+    /// Jungle with dinosaurs.
+    Jungle = 6,
+    /// Research station with infected.
+    Antarctica = 7,
 }
 
 impl MapId {
@@ -81,7 +89,11 @@ impl MapId {
             Self::EarthOutpost => Self::AlienHive,
             Self::AlienHive => Self::NeonCity,
             Self::NeonCity => Self::Blackstorm,
-            Self::Blackstorm => Self::EarthOutpost,
+            Self::Blackstorm => Self::Refinery,
+            Self::Refinery => Self::Carrier,
+            Self::Carrier => Self::Jungle,
+            Self::Jungle => Self::Antarctica,
+            Self::Antarctica => Self::EarthOutpost,
         }
     }
 
@@ -91,6 +103,10 @@ impl MapId {
             Self::AlienHive => "LV-426 ALIEN HIVE",
             Self::NeonCity => "NEON SQUARE",
             Self::Blackstorm => "BLACKSTORM FRONT",
+            Self::Refinery => "LV-2 REFINERY",
+            Self::Carrier => "OPEN SEA CARRIER",
+            Self::Jungle => "LOST VALLEY",
+            Self::Antarctica => "ANTARCTICA",
         }
     }
 }
@@ -128,6 +144,8 @@ pub const MAT_COUNT: usize = 18;
 /// Self-lit surface (neon, lit windows, lamp heads, machine eyes): takes the emissive path and
 /// blooms in PHOTOREAL. It has no texture layer.
 pub const MAT_GLOW: u8 = MAT_COUNT as u8;
+/// Animated water: no texture either.
+pub const MAT_WATER: u8 = MAT_GLOW + 1;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
@@ -323,7 +341,7 @@ pub struct SceneUniform {
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
-    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched)
+    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = angular radius of the planet
     pub light_count: [f32; 4],    // x = active point lights, yzw = reserved
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
@@ -444,7 +462,49 @@ pub enum MeshId {
     Juggernaut = 78,
     Sentinel = 79,
     Walker = 80,
-    COUNT = 81,
+    DroneGun = 81,
+    DroneMissile = 82,
+    Missile = 83,
+    TerrainRefinery = 84,
+    HallBase = 85,
+    HallTop = 86,
+    Container = 87,
+    ContainerBurst = 88,
+    StorageTank = 89,
+    Column = 90,
+    PipeRack = 91,
+    Flare = 92,
+    LandingPad = 93,
+    Habitat = 94,
+    Dome = 95,
+    LabStation = 96,
+    Beacon = 97,
+    Hangar = 98,
+    Mothership = 99,
+    ColonyGround = 100,
+    // Vehicles that carry soldiers, and the bigger city.
+    Helicopter = 101,
+    Rotor = 102,
+    AssaultBoat = 103,
+    TowerGlass = 104,
+    Bus = 105,
+    FireTruck = 106,
+    // Open sea.
+    Carrier = 107,
+    Islet = 108,
+    Jet = 109,
+    Sea = 110,
+    TerrainJungle = 111,
+    RiverWater = 112,
+    JungleTree = 113,
+    Palm = 114,
+    Fern = 115,
+    Temple = 116,
+    TerrainIce = 117,
+    Serac = 118,
+    IceModule = 119,
+    Radome = 120,
+    COUNT = 121,
 }
 
 impl MeshId {

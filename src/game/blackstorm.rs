@@ -59,6 +59,8 @@ pub struct StormDirector {
     pub flash: f32,
     bolt: [Vec3; BOLT_POINTS],
     bolt_age: f32,
+    /// Bolts so far.
+    pub strikes: u32,
     next_bolt: f32,
     scripted_idx: usize,
     rng: u32,
@@ -76,6 +78,7 @@ impl StormDirector {
             flash: 0.0,
             bolt: [Vec3::ZERO; BOLT_POINTS],
             bolt_age: BOLT_LIFE,
+            strikes: 0,
             next_bolt: 6.0,
             scripted_idx: 0,
             rng: 0x9E37_79B9,
@@ -134,6 +137,12 @@ impl StormDirector {
             self.bolt[k] = p;
         }
         self.bolt_age = 0.0;
+        self.strikes = self.strikes.wrapping_add(1);
+    }
+
+    /// Where the latest bolt reached the ground.
+    pub fn last_strike(&self) -> Vec3 {
+        self.bolt[BOLT_POINTS - 1]
     }
 
     /// Advances the storm. While the cinematic plays it drives the camera; returns true on hand-off.

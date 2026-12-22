@@ -217,6 +217,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
     }
 
+    if (in.mat_id == MAT_WATER) {
+        let shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0);
+        return vec4<f32>(water_color(world_pos, in.tint.rgb, shadow), 1.0);
+    }
+
     let geo_n = normalize(in.world_normal.xyz);
     let mp = in.mat_params;
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);

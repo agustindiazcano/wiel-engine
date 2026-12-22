@@ -69,6 +69,16 @@ impl DropshipCinematic {
         }
     }
 
+    /// Position of the ship and power of its engines (0..1).
+    pub fn engine(&self) -> (Vec3, f32) {
+        (self.ship_pos, self.thrust)
+    }
+
+    /// Before touchdown.
+    pub fn airborne(&self) -> bool {
+        self.t < T_HOVER_END
+    }
+
     fn landed_pos() -> Vec3 {
         Vec3::new(
             DROPSHIP_PAD.x,
@@ -233,29 +243,34 @@ impl DropshipCinematic {
     /// Draws the dropship (airborne or landed) plus emissive engine glow cores.
     pub fn render(&self, renderer: &mut Renderer) {
         let rot = Quat::from_rotation_y(self.ship_yaw) * Quat::from_rotation_x(self.ship_pitch);
-        let model = Mat4::from_rotation_translation(rot, self.ship_pos);
-        renderer.submit(
-            MeshId::Dropship,
-            InstanceRaw::new(model, LIVERY),
-            self.ship_pos + Vec3::Y * 2.5,
-            9.5,
-        );
+        draw_dropship(renderer, self.ship_pos, rot, self.thrust);
+    }
+}
 
-        if self.thrust > 0.05 {
-            for sx in [-5.1_f32, 5.1] {
-                let c = self.ship_pos + rot * Vec3::new(sx, 1.85, 0.0);
-                let m = Mat4::from_scale_rotation_translation(Vec3::new(1.1, 0.25, 1.1), rot, c);
-                renderer.submit(
-                    MeshId::Particle,
-                    InstanceRaw::new(
-                        m,
-                        // HDR alpha > 1 => emissive core that blooms in PHOTOREAL
-                        [1.0, 0.62, 0.28, 1.0 + 2.2 * self.thrust],
-                    ),
-                    c,
-                    1.5,
-                );
-            }
+/// Dropship at any attitude, with the glow of its engines.
+pub fn draw_dropship(renderer: &mut Renderer, pos: Vec3, rot: Quat, thrust: f32) {
+    let model = Mat4::from_rotation_translation(rot, pos);
+    renderer.submit(
+        MeshId::Dropship,
+        InstanceRaw::new(model, LIVERY),
+        pos + Vec3::Y * 2.5,
+        9.5,
+    );
+
+    if thrust > 0.05 {
+        for sx in [-5.1_f32, 5.1] {
+            let c = pos + rot * Vec3::new(sx, 1.85, 0.0);
+            let m = Mat4::from_scale_rotation_translation(Vec3::new(1.1, 0.25, 1.1), rot, c);
+            renderer.submit(
+                MeshId::Particle,
+                InstanceRaw::new(
+                    m,
+                    // HDR alpha > 1 => emissive core that blooms in PHOTOREAL
+                    [1.0, 0.62, 0.28, 1.0 + 2.2 * thrust],
+                ),
+                c,
+                1.5,
+            );
         }
     }
 }

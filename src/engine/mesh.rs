@@ -5,21 +5,27 @@ mod assets;
 mod beasts;
 mod builder;
 mod carbine;
+pub mod carrier;
 pub mod city;
+pub mod antarctica;
+pub mod jungle;
+pub mod drones;
 mod dropship;
 mod flat;
 pub mod optimize;
 mod officer;
 mod plate;
 mod props;
+pub mod refinery;
 pub mod soldier;
 mod terrain;
 mod weapons;
+pub mod vehicles;
 mod xeno;
 mod zombie;
 
 pub use optimize::{optimize, Chunk, Lod, OptimizedMesh, MAX_LODS};
-pub use terrain::{grass_cover, set_ground_profile, terrain_height, GroundProfile};
+pub use terrain::{grass_cover, raycast_ground, set_ground_profile, terrain_ceiling, terrain_height, GroundProfile};
 
 use crate::engine::types::{MeshData, MeshId, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
 use flat::tag_material;
@@ -107,6 +113,46 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::Juggernaut as usize => tag_material(beasts::juggernaut(), MAT_GUNMETAL),
         i if i == MeshId::Sentinel as usize => tag_material(beasts::sentinel(), MAT_GUNMETAL),
         i if i == MeshId::Walker as usize => tag_material(beasts::walker(), MAT_GUNMETAL),
+        i if i == MeshId::DroneGun as usize => drones::gun(),
+        i if i == MeshId::DroneMissile as usize => drones::missile_carrier(),
+        i if i == MeshId::Missile as usize => drones::missile(),
+        i if i == MeshId::TerrainRefinery as usize => terrain::refinery(),
+        i if i == MeshId::HallBase as usize => refinery::hall_base(),
+        i if i == MeshId::HallTop as usize => refinery::hall_top(),
+        i if i == MeshId::Container as usize => refinery::container(false),
+        i if i == MeshId::ContainerBurst as usize => refinery::container(true),
+        i if i == MeshId::StorageTank as usize => refinery::storage_tank(),
+        i if i == MeshId::Column as usize => refinery::column(),
+        i if i == MeshId::PipeRack as usize => refinery::pipe_rack(),
+        i if i == MeshId::Flare as usize => refinery::flare(),
+        i if i == MeshId::LandingPad as usize => refinery::landing_pad(),
+        i if i == MeshId::Habitat as usize => refinery::habitat(),
+        i if i == MeshId::Dome as usize => refinery::dome(),
+        i if i == MeshId::LabStation as usize => refinery::lab_station(),
+        i if i == MeshId::Beacon as usize => refinery::beacon(),
+        i if i == MeshId::Hangar as usize => refinery::hangar(),
+        i if i == MeshId::Mothership as usize => refinery::mothership(),
+        i if i == MeshId::ColonyGround as usize => refinery::colony_ground(),
+        i if i == MeshId::Helicopter as usize => vehicles::helicopter(),
+        i if i == MeshId::Rotor as usize => vehicles::rotor(),
+        i if i == MeshId::AssaultBoat as usize => vehicles::boat(),
+        i if i == MeshId::TowerGlass as usize => tag_material(city::tower_glass(), MAT_CONCRETE),
+        i if i == MeshId::Bus as usize => tag_material(city::bus(), MAT_PAINT),
+        i if i == MeshId::FireTruck as usize => tag_material(city::fire_truck(), MAT_PAINT),
+        i if i == MeshId::Carrier as usize => carrier::ship(),
+        i if i == MeshId::Islet as usize => carrier::islet(),
+        i if i == MeshId::Jet as usize => carrier::jet(),
+        i if i == MeshId::Sea as usize => carrier::sea(),
+        i if i == MeshId::TerrainJungle as usize => jungle::terrain(),
+        i if i == MeshId::RiverWater as usize => jungle::water(),
+        i if i == MeshId::JungleTree as usize => jungle::tree(),
+        i if i == MeshId::Palm as usize => jungle::palm(),
+        i if i == MeshId::Fern as usize => jungle::fern(),
+        i if i == MeshId::Temple as usize => jungle::temple(),
+        i if i == MeshId::TerrainIce as usize => antarctica::terrain(),
+        i if i == MeshId::Serac as usize => antarctica::serac(),
+        i if i == MeshId::IceModule as usize => antarctica::module(),
+        i if i == MeshId::Radome as usize => antarctica::radome(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

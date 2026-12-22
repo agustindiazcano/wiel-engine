@@ -33,8 +33,24 @@
 - [x] **Entrega pareja de cuadros**: la CPU va como máximo un cuadro por delante de la GPU y toma la imagen antes de leer la entrada (`Renderer::acquire`), título de la ventana una vez por segundo, prioridad del hilo (`os.rs`). PHOTOREAL limitado por GPU: p99 de ~41 a ~24 ms con los mismos FPS.
 - [x] **Copia del mapa de sombras**: medida (0,4 a 0,5 ms) y reemplazada por un dibujo (`shadow_restore.wgsl`), con imagen idéntica.
 - [x] **Parches de los uniformes**: decidido por el autor el 2026-12-22, se quedan la bandera de EE.UU. del marine y el `S.W.A.T.` del oficial.
+- [x] **Sonido** (`engine/audio.rs`, `game/sound.rs`): 27 efectos y 7 ambientes sintetizados al arrancar, mezclador propio de 32 voces, volumen en `Esc` y `--mute`. Mezclar cuesta de 2 a 5 % de un núcleo, sin efecto medible en FPS.
+- [x] **Combate** (`game/ballistics.rs`): balas en 3D con cabeza (x2,5), torso y piernas (x0,55), mira con el botón derecho en primera persona, retroceso, dispersión y ráfagas de los aliados.
+- [x] **Brújula y detector de movimiento** (`game/hud.rs`) con enemigos y aliados.
+- [x] **Soldados por especialidad** (`game/allies.rs`): fusil, SMG, ametralladora pesada y médico que busca, cura y levanta heridos; se compran en la tienda.
+- [x] **Drones** (`game/drones.rs`): artillado y de misiles, seguidores y comprables.
+- [x] **Vista de comando 100 % RTS** (`V`): el jugador también se selecciona y recibe órdenes.
+- [x] **Búsqueda de caminos** (`game/nav.rs`): campos de flujo compartidos por aliados, civiles y hordas.
+- [x] **LV-2 REFINERY** (`map lv2`, mapa inicial al abrir el juego sin argumentos): cinemática nave nodriza → colonia → refinería (`game/arrival.rs`), galpón con contenedores, 30 civiles y alerta de contaminación (`game/civilians.rs`).
+- [x] **NEON SQUARE ampliada**: ciudad, edificios y vehículos más grandes; 16 soldados llegan en dos helicópteros que aterrizan (`game/insertion.rs`).
+- [x] **OPEN SEA** (`map carrier`): portaaviones sin enemigos, dos helicópteros y una lancha manejables con escuadra a bordo (`game/vehicles.rs`).
+- [x] **LOST VALLEY** (`map jungle`): selva con río, templo, manadas de raptores y rex.
+- [x] **ANTARCTICA** (`map antarctica`): estación polar, lago helado, infectados y calamares.
 
 ## Pendiente (Siguiente Iteración)
+- [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).
+- [ ] 🔴 **Mapas grandes a gusto del autor**: probar a mano el manejo del helicóptero y la lancha, y la dificultad de selva y Antártida con 16 soldados.
+- [ ] 🟡 **PR de `feat/sound`, `feat/lv2-refinery` y `feat/big-maps`**: sin subir; esperan el OK del autor.
+- [ ] 🟢 **Civiles**: no hablan ni se convierten en infectados al morir.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`; la imagen no sería idéntica bit a bit).
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron después; si vuelven, correr `bench` con `--gpu-timing` y mirar qué otro programa usa la GPU.
@@ -44,4 +60,5 @@
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
 - [ ] 🟢 **Limpieza de warnings** (`dead_code` / re-exports en `src/engine/mod.rs`, `HumanoidLimb` legado).
 - [ ] 🟢 **Fase 3.3**: paralelizar el bucle SoA de zombies para >2.000 entidades.
-- [ ] ⚪ **Audio procedural / SFX**: plan propuesto el 2026-12-22, falta el OK del autor. El juego todavía no tiene explosiones que sonorizar.
+- [ ] 🟡 **Ajustar el sonido con el oído del autor**: niveles y timbre se verificaron solo con mediciones. Las ganancias están en `Sfx::mix` (`game/sound.rs`) y los timbres en `game/sound/bank.rs`; `dumpsounds DIR` los exporta a WAV. Si las voces de criaturas no convencen, pasar a grabaciones libres.
+- [ ] ⚪ **Explosiones**: el sonido `Sfx::Boom` ya existe (lo usa el aterrizaje del dropship); los barriles todavía no explotan.

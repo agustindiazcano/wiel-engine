@@ -82,19 +82,18 @@ pub(super) fn curved_mag(b: &mut MeshBuilder, top: glam::Vec3, len: f32, w: f32,
     b.rbox_rot(v3(top.x, top.y - len, top.z + len * sweep * 0.5), v3(w * 2.3, 0.014, d * 2.3), q, 0.004, mul_rgb(col, 0.8));
 }
 
-/// Enclosed red-dot sight with a tinted lens.
+/// Enclosed red-dot sight. The tube is hollow, so the target shows through it when aiming.
 fn red_dot(b: &mut MeshBuilder, y: f32, z: f32) {
     b.mat(MAT_GUNMETAL);
     let c = steel_dark();
-    b.rbox(v3(0.0, y + 0.008, z), v3(0.030, 0.016, 0.046), 0.003, c);
+    b.rbox(v3(0.0, y + 0.007, z), v3(0.030, 0.014, 0.046), 0.003, c);
+    let ring = |dz: f32, r: f32, col: Rgb| rz(0.0, y + 0.036, z + dz, r, r, col);
     b.loft(
-        &[rz(0.0, y + 0.036, z - 0.030, 0.0165, 0.0165, c), rz(0.0, y + 0.036, z - 0.027, 0.020, 0.020, c), rz(0.0, y + 0.036, z + 0.030, 0.020, 0.020, c), rz(0.0, y + 0.036, z + 0.034, 0.0165, 0.0165, c)],
-        16,
+        &[ring(-0.030, 0.0188, c), ring(-0.028, 0.020, c), ring(0.031, 0.020, c), ring(0.034, 0.0188, c), ring(0.034, 0.0172, c), ring(0.0, 0.0172, mul_rgb(c, 0.5)), ring(-0.030, 0.0172, c), ring(-0.030, 0.0188, c)],
+        20,
         false,
         false,
     );
-    b.cyl(v3(0.0, y + 0.036, z + 0.024), v3(0.0, y + 0.036, z + 0.026), 0.0165, 0.0165, 16, srgb(0.42, 0.24, 0.16));
-    b.cyl(v3(0.0, y + 0.036, z - 0.025), v3(0.0, y + 0.036, z - 0.023), 0.0165, 0.0165, 16, srgb(0.16, 0.22, 0.28));
     b.cyl(v3(0.0, y + 0.056, z), v3(0.0, y + 0.063, z), 0.008, 0.008, 10, c);
     b.cyl(v3(-0.020, y + 0.036, z), v3(-0.027, y + 0.036, z), 0.008, 0.008, 10, c);
 }

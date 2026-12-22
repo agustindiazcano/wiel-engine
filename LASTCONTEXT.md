@@ -2,12 +2,43 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
-## Presentación pareja (2026-12-22, rama `perf/smooth-presentation`, sin PR)
+## Mapas grandes (2026-12-22, rama `feat/big-maps` sobre `feat/lv2-refinery`, sin subir)
+- Navegación, grillas, terreno y alcance de cámara dependen del tamaño de cada mapa (`World::walk_half`, `terrain::grid`).
+- `game/insertion.rs`: dos helicópteros bajan 16 soldados en NEON SQUARE, LOST VALLEY y ANTARCTICA. Un mapa nuevo se agrega en `plan`.
+- `game/vehicles.rs`: física simple de helicóptero y lancha. El casco es una barrera por debajo de la cubierta; la playa frena solo a la lancha.
+- Los tests comprueban que los enemigos llegan al punto de aterrizaje desde 32 direcciones en selva y Antártida, y que un helicóptero va a la isla y vuelve.
+- Al salir de NEON SQUARE la hora vuelve a `DAY`; antes su noche pasaba al mapa siguiente.
+- Notebook del autor, 1280x720, `--novsync`, 300 hostiles extra (ninguno en OPEN SEA), 16 soldados, una corrida de `sandbox/bench_big_maps.txt`. FPS promedio (1% low):
+
+| Mapa | TOASTER | PHOTOREAL |
+|---|---|---|
+| NEON SQUARE | 104,1 (72,5) | 68,1 (34,8) |
+| LOST VALLEY | 110,0 (45,9) | 73,5 (36,4) |
+| ANTARCTICA | 149,7 (65,1) | 84,9 (41,1) |
+| OPEN SEA | 156,6 (72,4) | 96,4 (44,8) |
+
+- LOST VALLEY de noche, en una corrida anterior: 91,4 (23,4) y 57,1 (31,0).
+
+## LV-2 y combate nuevo (2026-12-22, rama `feat/lv2-refinery` sobre `feat/sound`, sin subir)
+- `game/arrival.rs`: una línea de tiempo con las tomas en constantes; las naves son funciones del tiempo (`ships`) y la cámara sale de `shot`. El hangar está en y = 600, la nave nodriza en y = 1200 y la colonia en x = 600 del mismo mundo. `Renderer::space` cambia luz y cielo.
+- `game/civilians.rs`: civiles y `Outbreak` (acercamiento, calma, alarma, contenedores rotos). Hasta la rotura, `ZombieManager::hold` frena las oleadas.
+- `world/refinery.rs` y `mesh/refinery.rs`: el techo del galpón es una malla aparte sin colisión que se oculta desde arriba. `World::alarm` prende las balizas y apaga las lámparas del galpón.
+- Los infectados de LV-2 son humanos; el resto usa mallas de xenomorfo (`ZombieKind::is_xeno`).
+- `CARGO_PROFILE_TEST_OPT_LEVEL=1 cargo test` corre los tests en ~10 s en vez de ~50 (la primera vez recompila dependencias).
+- `sandbox/lv2_tour.txt` recorre la misión.
+
+## Sonido (2026-12-22, rama `feat/sound`, sin PR)
+- `engine/audio.rs`: mezclador en el hilo del driver (`cpal`, solo Windows; en otros sistemas corre en silencio). Cupo fijo de voces por tipo: disparos 12, impactos 6, pasos 5, criaturas 6, grandes 3. El juego envía eventos por una cola acotada y controla los ambientes con atómicos.
+- `game/sound/bank.rs` sintetiza todo en un hilo aparte al arrancar. `game/sound.rs` decide qué suena, desde dónde y cuánto; `Game::update_sound` corre después de cada paso.
+- Se oye desde el jugador en la cámara táctica, y desde la cámara en primera persona y cinemáticas.
+- Verificado con mediciones (espectro, nivel en los cuatro mapas, ritmo con y sin sonido); falta que el autor lo escuche.
+- Siguiente paso: ajustar según lo que diga el autor y decidir el PR.
+
+## Presentación pareja (2026-12-22, PR #9, en `main`)
 - Causa de las ráfagas: el driver encolaba varios cuadros, frenaba el loop y los soltaba juntos. `Renderer::acquire` espera a que la GPU termine el cuadro anterior y toma la imagen al final de cada cuadro, así la entrada que llega durante la espera entra en el siguiente.
 - UHD 620, 1920x1009, 18 aliados. TOASTER con VSync: 60 FPS, p99 de 22,3 a 18,4 ms, cuadros de más de 19 ms en 8 s de 17 a 1. PHOTOREAL en caliente, alternando en una misma corrida: p99 de ~41 a ~24 ms, variación entre cuadros de ~18 a ~1,7 ms, mismos FPS (~49).
 - PHOTOREAL arranca a 60 FPS y baja a los pocos segundos con la escena congelada: cae la frecuencia de la GPU, probablemente por el límite de potencia de la notebook. La CPU usa menos del 1 % de un núcleo. Comparar siempre dentro de una misma corrida.
 - Probado a mano: redimensionar, minimizar, restaurar y maximizar.
-- Siguiente paso: que el autor lo pruebe; después PR, y OK al plan de sonido.
 
 ## Ritmo de frames y costo de GPU (2026-12-22)
 - Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER da 59 a 60 FPS con caídas aisladas (peor frame, 21 a 50 ms); PHOTOREAL, 31 a 49 según cantidad de enemigos y temperatura. Los FPS promedio no subieron: lo que mejoró es la regularidad del movimiento. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
@@ -50,4 +81,4 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- Probar la rama `perf/smooth-presentation` jugando y decidir el PR.
+- El autor prueba los mapas grandes, LV-2 y el sonido; ajustar lo que diga y decidir los PR de `feat/sound`, `feat/lv2-refinery` y `feat/big-maps`.

@@ -115,52 +115,14 @@ impl Aabb {
         }
     }
 
-    /// Slab intersection test for a 2D line segment on the XZ plane.
-    /// Returns the earliest hit parameter `t` in `0.0..=1.0`, if any.
-    pub fn intersect_segment_xz(&self, a: Vec2, b: Vec2) -> Option<f32> {
-        let d = b - a;
-        let mut tmin = 0.0_f32;
-        let mut tmax = 1.0_f32;
-
-        // X slab
-        if d.x.abs() < 1e-8 {
-            if a.x < self.min.x || a.x > self.max.x {
-                return None;
-            }
-        } else {
-            let inv_d = 1.0 / d.x;
-            let mut t1 = (self.min.x - a.x) * inv_d;
-            let mut t2 = (self.max.x - a.x) * inv_d;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
-
-        // Z slab (stored in Vec2::y)
-        if d.y.abs() < 1e-8 {
-            if a.y < self.min.z || a.y > self.max.z {
-                return None;
-            }
-        } else {
-            let inv_d = 1.0 / d.y;
-            let mut t1 = (self.min.z - a.y) * inv_d;
-            let mut t2 = (self.max.z - a.y) * inv_d;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
-
-        Some(tmin)
+    /// Distance where a ray (`dir` is a unit vector) enters this box; 0 if it starts inside.
+    pub fn enter_ray(&self, origin: Vec3, dir: Vec3) -> Option<f32> {
+        let inv = dir.recip();
+        let (a, b) = ((self.min - origin) * inv, (self.max - origin) * inv);
+        // `min`/`max` drop the NaN of a ray that runs along a face.
+        let near = a.min(b).max_element().max(0.0);
+        let far = a.max(b).min_element();
+        (near <= far).then_some(near)
     }
 }
 

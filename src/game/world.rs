@@ -9,7 +9,11 @@ use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
 mod blackstorm;
+mod carrier;
+mod antarctica;
+mod jungle;
 mod city;
+pub mod refinery;
 
 pub use blackstorm::MACHINE_CITY_Z;
 
@@ -31,6 +35,9 @@ pub struct StaticProp {
 pub enum SirenKind {
     Police,
     Ambulance,
+    /// Rotating warning lights, dark until `World::alarm`.
+    Red,
+    Orange,
 }
 
 /// Flashing light bar on an emergency vehicle: two emissive lamps plus one point light.
@@ -60,11 +67,20 @@ pub struct SpillLight {
     pub intensity: f32,
 }
 
+/// What stopped a bullet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Wall,
+    Ground,
+}
+
 pub struct World {
     pub props: Vec<StaticProp>,
     /// Grass patches (visual only), drawn within a short radius around the camera.
     grass: Vec<InstanceRaw>,
     pub arena_half_size: f32,
+    /// Half side of the square that units on foot can reach.
+    pub walk_half: f32,
     pub map_id: MapId,
     /// Per-map terrain albedo multiplier (keeps a single shared terrain mesh / VBO).
     pub terrain_tint: [f32; 4],
@@ -73,6 +89,13 @@ pub struct World {
     pub sirens: Vec<Siren>,
     pub signs: Vec<NeonSign>,
     pub spill_lights: Vec<SpillLight>,
+    /// Turns the warning beacons on.
+    pub alarm: bool,
+    /// Props that swap when the containers burst: (closed, torn open).
+    breaches: Vec<(usize, usize)>,
+    /// Roof and upper walls, hidden when the camera looks inside from above.
+    roof: Option<usize>,
+    pub roof_hidden: bool,
     collider_grid: SpatialGrid,
 }
 
@@ -91,6 +114,10 @@ impl World {
             MapId::AlienHive => Self::generate_alien_hive(),
             MapId::NeonCity => city::generate(),
             MapId::Blackstorm => blackstorm::generate(),
+            MapId::Refinery => refinery::generate(),
+            MapId::Carrier => carrier::generate(),
+            MapId::Antarctica => antarctica::generate(),
+            MapId::Jungle => jungle::generate(),
         }
     }
 
@@ -574,14 +601,14 @@ impl World {
         Self::finalize(props, arena_half_size, MapId::AlienHive, [1.0, 1.0, 1.0, 1.0])
     }
 
-    /// Indexes all static colliders once into a flat 64x64 CSR grid ([-64, 64]m with 2m cells).
+    /// Indexes all static colliders once into a flat 64x64 CSR grid that covers the arena.
     fn finalize(
         props: Vec<StaticProp>,
         arena_half_size: f32,
         map_id: MapId,
         terrain_tint: [f32; 4],
     ) -> Self {
-        let mut collider_grid = SpatialGrid::new(2.0);
+        let mut collider_grid = SpatialGrid::new(cell_for(arena_half_size, 2.0));
         for (idx, prop) in props.iter().enumerate() {
             if let Some(aabb) = &prop.collider {
                 collider_grid.insert_aabb(
@@ -598,14 +625,29 @@ impl World {
             props,
             grass,
             arena_half_size,
+            walk_half: arena_half_size,
             map_id,
             terrain_tint,
             spawn_points: Vec::new(),
             sirens: Vec::new(),
             signs: Vec::new(),
             spill_lights: Vec::new(),
+            alarm: false,
+            breaches: Vec::new(),
+            roof: None,
+            roof_hidden: false,
             collider_grid,
         }
+    }
+
+    /// Whether the ground at `p` can carry somebody on foot, props aside.
+    pub fn walkable(&self, p: Vec2) -> bool {
+        self.foothold(p, 0.3).distance_squared(p) < 1e-4
+    }
+
+    /// Closest ground to `p` for somebody on foot, `margin` meters away from any edge.
+    pub fn foothold(&self, p: Vec2, margin: f32) -> Vec2 {
+        if self.map_id == MapId::Carrier { crate::engine::mesh::carrier::footing(p, margin) } else { p }
     }
 
     /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.
@@ -623,30 +665,73 @@ impl World {
         let limit = self.arena_half_size - radius;
         pos.x = pos.x.clamp(-limit, limit);
         pos.y = pos.y.clamp(-limit, limit);
-        pos
+        self.foothold(pos, 0.3)
     }
 
-    /// 2D XZ slab raycast against tall bullet-blocking obstacles along the segment grid cells.
-    /// Returns the closest hit parameter `t` in `0.0..=1.0`.
-    pub fn raycast_obstacles(&self, a: Vec2, b: Vec2) -> Option<f32> {
-        let mut closest_t: Option<f32> = None;
-
-        self.collider_grid.for_each_in_aabb(a, b, |idx| {
+    /// Distance to the wall or ground that stops a bullet, if it is closer than `range`.
+    pub fn trace(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(f32, Surface)> {
+        let end = origin + dir * range;
+        let mut best = range;
+        let mut surface = None;
+        self.collider_grid.for_each_in_aabb(Vec2::new(origin.x, origin.z), Vec2::new(end.x, end.z), |idx| {
             let prop = &self.props[idx];
             if !prop.blocks_bullets {
                 return;
             }
-            let Some(aabb) = &prop.collider else {
-                return;
-            };
-            if let Some(t) = aabb.intersect_segment_xz(a, b) {
-                if closest_t.map_or(true, |best| t < best) {
-                    closest_t = Some(t);
+            if let Some(t) = prop.collider.as_ref().and_then(|c| c.enter_ray(origin, dir)) {
+                if t < best {
+                    best = t;
+                    surface = Some(Surface::Wall);
                 }
             }
         });
+        // Only a falling bullet, or one that starts low, can reach the ground.
+        let mut s = 0.0_f32;
+        while s < best {
+            s = (s + 1.0).min(best);
+            let p = origin + dir * s;
+            let under = terrain_height(p.x, p.z) - p.y;
+            if under > 0.0 {
+                let prev = origin + dir * (s - 1.0).max(0.0);
+                let over = (prev.y - terrain_height(prev.x, prev.z)).max(0.0);
+                best = (s - 1.0).max(0.0) + over / (over + under);
+                surface = Some(Surface::Ground);
+                break;
+            }
+        }
+        surface.map(|s| (best, s))
+    }
 
-        closest_t
+    /// Shows the containers closed (and the alarm off) or torn open.
+    pub fn set_breached(&mut self, breached: bool) {
+        self.alarm &= breached;
+        for &(closed, open) in &self.breaches {
+            self.props[closed].transform.scale = if breached { Vec3::ZERO } else { Vec3::ONE };
+            self.props[open].transform.scale = if breached { Vec3::ONE } else { Vec3::ZERO };
+        }
+    }
+
+    /// Warning light: a lamp whose beam sweeps around it.
+    fn render_beacon(&self, renderer: &mut Renderer, siren: &Siren, time: f32, lights: bool) {
+        let color = if siren.kind == SirenKind::Red { [1.0, 0.07, 0.04] } else { [1.0, 0.42, 0.05] };
+        let tint = |a: f32, k: f32| [color[0] * k, color[1] * k, color[2] * k, a];
+        let turn = Quat::from_rotation_y(time * 4.4 + siren.phase * std::f32::consts::TAU);
+        let mut part = |mesh, pos: Vec3, rot, size: Vec3, tint| {
+            let m = glam::Mat4::from_scale_rotation_translation(size, rot, pos);
+            renderer.submit(mesh, InstanceRaw::new(m, tint), pos, size.max_element() + 0.1);
+        };
+        let lit = if self.alarm { tint(3.4, 1.0) } else { tint(1.0, 0.35) };
+        part(MeshId::Cylinder, siren.pos, Quat::IDENTITY, Vec3::new(0.24, 0.26, 0.24), lit);
+        if self.alarm {
+            for s in [-1.0f32, 1.0] {
+                // Two short opposite beams
+                let dir = turn * Vec3::Z * s;
+                part(MeshId::Box, siren.pos + dir * 0.75, turn, Vec3::new(0.07, 0.10, 1.2), tint(1.9, 1.0));
+            }
+            if lights {
+                renderer.push_point_light(siren.pos + turn * Vec3::new(0.0, -0.4, 3.0), 13.0, color, 4.2);
+            }
+        }
     }
 
     /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed
@@ -658,13 +743,21 @@ impl World {
             MapId::AlienHive => MeshId::TerrainAlien,
             MapId::NeonCity => MeshId::TerrainCity,
             MapId::Blackstorm => MeshId::TerrainWaste,
+            MapId::Refinery => MeshId::TerrainRefinery,
+            MapId::Carrier => MeshId::Sea,
+            MapId::Antarctica => MeshId::TerrainIce,
+            MapId::Jungle => MeshId::TerrainJungle,
         };
         renderer.submit_uncullable(terrain, identity);
 
         let eye = renderer.camera_pos();
         let tree_lod = renderer.by_mode([26.0, 42.0]);
         let grass_dist = renderer.by_mode([34.0, 52.0]);
-        for prop in &self.props {
+        for (i, prop) in self.props.iter().enumerate() {
+            if self.roof_hidden && self.roof == Some(i) {
+                renderer.submit_static_shadow(prop.mesh, prop.instance, prop.center, prop.radius);
+                continue;
+            }
             // The dropship is drawn by the landing cinematic (it may still be airborne).
             if prop.dynamic || prop.mesh == MeshId::Dropship || prop.transform.scale == Vec3::ZERO {
                 continue;
@@ -699,11 +792,16 @@ impl World {
             renderer.submit(prop.mesh, inst, prop.center, prop.radius);
         }
 
-        for light in &self.spill_lights {
+        // The alarm cuts the lamps of the warehouse.
+        for light in self.spill_lights.iter().filter(|l| !(self.alarm && refinery::inside(Vec2::new(l.pos.x, l.pos.z)))) {
             renderer.push_point_light(light.pos, light.radius, light.color, light.intensity);
         }
 
-        for siren in &self.sirens {
+        for (i, siren) in self.sirens.iter().enumerate() {
+            if matches!(siren.kind, SirenKind::Red | SirenKind::Orange) {
+                self.render_beacon(renderer, siren, time, i % 3 != 2);
+                continue;
+            }
             let cycle = (time * 1.6 + siren.phase).fract();
             // Double strobe per half cycle: left lamp in the first half, right lamp in the second.
             let strobe = ((cycle * 2.0).fract() * 4.0).fract() < 0.55;
@@ -711,7 +809,7 @@ impl World {
             let right_on = cycle >= 0.5 && strobe;
             let (lc, rc) = match siren.kind {
                 SirenKind::Police => ([1.0, 0.05, 0.04], [0.08, 0.25, 1.0]),
-                SirenKind::Ambulance => ([1.0, 0.06, 0.04], [1.0, 0.92, 0.85]),
+                _ => ([1.0, 0.06, 0.04], [1.0, 0.92, 0.85]),
             };
             for (side, on, c) in [(-1.0_f32, left_on, lc), (1.0, right_on, rc)] {
                 let p = siren.pos + siren.rot * Vec3::new(side * 0.38, 0.0, 0.0);
@@ -730,6 +828,26 @@ impl World {
             }
         }
     }
+}
+
+/// Walks from all around the arena, as the hostiles do, to the first landing point.
+#[cfg(test)]
+fn assert_reachable(world: &World) {
+    let mut nav = crate::game::nav::Nav::new(world);
+    let goal = crate::game::insertion::Insertion::pads(world.map_id)[0];
+    for k in 0..32 {
+        let from = Vec2::from_angle(k as f32 * std::f32::consts::TAU / 32.0) * world.arena_half_size * 0.9;
+        let mut p = world.resolve_circle(from, 0.75);
+        for _ in 0..2600 {
+            p = world.resolve_circle(p + nav.steer(p, goal) * 0.1, 0.42);
+        }
+        assert!(p.distance(goal) < 2.0, "from {from}: stuck at {p}");
+    }
+}
+
+/// Cell size of a `SpatialGrid` that covers an arena, at least `min`.
+pub fn cell_for(arena_half_size: f32, min: f32) -> f32 {
+    min.max((arena_half_size + 4.0) * 2.0 / crate::engine::spatial::GRID_DIM as f32)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -13,7 +13,7 @@ struct SceneUniform {
     flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
-    map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched)
+    map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = radius of the planet
     light_count: vec4<f32>,  // x = active point lights
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
@@ -56,7 +56,8 @@ const MAT_CHITIN: u32 = 14u;
 const MAT_TWILL: u32 = 15u;
 // Self-lit: no texture layer, drawn through the emissive path.
 const MAT_GLOW: u32 = 18u;
-const MAT_LAST: f32 = 18.0;
+const MAT_WATER: u32 = 19u;
+const MAT_LAST: f32 = 19.0;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -208,6 +209,43 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}
+
+// Sea and rivers: four moving waves bend the normal, which mirrors the sky over a dark body.
+// Everything is per pixel, fog included, because the mesh is a coarse plane.
+fn water_color(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec3<f32> {
+    let to_cam = scene.camera_pos.xyz - p;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let t = scene.camera_pos.w;
+    let a = vec4<f32>(
+        dot(p.xz, vec2<f32>(0.21, 0.13)) + t * 0.9,
+        dot(p.xz, vec2<f32>(-0.17, 0.38)) + t * 1.3,
+        dot(p.xz, vec2<f32>(0.92, -0.55)) + t * 1.9,
+        dot(p.xz, vec2<f32>(0.61, 1.73)) + t * 2.6,
+    );
+    // The short waves fade first: they would shimmer in the distance.
+    let k = cos(a + sin(a.wzyx) * 0.8) * vec4<f32>(0.075, 0.075, 0.060, 0.045) * clamp(vec4<f32>(420.0, 260.0, 120.0, 70.0) / dist, vec4<f32>(0.0), vec4<f32>(1.0));
+    let slope = k.x * vec2<f32>(0.85, 0.52) + k.y * vec2<f32>(-0.41, 0.91) + k.z * vec2<f32>(0.86, -0.51) + k.w * vec2<f32>(0.33, 0.94);
+    let n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    let l = scene.sun_dir.xyz;
+    var r = reflect(-v, n);
+    r.y = abs(r.y);
+    let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    let f2 = f * f;
+    let fres = 0.03 + 0.80 * f2 * f2 * f;
+    let light = scene.sun_color.rgb * (max(l.y, 0.0) * shadow) + scene.sky_color.rgb * scene.sun_dir.w;
+    var col = mix(body * light * (0.85 + 2.2 * (k.x + k.y)), sky_env(r), fres);
+    let s = max(dot(r, l), 0.0);
+    let s4 = s * s * s * s;
+    let s32 = s4 * s4 * s4 * s4 * s4 * s4 * s4 * s4;
+    col = col + scene.sun_color.rgb * (s32 * s32 * s32 * s32 * 2.2 + s32 * 0.10) * shadow;
+    // Broken crests
+    let streak = 0.5 + 0.5 * sin(dot(p.xz, vec2<f32>(5.3, 2.1)) + a.z * 1.7) * sin(dot(p.xz, vec2<f32>(-1.9, 4.7)) - a.w);
+    let crest = smoothstep(0.165, 0.235, k.x + k.y + k.z + 0.5 * k.w) * streak;
+    col = mix(col, light * 0.8, crest * 0.5);
+    col = col + body * eval_point_lights(p, n);
+    return mix(col, scene.fog_color.rgb, fog_factor(dist));
 }
 
 // Diffuse-only wrapped point lights with a smooth window falloff (zero contribution at radius).

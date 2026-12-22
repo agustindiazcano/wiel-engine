@@ -12,9 +12,16 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 use glam::{Vec2, Vec3};
+use winit::event::MouseButton;
+use winit::keyboard::KeyCode;
 
+use crate::engine::audio::write_wav;
+use crate::game::allies::Role;
+use crate::game::drones::DroneKind;
+use crate::game::sound::bank::{self, Loop, Sfx};
 use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
 use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
+use crate::game::ballistics::Zone;
 use crate::game::soldier::Outfit;
 use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
@@ -23,7 +30,7 @@ use crate::game::Game;
 pub const HELP: &str = "\
 commands (one per line, '#' comments):
   help                         this list
-  map earth|lv426|city|blackstorm  switch map (lv426/blackstorm play a cinematic)
+  map earth|lv426|city|blackstorm|lv2|carrier|antarctica|jungle  switch map (lv426/blackstorm play a cinematic)
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
@@ -44,17 +51,26 @@ commands (one per line, '#' comments):
   omit PART..                  cost tests: leave out terrain grass props characters creatures sky pixels
   god on|off                   ignore player damage
   hud on|off                   show or hide the HUD (clean captures)
+  volume 0-100                 sound level (0 = mute)
+  soundcheck                   output level and mixing cost since the last call
+  dumpsounds DIR               write every synthesized sound as WAV
   freeze on|off                pause simulation (rendering continues)
   timescale F                  simulation speed multiplier
   fixeddt SECONDS|off          fixed simulation step (deterministic runs)
   tp X Z                       teleport the player
   gold N | weapon 1-5          economy / unlock + equip weapon
-  outfit marine|officer        player character model
+  outfit marine|officer|scientist|scientist2|worker   player character model
   models textured|procedural   soldier meshes: converted Rocketbox or built in code
   tpose on|off                 show the player unarmed in T-pose
   inspect on|off               show only the active weapon, 1.4 m above the player position
   yaw RADIANS                  turn the player (use with freeze on)
-  allies N                     hire N allied soldiers next to the player
+  look YAW PITCH               first-person view direction (radians)
+  aim N head|torso|legs        point the view or the cursor at live hostile N
+  sights on|off | fire on|off  hold the right / left mouse button
+  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m q e x z)
+  allies N [ROLE]              hire N soldiers: rifle|smg|gunner|medic, or one of each in turn
+  mouse X Y [left|right]       move the cursor (0..1) and hold a button
+  wound N | drone gun|missile | shop on|off   wound ally N, get a drone, open the shop
   lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
   select all|none | order X Z | follow   RTS squad commands
@@ -358,7 +374,11 @@ impl DebugConsole {
                 Some("lv426" | "alien" | "hive") => game.switch_map(MapId::AlienHive),
                 Some("city" | "neon") => game.switch_map(MapId::NeonCity),
                 Some("blackstorm" | "storm" | "matrix") => game.switch_map(MapId::Blackstorm),
-                _ => println!("[console] usage: map earth|lv426|city|blackstorm"),
+                Some("lv2" | "refinery") => game.switch_map(MapId::Refinery),
+                Some("jungle") => game.switch_map(MapId::Jungle),
+                Some("antarctica" | "ice") => game.switch_map(MapId::Antarctica),
+                Some("carrier" | "sea") => game.switch_map(MapId::Carrier),
+                _ => println!("[console] usage: map earth|lv426|city|blackstorm|lv2|carrier|antarctica|jungle"),
             },
             "gfx" => match parts.get(1).copied() {
                 Some("toaster") => game.menu.graphics_mode = GraphicsMode::Toaster,
@@ -372,7 +392,15 @@ impl DebugConsole {
                 _ => println!("[console] usage: tod day|sunset|night"),
             },
             "cam" => match parts.get(1).copied() {
+                Some("command") => {
+                    if !game.camera.is_command() {
+                        game.toggle_command();
+                    }
+                }
                 Some("tactical") => {
+                    if game.camera.is_command() {
+                        game.toggle_command();
+                    }
                     if game.camera.is_fps() {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
                     }
@@ -445,6 +473,30 @@ impl DebugConsole {
                     rounds: rounds as usize,
                 });
                 return true;
+            }
+            "volume" => {
+                let v = num(1).unwrap_or(70.0).clamp(0.0, 100.0);
+                game.menu.volume = (v / 10.0).round() as u8;
+                game.menu.muted = v <= 0.0;
+            }
+            "soundcheck" => {
+                let (peak, load) = game.sound.audio.meter();
+                println!("[console] sound peak={peak:.3} mix_load={:.2}%", load * 100.0);
+            }
+            "dumpsounds" => {
+                let Some(dir) = parts.get(1).map(std::path::Path::new) else {
+                    println!("[console] usage: dumpsounds DIR");
+                    return false;
+                };
+                let bank = bank::build();
+                let shots = bank.shots.iter().zip(Sfx::ALL).map(|(v, s)| (format!("{s:?}"), v));
+                let loops = bank.loops.iter().zip(Loop::ALL).map(|(v, l)| (format!("Loop{l:?}"), v));
+                let result = std::fs::create_dir_all(dir)
+                    .and_then(|_| shots.chain(loops).try_for_each(|(name, v)| write_wav(&dir.join(name + ".wav"), v)));
+                match result {
+                    Ok(()) => println!("[console] sounds written to {}", dir.display()),
+                    Err(e) => println!("[console] cannot write sounds: {e}"),
+                }
             }
             "omit" => {
                 let bit = |name: &&str| SKIP_NAMES.iter().position(|n| n == name).map_or(0, |i| 1 << i);
@@ -523,7 +575,10 @@ impl DebugConsole {
             "outfit" => match parts.get(1).copied() {
                 Some("marine") => game.player.outfit = Outfit::Marine,
                 Some("officer") => game.player.outfit = Outfit::Officer,
-                _ => println!("[console] usage: outfit marine|officer"),
+                Some("scientist") => game.player.outfit = Outfit::ScientistM,
+                Some("scientist2") => game.player.outfit = Outfit::ScientistF,
+                Some("worker") => game.player.outfit = Outfit::Worker,
+                _ => println!("[console] usage: outfit marine|officer|scientist|scientist2|worker"),
             },
             "models" => match parts.get(1).copied() {
                 Some("textured") => renderer.procedural_soldiers = false,
@@ -532,12 +587,57 @@ impl DebugConsole {
             },
             "tpose" => game.player.bind_pose = on(1),
             "inspect" => game.player.inspect_weapon = on(1),
-            "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
-            "allies" => {
-                for _ in 0..num(1).unwrap_or(1.0) as u32 {
-                    game.allies.spawn_near(game.player.position, &game.world);
+            "sights" => game.input.right_down = on(1),
+            "fire" => game.input.left_down = on(1),
+            "key" => {
+                if let Some(code) = parts.get(1).copied().and_then(key_code) {
+                    game.input.handle_key(code, on(2));
                 }
             }
+            "look" => {
+                game.camera.fps_yaw = num(1).unwrap_or(0.0);
+                game.camera.fps_pitch = num(2).unwrap_or(0.0);
+            }
+            "aim" => {
+                let zone = match parts.get(2).copied() {
+                    Some("head") => Zone::Head,
+                    Some("legs") => Zone::Legs,
+                    _ => Zone::Torso,
+                };
+                if !game.aim_at(num(1).unwrap_or(0.0) as usize, zone) {
+                    println!("[console] no such hostile");
+                }
+            }
+            "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
+            "allies" => {
+                let role = match parts.get(2).copied() {
+                    Some("rifle") => Some(Role::Rifleman),
+                    Some("smg") => Some(Role::Smg),
+                    Some("gunner") => Some(Role::Gunner),
+                    Some("medic") => Some(Role::Medic),
+                    _ => None,
+                };
+                for _ in 0..num(1).unwrap_or(1.0) as u32 {
+                    game.allies.spawn_near(role.unwrap_or(Role::ALL[game.allies.allies.len() % 4]), game.player.position, &game.world);
+                }
+            }
+            "mouse" => {
+                // Cursor in 0..1 of the screen, and which button is held.
+                if let (Some(x), Some(y)) = (num(1), num(2)) {
+                    let size = game.screen_size();
+                    game.input.handle_cursor_moved(x * size.x, y * size.y);
+                }
+                let held = parts.get(3).copied();
+                game.input.handle_mouse_button(MouseButton::Left, held == Some("left"));
+                game.input.handle_mouse_button(MouseButton::Right, held == Some("right"));
+            }
+            "wound" => {
+                game.allies.hurt(num(1).unwrap_or(0.0) as usize, 1e4);
+            }
+            "drone" => {
+                game.spawn_drone(if parts.get(1).copied() == Some("missile") { DroneKind::Missile } else { DroneKind::Gun });
+            }
+            "shop" => game.shop.open = parts.get(1).copied() != Some("off"),
             "lineup" => game.zombies.lineup(game.player.position),
             "spawn" => {
                 let n = num(1).unwrap_or(5.0) as u32;
@@ -560,6 +660,29 @@ impl DebugConsole {
         }
         false
     }
+}
+
+fn key_code(name: &str) -> Option<KeyCode> {
+    Some(match name {
+        "w" => KeyCode::KeyW,
+        "a" => KeyCode::KeyA,
+        "s" => KeyCode::KeyS,
+        "d" => KeyCode::KeyD,
+        "c" => KeyCode::KeyC,
+        "v" => KeyCode::KeyV,
+        "g" => KeyCode::KeyG,
+        "h" => KeyCode::KeyH,
+        "f" => KeyCode::KeyF,
+        "m" => KeyCode::KeyM,
+        "q" => KeyCode::KeyQ,
+        "e" => KeyCode::KeyE,
+        "x" => KeyCode::KeyX,
+        "z" => KeyCode::KeyZ,
+        "space" => KeyCode::Space,
+        "shift" => KeyCode::ShiftLeft,
+        "ctrl" => KeyCode::ControlLeft,
+        _ => return None,
+    })
 }
 
 /// Console name of a map prop (`cam prop NAME N`) to its mesh.
