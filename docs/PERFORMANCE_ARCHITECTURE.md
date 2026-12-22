@@ -29,7 +29,8 @@ clustering produced weak LODs that were chosen by distance instead of by visible
 
 ### Shadows
 6. **Cached static shadow map.** Static casters are drawn only when the light matrix changes. The light
-   matrix moves in 4 m steps. Each frame copies the cache and draws only the moving casters.
+   matrix moves in 4 m steps. Each frame starts from the cache and draws only the moving casters. A fullscreen
+   draw restores it (`shadow_restore.wgsl`): a texture copy took 0.4 to 0.5 ms on a UHD 620.
 7. **Caster culling.** A moving caster is skipped when its shadow volume cannot reach the view frustum.
 8. **`Depth16Unorm`** shadow map: half the bandwidth, about 2 mm of depth resolution.
 
@@ -84,7 +85,17 @@ Measured on an Intel UHD 620 at 1920x1009: EARTH at night, 18 allies firing, 60 
 - **Isolated 200 ms GPU stalls** showed up in bursts in some runs, in every mode and even with nothing moving, and
   were absent from 100 s of later runs. They do not follow scene content. The cause was not identified.
 
-Tried without a measurable gain, so not kept: DX12 instead of Vulkan, a present queue of 1, and shader modules
+- **One frame ahead of the GPU** (`Renderer::acquire`). The driver used to queue frames, block the loop and release
+  several at once. The loop now waits for the previous submission and takes the next image right after presenting, so
+  input that arrives during the wait reaches the next frame. PHOTOREAL when GPU bound, alternated in one run: p99
+  40-42 to 24-26 ms, frame jitter 16-20 to 1.7 ms, same FPS.
+- **Fewer interruptions.** Changing the window title blocked the loop for 2 ms, four times per second; now once. The
+  loop thread has a higher priority (`os.rs`).
+- **PHOTOREAL starts at 60 FPS and drops within seconds** on a frozen scene, as the GPU clock falls (main pass 10 to
+  17 ms). Most likely the sustained power limit of the laptop.
+
+Tried without a measurable gain, so not kept: cheaper normals and a material table in the vertex stage, early exits for
+full fog, shadow filtering and shadowed sun light, a separate submission for the offscreen passes, DX12 instead of Vulkan, a present queue of 1, and shader modules
 without wgpu's runtime checks.
 
 ## Compared with Three.js

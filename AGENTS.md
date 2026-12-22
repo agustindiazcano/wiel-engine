@@ -20,6 +20,7 @@ src/
 │   ├── math.rs              # Transform, Aabb, Ray, Frustum (wgpu clip-space [0,1])
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
 │   ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
+│   ├── os.rs                # Prioridad del hilo del loop (Windows)
 │   ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
 │   ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
 │   ├── input.rs             # Estado de teclado y mouse
@@ -42,6 +43,7 @@ src/
 │       ├── fs_toaster.wgsl  # 1 fetch de textura + PCF 3x3 (early-out) + hemisférica + niebla + ACES
 │       ├── fs_photoreal.wgsl# PBR GGX + POM + PCF Poisson 25 (early-out)
 │       ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
+│       ├── shadow_restore.wgsl # Arranca el mapa de sombras desde la caché estática
 │       ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/

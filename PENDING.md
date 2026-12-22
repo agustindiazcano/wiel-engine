@@ -30,11 +30,12 @@
 - [x] **Integración de todas las ramas** (PR #1 a #6 y benchmarks): base glTF/texturada; de `art/industrial-horror` entraron mapas, bestias, luces y modo headless, no sus modelos de patrulla, armas y enemigos.
 - [x] **Medición en la UHD 620** de los cuatro mapas con 300 hostiles (`sandbox/bench.txt`, `sandbox/bench_new_maps.txt`); tabla en `LASTCONTEXT.md`.
 - [x] **Ritmo de frames**: paso de simulación estable (`frame_clock.rs`), BRDF única para linterna y fogonazo, e instrumentación de GPU por pase.
+- [x] **Entrega pareja de cuadros**: la CPU va como máximo un cuadro por delante de la GPU y toma la imagen antes de leer la entrada (`Renderer::acquire`), título de la ventana una vez por segundo, prioridad del hilo (`os.rs`). PHOTOREAL limitado por GPU: p99 de ~41 a ~24 ms con los mismos FPS.
+- [x] **Copia del mapa de sombras**: medida (0,4 a 0,5 ms) y reemplazada por un dibujo (`shadow_restore.wgsl`), con imagen idéntica.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
-- [ ] 🔴 **PHOTOREAL a 60 FPS en 1080p**: necesita ~20 ms de GPU y hay 16,7 (UHD 620, 18 aliados). Candidatos sin pérdida visual: vértices de props (~2 ms), copia del mapa de sombras, `f16` en shaders (requiere actualizar `wgpu`).
-- [ ] 🔴 **Entrega despareja de frames sin VSync**: con la misma imagen, p99 de 43 ms contra 24 ms de Three.js en Chrome (`bench/realmap`). Comparar la presentación Vulkan con la de Chrome.
+- [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`; la imagen no sería idéntica bit a bit).
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron después; si vuelven, correr `bench` con `--gpu-timing` y mirar qué otro programa usa la GPU.
 - [ ] 🟢 **Decidir los parches** de los texturados: bandera de EE.UU. en el marine y `S.W.A.T.` en el oficial.
 - [ ] 🟢 **Ciudad con hora del día**: NEON SQUARE fuerza `NIGHT`; los presets `DAY`/`SUNSET` existen pero no se ajustaron visualmente.
@@ -43,4 +44,4 @@
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
 - [ ] 🟢 **Limpieza de warnings** (`dead_code` / re-exports en `src/engine/mod.rs`, `HumanoidLimb` legado).
 - [ ] 🟢 **Fase 3.3**: paralelizar el bucle SoA de zombies para >2.000 entidades.
-- [ ] ⚪ **Audio procedural / SFX**.
+- [ ] ⚪ **Audio procedural / SFX**: plan propuesto el 2026-12-22, falta el OK del autor. El juego todavía no tiene explosiones que sonorizar.
