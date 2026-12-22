@@ -32,6 +32,9 @@ struct AppState {
     console: DebugConsole,
 }
 
+/// Seconds between title updates. Each one blocks the frame loop for about 2 ms.
+const TITLE_PERIOD: f32 = 1.0;
+
 #[derive(Default)]
 struct App {
     state: Option<AppState>,
@@ -197,7 +200,7 @@ impl ApplicationHandler for App {
                 state.frame_time_acc += dt;
                 state.frame_count += 1;
 
-                if state.title_timer >= 0.25 {
+                if state.title_timer >= TITLE_PERIOD {
                     let avg_dt = (state.frame_time_acc / state.frame_count.max(1) as f32).max(1e-5);
                     let fps = (1.0 / avg_dt).round() as u32;
                     let ms = avg_dt * 1000.0;
@@ -279,6 +282,7 @@ fn main() {
     if std::env::args().any(|a| a == "--headless") {
         return run_headless();
     }
+    engine::os::prioritize_frame_loop();
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();
