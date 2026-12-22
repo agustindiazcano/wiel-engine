@@ -5,6 +5,7 @@ pub mod cinematic;
 pub mod console;
 pub mod effects;
 pub mod menu;
+pub mod nav;
 pub mod player;
 pub mod shop;
 pub mod soldier;
