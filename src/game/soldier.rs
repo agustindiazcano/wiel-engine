@@ -3,6 +3,7 @@
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
+use crate::engine::characters::{CharacterId, Frame, BONES};
 use crate::engine::mesh::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
@@ -11,8 +12,8 @@ use crate::game::weapons::WeaponKind;
 const HIP_HEIGHT: f32 = THIGH + SHIN + BOOT;
 /// Bladed stance: the support (left, +X) shoulder leads.
 const TORSO_YAW: f32 = -0.42;
-const SHOULDER: Vec3 = Vec3::new(0.200, 0.435, -0.005);
-const NECK: Vec3 = Vec3::new(0.0, 0.565, 0.010);
+/// Joint offsets of the procedural soldier; textured characters bring their own.
+const FRAME: Frame = Frame { shoulder: Vec3::new(0.200, 0.435, -0.005), neck: Vec3::new(0.0, 0.565, 0.010) };
 const CULL_RADIUS: f32 = 1.35;
 
 /// Which set of body meshes a soldier wears. All outfits share one skeleton.
@@ -24,6 +25,14 @@ pub enum Outfit {
 }
 
 impl Outfit {
+    /// Textured model of this outfit.
+    fn character(self) -> CharacterId {
+        match self {
+            Self::Marine => CharacterId::Marine,
+            Self::Officer => CharacterId::Officer,
+        }
+    }
+
     /// Body, face and helmet.
     fn torso(self) -> [MeshId; 3] {
         match self {
@@ -123,25 +132,27 @@ fn limb(origin: Vec3, dir: Vec3, face: Vec3) -> Mat4 {
 }
 
 /// Upper arm and forearm matrices reaching from `shoulder` to a palm contact point.
-/// `palm` is the direction the palm presses toward.
-fn arm(shoulder: Vec3, contact: Vec3, palm: Vec3, pole: Vec3) -> [Mat4; 2] {
+/// `palm` is the direction the palm presses toward. The third matrix is the forearm before its
+/// wrist twist, aligned with the elbow hinge.
+fn arm(shoulder: Vec3, contact: Vec3, palm: Vec3, pole: Vec3) -> [Mat4; 3] {
     let (elbow, hand) = solve_two_bone(shoulder, contact - palm * 0.030, UPPER_ARM, FOREARM + PALM, pole);
-    [limb(shoulder, elbow - shoulder, pole), limb(elbow, hand - elbow, palm)]
+    [limb(shoulder, elbow - shoulder, pole), limb(elbow, hand - elbow, palm), limb(elbow, hand - elbow, pole)]
 }
 
-/// Both arms gripping a weapon: `[right upper, right fore, left upper, left fore]`.
-fn arms(weapon_mat: &Mat4, weapon: WeaponKind, reload: f32, right_shoulder: Vec3, left_shoulder: Vec3) -> [Mat4; 4] {
+/// Both arms gripping a weapon: `[right upper, right fore, left upper, left fore]`, plus the
+/// right and left elbow hinges.
+fn arms(weapon_mat: &Mat4, weapon: WeaponKind, reload: f32, right_shoulder: Vec3, left_shoulder: Vec3) -> ([Mat4; 4], [Mat4; 2]) {
     let at = |p: Vec3| weapon_mat.transform_point3(p);
     let dir = |d: Vec3| weapon_mat.transform_vector3(d).normalize_or(d);
     // Right palm presses the grip from -X; the left cups the handguard from below.
-    let [ru, rf] = arm(right_shoulder, at(Vec3::new(-0.012, -0.040, -0.026)), dir(Vec3::X), dir(Vec3::new(-0.75, -1.0, -0.15)));
+    let [ru, rf, rh] = arm(right_shoulder, at(Vec3::new(-0.012, -0.040, -0.026)), dir(Vec3::X), dir(Vec3::new(-0.75, -1.0, -0.15)));
     let hold = Vec3::from_array(weapon.support_local());
     let mag = Vec3::new(0.0, -0.13, 0.09);
     // While reloading the support hand travels to the magazine and back.
     let k = (reload * std::f32::consts::PI).sin().max(0.0).powf(0.6);
     let palm = if weapon == WeaponKind::Pistol { Vec3::new(-1.0, 0.25, 0.0) } else { Vec3::new(-0.35, 1.0, 0.0) };
-    let [lu, lf] = arm(left_shoulder, at(hold.lerp(mag, k)), dir(palm.normalize()), dir(Vec3::new(0.70, -1.0, 0.0)));
-    [ru, rf, lu, lf]
+    let [lu, lf, lh] = arm(left_shoulder, at(hold.lerp(mag, k)), dir(palm.normalize()), dir(Vec3::new(0.70, -1.0, 0.0)));
+    ([ru, rf, lu, lf], [rh, lh])
 }
 
 /// Leg chain for one side: returns thigh and shin matrices (hip-space) and the lowest sole height.
@@ -158,9 +169,20 @@ pub struct Skeleton {
     head: Mat4,
     legs: [Mat4; 4],
     arms: [Mat4; 4],
+    /// Pelvis, which follows the legs instead of the torso.
+    pelvis: Mat4,
+    hinges: [Mat4; 2],
 }
 
-pub fn pose(p: &SoldierPose) -> Skeleton {
+impl Skeleton {
+    /// Matrices in the order of `characters::Bone`.
+    fn palette(&self) -> [Mat4; BONES] {
+        let ([ru, rf, lu, lf], [rh, lh], [lt, ls, rt, rs]) = (self.arms, self.hinges, self.legs);
+        [self.body, self.head, self.pelvis, ru, rh, rf, lu, lh, lf, lt, ls, rt, rs]
+    }
+}
+
+pub fn pose(p: &SoldierPose, frame: &Frame) -> Skeleton {
     let alive = 1.0 - p.death;
     let stride = p.stride * alive;
     let root = Mat4::from_rotation_translation(
@@ -191,7 +213,7 @@ pub fn pose(p: &SoldierPose) -> Skeleton {
     let lean = p.lean + 0.07;
     let sway = phase.sin() * 0.05 * stride;
     let body = hips * Mat4::from_rotation_y(TORSO_YAW + sway) * Mat4::from_rotation_x(lean * 0.9);
-    let neck = body.transform_point3(NECK);
+    let neck = body.transform_point3(frame.neck);
     let long_gun = p.weapon != WeaponKind::Pistol;
     let head_rot = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(-p.death * std::f32::consts::FRAC_PI_2 + 0.06 + p.lean * 0.3) * Quat::from_rotation_z(if long_gun { 0.10 } else { 0.0 });
     let head = Mat4::from_rotation_translation(head_rot, neck);
@@ -200,9 +222,9 @@ pub fn pose(p: &SoldierPose) -> Skeleton {
     let fall = p.death * 0.35;
     let grip = grip_local(p.weapon) + Vec3::new(0.0, drop * 0.85 - p.lean * 0.10 - k * 0.06 - fall, p.lean * 0.38 - p.recoil * 0.055 - fall * 0.2);
     let weapon = root * Mat4::from_translation(grip) * Mat4::from_rotation_x(-p.recoil * 0.035 - k * 0.38 + p.death * 0.7) * Mat4::from_rotation_z(k * 0.30);
-    let shoulder = |s: f32| body.transform_point3(Vec3::new(s * SHOULDER.x, SHOULDER.y, SHOULDER.z));
-    let arms = arms(&weapon, p.weapon, p.reload, shoulder(-1.0), shoulder(1.0));
-    Skeleton { weapon, body, head, legs: [hips * lt, hips * ls, hips * rt, hips * rs], arms }
+    let shoulder = |s: f32| body.transform_point3(Vec3::new(s * frame.shoulder.x, frame.shoulder.y, frame.shoulder.z));
+    let (arms, hinges) = arms(&weapon, p.weapon, p.reload, shoulder(-1.0), shoulder(1.0));
+    Skeleton { weapon, body, head, legs: [hips * lt, hips * ls, hips * rt, hips * rs], arms, pelvis: hips * Mat4::from_rotation_y(hip_yaw), hinges }
 }
 
 /// Unarmed T-pose for model inspection: legs straight, arms along X, palms down.
@@ -213,15 +235,20 @@ fn bind_pose(ground: Vec3, yaw: f32) -> (Mat4, Mat4, [Mat4; 4], [Mat4; 4]) {
     let (lt, ls, _) = leg(1.0, 0.0, 0.0, 0.0);
     let (rt, rs, _) = leg(-1.0, 0.0, 0.0, 0.0);
     let arm = |s: f32| {
-        let shoulder = Vec3::new(s * SHOULDER.x, SHOULDER.y, SHOULDER.z);
+        let shoulder = Vec3::new(s * FRAME.shoulder.x, FRAME.shoulder.y, FRAME.shoulder.z);
         let dir = Vec3::X * s;
         [hips * limb(shoulder, dir, Vec3::new(0.0, 0.86, -0.50)), hips * limb(shoulder + dir * UPPER_ARM, dir, Vec3::NEG_Y)]
     };
     let ([ru, rf], [lu, lf]) = (arm(-1.0), arm(1.0));
-    (hips, hips * Mat4::from_translation(NECK), [hips * lt, hips * ls, hips * rt, hips * rs], [ru, rf, lu, lf])
+    (hips, hips * Mat4::from_translation(FRAME.neck), [hips * lt, hips * ls, hips * rt, hips * rs], [ru, rf, lu, lf])
 }
 
 pub fn submit_bind_pose(renderer: &mut Renderer, ground: Vec3, yaw: f32, outfit: Outfit, tint: [f32; 4]) {
+    let id = outfit.character();
+    if let Some(bones) = renderer.character_bind_pose(id) {
+        let root = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), ground);
+        return renderer.submit_character(id, &bones.map(|b| root * b), tint, ground + Vec3::new(0.0, 0.9, 0.0), CULL_RADIUS);
+    }
     let (body, head, legs, arms) = bind_pose(ground, yaw);
     let center = ground + Vec3::new(0.0, 0.9, 0.0);
     let meshes = outfit.torso().into_iter().chain(outfit.legs()).chain(outfit.bind_arms());
@@ -232,8 +259,16 @@ pub fn submit_bind_pose(renderer: &mut Renderer, ground: Vec3, yaw: f32, outfit:
 
 /// Poses and submits a full third-person soldier. Returns the weapon matrix for muzzle effects.
 pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
-    let s = pose(p);
+    let id = p.outfit.character();
+    let textured = renderer.character_frame(id);
+    let s = pose(p, &textured.unwrap_or(FRAME));
     let center = p.ground + Vec3::new(0.0, 0.9, 0.0);
+    if textured.is_some() {
+        renderer.submit_character(id, &s.palette(), p.tint, center, CULL_RADIUS);
+        let instance = InstanceRaw { model: s.weapon.to_cols_array_2d(), color: p.tint };
+        renderer.submit(p.outfit.weapon(p.weapon), instance, center, CULL_RADIUS);
+        return s.weapon;
+    }
     let mut part = |mesh: MeshId, model: Mat4| {
         renderer.submit(mesh, InstanceRaw { model: model.to_cols_array_2d(), color: p.tint }, center, CULL_RADIUS);
     };
@@ -253,8 +288,16 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
 /// First-person arms and weapon. `view` maps (-right, up, forward) eye space to world space and
 /// `weapon_local` places the weapon in that same space.
 pub fn submit_viewmodel(renderer: &mut Renderer, view: Mat4, weapon_local: Mat4, weapon: WeaponKind, reload: f32, outfit: Outfit, tint: [f32; 4]) -> Mat4 {
-    let arms = arms(&weapon_local, weapon, reload, Vec3::new(-0.23, -0.34, 0.02), Vec3::new(0.13, -0.40, 0.14));
-    for (mesh, m) in outfit.arms().into_iter().zip(arms) {
+    let (arms, hinges) = arms(&weapon_local, weapon, reload, Vec3::new(-0.23, -0.34, 0.02), Vec3::new(0.13, -0.40, 0.14));
+    let id = outfit.character();
+    let textured = renderer.character_frame(id).is_some();
+    if textured {
+        // Only arm triangles are drawn, so the torso bones can stay at the origin.
+        let still = Mat4::IDENTITY;
+        let s = Skeleton { weapon: still, body: still, head: still, legs: [still; 4], arms, pelvis: still, hinges };
+        renderer.submit_character_arms(id, &s.palette().map(|m| view * m), tint);
+    }
+    for (mesh, m) in outfit.arms().into_iter().zip(arms).filter(|_| !textured) {
         renderer.submit_uncullable(mesh, InstanceRaw { model: (view * m).to_cols_array_2d(), color: tint });
     }
     let world = view * weapon_local;
@@ -288,7 +331,7 @@ mod tests {
     #[test]
     fn hands_reach_every_weapon() {
         for w in WeaponKind::ALL {
-            let s = pose(&test_pose(w, 0.0, 0.0));
+            let s = pose(&test_pose(w, 0.0, 0.0), &FRAME);
             let palm = |m: Mat4| m.transform_point3(Vec3::new(0.0, -(FOREARM + PALM), 0.030));
             let left = s.weapon.transform_point3(Vec3::from_array(w.support_local()));
             let right = s.weapon.transform_point3(Vec3::new(-0.012, -0.040, -0.026));
@@ -306,8 +349,8 @@ mod tests {
         assert!(sole.y.abs() < 0.01, "sole at {}", sole.y);
         for (fore, side) in [(arms[1], -1.0), (arms[3], 1.0)] {
             let palm = fore.transform_point3(Vec3::new(0.0, -(FOREARM + PALM), 0.0));
-            let reach = side * (SHOULDER.x + UPPER_ARM + FOREARM + PALM);
-            assert!(palm.distance(Vec3::new(reach, HIP_HEIGHT + SHOULDER.y, SHOULDER.z)) < 1e-3);
+            let reach = side * (FRAME.shoulder.x + UPPER_ARM + FOREARM + PALM);
+            assert!(palm.distance(Vec3::new(reach, HIP_HEIGHT + FRAME.shoulder.y, FRAME.shoulder.z)) < 1e-3);
         }
         assert!(legs.iter().chain(&arms).all(|m| m.determinant() > 0.99));
     }
@@ -316,7 +359,7 @@ mod tests {
     fn feet_stay_on_the_ground_through_the_gait() {
         for stride in [0.0f32, 0.5, 1.0, 1.35] {
             for i in 0..32 {
-                let s = pose(&test_pose(WeaponKind::AssaultRifle, stride, i as f32 * 0.2));
+                let s = pose(&test_pose(WeaponKind::AssaultRifle, stride, i as f32 * 0.2), &FRAME);
                 let sole = |m: Mat4| [-0.07f32, 0.16].map(|z| m.transform_point3(Vec3::new(0.0, -(SHIN + BOOT), z)).y).into_iter().fold(f32::MAX, f32::min);
                 let low = sole(s.legs[1]).min(sole(s.legs[3]));
                 assert!(low.abs() < 0.02, "stride {stride} step {i}: sole at {low}");
@@ -327,7 +370,7 @@ mod tests {
     #[test]
     fn muzzle_matches_idle_weapon_matrix() {
         for w in WeaponKind::ALL {
-            let s = pose(&test_pose(w, 0.0, 0.0));
+            let s = pose(&test_pose(w, 0.0, 0.0), &FRAME);
             let [y, z] = w.muzzle_local();
             assert!(s.weapon.transform_point3(Vec3::new(0.0, y, z)).distance(muzzle_world(Vec3::ZERO, 0.0, w)) < 0.08);
         }

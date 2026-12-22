@@ -4,6 +4,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
+use crate::engine::characters::{CharacterId, Characters, Frame, Targets, BONES};
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::mesh::{cluster_indices, CHUNKS, CHUNK_QUADS, TERRAIN_SIZE};
@@ -24,6 +25,8 @@ const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_CREATURE_CAPACITY: usize = 512;
 /// Beyond this distance creatures switch to their low-poly mesh (TOASTER, PHOTOREAL).
 const CREATURE_LOD_DIST: [f32; 2] = [15.0, 24.0];
+/// Textured characters (TOASTER, PHOTOREAL): distances where the 35% and the 10% mesh take over.
+const CHARACTER_LOD_DIST: [[f32; 2]; 2] = [[6.0, 18.0], [14.0, 55.0]];
 /// Same switch for static props, plus their radius (large props change later).
 const PROP_LOD_DIST: [f32; 2] = [20.0, 34.0];
 /// Clustering cells in meters: far main-pass meshes, and shadow casters (one shadow texel = 8 cm).
@@ -383,6 +386,9 @@ pub struct Renderer {
     // GPU-animated creatures
     zombies: CreatureBatch,
     xenos: CreatureBatch,
+    characters: Option<Characters>,
+    /// Console switch that forces the procedural soldiers.
+    pub procedural_soldiers: bool,
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -420,7 +426,8 @@ impl Renderer {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("toaster_engine_device"),
-                    required_features: wgpu::Features::empty(),
+                    // Textured characters need BC; without it soldiers use the procedural models.
+                    required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
@@ -855,6 +862,11 @@ impl Renderer {
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
         let zombies = CreatureBatch::new(&device, "zombie_instances", MeshId::ZombieUnified, MeshId::ZombieLod);
         let xenos = CreatureBatch::new(&device, "xeno_instances", MeshId::XenomorphUnified, MeshId::XenomorphLod);
+        let characters = Characters::new(
+            &device,
+            &queue,
+            &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, surface: surface_format, hdr: HDR_FORMAT },
+        );
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
@@ -895,6 +907,8 @@ impl Renderer {
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             zombies,
             xenos,
+            characters,
+            procedural_soldiers: false,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
@@ -952,6 +966,9 @@ impl Renderer {
         }
         self.zombies.clear();
         self.xenos.clear();
+        if let Some(c) = &mut self.characters {
+            c.clear();
+        }
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
@@ -1064,6 +1081,32 @@ impl Renderer {
         }
     }
 
+    /// Joint offsets of a textured character, or `None` when the procedural soldier must be used.
+    pub fn character_frame(&self, id: CharacterId) -> Option<Frame> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.frame(id))
+    }
+
+    /// Joints of the T-pose stored with a textured character.
+    pub fn character_bind_pose(&self, id: CharacterId) -> Option<[Mat4; BONES]> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.bind_pose(id))
+    }
+
+    pub fn submit_character(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        let (visible, _, shadow) = self.classify_creature(center, radius);
+        let distance = center.distance(self.camera_pos);
+        let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
+        if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
+            c.push(id, bones, tint, visible.then_some(lod), shadow, false);
+        }
+    }
+
+    /// First-person arms: only the arm triangles, never culled, without a shadow.
+    pub fn submit_character_arms(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4]) {
+        if let Some(c) = &mut self.characters {
+            c.push(id, bones, tint, Some(0), false, true);
+        }
+    }
+
     pub fn submit_zombie(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
         let (visible, near, shadow) = self.classify_creature(center, radius);
         push_creature(&mut self.zombies, inst, visible, near, shadow);
@@ -1169,6 +1212,10 @@ impl Renderer {
 
         self.zombies.upload(&self.device, &self.queue);
         self.xenos.upload(&self.device, &self.queue);
+        if let Some(c) = &mut self.characters {
+            c.upload(&self.device, &self.queue);
+        }
+        let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let zombie_main_count = self.zombies.visible();
         let xeno_main_count = self.xenos.visible();
 
@@ -1235,6 +1282,11 @@ impl Renderer {
 
             draw_calls += self.zombies.draw_shadow(&mut shadow_pass, &self.meshes, &self.zombie_shadow_pipeline);
             draw_calls += self.xenos.draw_shadow(&mut shadow_pass, &self.meshes, &self.xeno_shadow_pipeline);
+            if let Some(c) = &self.characters {
+                let (calls, tris) = c.draw_shadow(&mut shadow_pass);
+                draw_calls += calls;
+                triangles += tris;
+            }
         }
 
         // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
@@ -1274,6 +1326,11 @@ impl Renderer {
             main_pass.set_bind_group(0, &self.scene_bind_group, &[]);
             draw_calls += self.zombies.draw(&mut main_pass, &self.meshes, &pipes.zombie);
             draw_calls += self.xenos.draw(&mut main_pass, &self.meshes, &pipes.xeno);
+            if let Some(c) = &self.characters {
+                let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
+            }
             // Front-to-back friendly order: animated creatures, then props, terrain LAST.
             // The terrain covers most of the screen; drawing it after everything else lets
             // early-Z reject every ground pixel hidden under props/creatures (no double shading).
@@ -1440,7 +1497,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances as u32 + zombie_main_count + xeno_main_count,
+            total_instances: main_instances as u32 + zombie_main_count + xeno_main_count + character_count,
             culled_instances: self.culled_count,
             triangles,
         })

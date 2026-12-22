@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod characters;
 pub mod font;
 pub mod input;
 pub mod math;

@@ -44,6 +44,7 @@ commands (one per line, '#' comments):
   tp X Z                       teleport the player
   gold N | weapon 1-5          economy / unlock + equip weapon
   outfit marine|officer        player character model
+  models textured|procedural   soldier meshes: converted Rocketbox or built in code
   tpose on|off                 show the player unarmed in T-pose
   inspect on|off               show only the active weapon, 1.4 m above the player position
   yaw RADIANS                  turn the player (use with freeze on)
@@ -362,6 +363,11 @@ impl DebugConsole {
                 Some("marine") => game.player.outfit = Outfit::Marine,
                 Some("officer") => game.player.outfit = Outfit::Officer,
                 _ => println!("[console] usage: outfit marine|officer"),
+            },
+            "models" => match parts.get(1).copied() {
+                Some("textured") => renderer.procedural_soldiers = false,
+                Some("procedural") => renderer.procedural_soldiers = true,
+                _ => println!("[console] usage: models textured|procedural"),
             },
             "tpose" => game.player.bind_pose = on(1),
             "inspect" => game.player.inspect_weapon = on(1),
