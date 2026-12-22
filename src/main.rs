@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, Size};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
@@ -43,7 +43,7 @@ impl ApplicationHandler for App {
 
         let attrs = Window::default_attributes()
             .with_title("Toaster Engine 3D — Men of War Zombie Prototype")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_inner_size(engine::arg_size().map_or(Size::from(LogicalSize::new(1280.0, 720.0)), Size::from))
             .with_resizable(true);
 
         let window = Arc::new(
@@ -141,7 +141,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-                let dt = (now - state.last_frame).as_secs_f32().clamp(0.0001, 0.1);
+                let raw = (now - state.last_frame).as_secs_f32();
+                let dt = raw.clamp(0.0001, 0.1);
                 state.last_frame = now;
 
                 let (sw, sh) = state.renderer.size();
@@ -180,8 +181,7 @@ impl ApplicationHandler for App {
                 let t_render = Instant::now();
                 let render_result = state.game.render(&mut state.renderer);
                 let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
-                let gpu_wait_ms = state.renderer.last_acquire_ms;
-                state.console.record_frame(dt, update_ms, render_ms, gpu_wait_ms);
+                state.console.record_frame(dt, dt, update_ms as f32, render_ms as f32, &state.renderer);
                 match render_result {
                     Ok(stats) => state.last_stats = stats,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -270,7 +270,7 @@ fn run_headless() {
         let update = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
         stats = game.render(&mut renderer).expect("offscreen frame");
-        console.record_frame(dt, update, start.elapsed().as_secs_f64() * 1000.0, 0.0);
+        console.record_frame(dt, dt, update as f32, start.elapsed().as_secs_f32() * 1000.0, &renderer);
     }
 }
 

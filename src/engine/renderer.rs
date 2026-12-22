@@ -2,6 +2,11 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use wgpu::util::StagingBelt;
+
+use crate::engine::shaders;
+use crate::wgsl;
+
+use crate::engine::gpu_timer::GpuTimer;
 use winit::window::Window;
 
 use crate::engine::geometry::{GeometryArena, GpuMesh};
@@ -231,6 +236,19 @@ struct BloomResources {
     composite_bg: wgpu::BindGroup,
 }
 
+/// Bits of `Renderer::skip`. `pixels` shrinks the scissor to one pixel: only vertex work is left.
+pub const SKIP_NAMES: [&str; 7] = ["terrain", "grass", "props", "characters", "creatures", "sky", "pixels"];
+
+/// Milliseconds spent on the CPU in the steps of `render` that can block.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct FrameTimings {
+    /// `get_current_texture`: GPU or compositor back-pressure.
+    pub acquire: f32,
+    pub encode: f32,
+    pub submit: f32,
+    pub present: f32,
+}
+
 #[derive(Copy, Clone, Debug)]
 struct DrawBatch {
     mesh_idx: usize,
@@ -239,13 +257,17 @@ struct DrawBatch {
     end: u32,
 }
 
+fn lap(since: std::time::Instant) -> f32 {
+    since.elapsed().as_secs_f32() * 1000.0
+}
+
 /// Coarsest level whose error stays within the allowed one (squared, in mesh units).
 fn pick_lod(lods: &[Lod], max_error_sq: f32) -> usize {
     lods.iter().rposition(|l| l.error * l.error <= max_error_sq).unwrap_or(0)
 }
 
 /// Forward pipelines of one graphics mode (static meshes, creatures, sky).
-struct ScenePipelines {
+pub struct ScenePipelines {
     statics: wgpu::RenderPipeline,
     zombie: wgpu::RenderPipeline,
     xeno: wgpu::RenderPipeline,
@@ -378,8 +400,17 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
-    /// Time blocked in `get_current_texture` last frame (GPU/compositor back-pressure).
-    pub last_acquire_ms: f64,
+    /// CPU time of the blocking or driver-heavy steps of the last frame.
+    pub timings: FrameTimings,
+    /// Parts of the main pass left out for cost measurements (console `omit`, see `SKIP_NAMES`).
+    pub skip: u32,
+    /// Scene pipelines built from other shader folders, for A/B timing (console `abshaders`).
+    pub variants: Vec<[ScenePipelines; 2]>,
+    pub variant: Option<usize>,
+    hdr_format: wgpu::TextureFormat,
+    scene_layout: wgpu::PipelineLayout,
+    /// Per-pass GPU times (`--gpu-timing`).
+    pub gpu_timer: Option<GpuTimer>,
     can_capture: bool,
     size: (u32, u32),
 
@@ -394,7 +425,6 @@ pub struct Renderer {
     shadow_key: (Mat4, MapId),
     static_shadow_key: Option<(Mat4, MapId)>,
     /// `Rg11b10Ufloat` where renderable (half the bandwidth), else `Rgba16Float`.
-    hdr_format: wgpu::TextureFormat,
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_sampler: wgpu::Sampler,
     bloom: BloomResources,
@@ -472,12 +502,16 @@ pub struct Renderer {
 
 impl Renderer {
     pub async fn new(window: Option<Arc<Window>>, meshes: &[OptimizedMesh]) -> Self {
-        let win_size = window.as_ref().map_or(winit::dpi::PhysicalSize::new(1280, 720), |w| w.inner_size());
+        let win_size = window.as_ref().map_or_else(
+            || crate::engine::arg_size().unwrap_or(winit::dpi::PhysicalSize::new(1280, 720)),
+            |w| w.inner_size(),
+        );
         let width = win_size.width.max(1);
         let height = win_size.height.max(1);
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY | wgpu::Backends::GL,
+            // `WGPU_BACKEND=vulkan|dx12|gl` overrides the choice.
+            backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL),
             ..Default::default()
         });
 
@@ -486,7 +520,10 @@ impl Renderer {
             .expect("Failed to create wgpu surface"));
 
         let adapter = request_adapter_with_fallback(&instance, surface.as_ref()).await;
-        println!("[renderer] {}", adapter.get_info().name);
+        let info = adapter.get_info();
+        println!("[renderer] {} ({:?})", info.name, info.backend);
+        let gpu_timing = std::env::args().any(|a| a == "--gpu-timing");
+        let timing_features = if gpu_timing { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
 
         let rg11b10 = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         let hdr_format = if rg11b10.is_empty() {
@@ -501,7 +538,7 @@ impl Renderer {
                 &wgpu::DeviceDescriptor {
                     label: Some("toaster_engine_device"),
                     // Textured characters need BC; without it soldiers use the procedural models.
-                    required_features: rg11b10 | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
+                    required_features: rg11b10 | timing_features | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
@@ -591,6 +628,7 @@ impl Renderer {
             ..Default::default()
         });
 
+        let gpu_timer = (!timing_features.is_empty()).then(|| GpuTimer::new(&device, &queue));
         let default_preset = lighting_preset(TimeOfDay::Day, MapId::EarthOutpost);
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene_uniform_buffer"),
@@ -749,55 +787,14 @@ impl Renderer {
         let bloom = create_bloom_resources(&device, &bloom_bgl, &bloom_sampler, hdr_format, width, height);
 
         // Shaders: every module is `common + vertex stage + fragment stage` (no duplicated WGSL).
-        let shader = |label: &str, src: &'static str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            })
-        };
-        let sky_shader = shader("sky_shader", concat!(include_str!("shaders/common.wgsl"), include_str!("shaders/sky.wgsl")));
-        let bloom_shader = shader("bloom_shader", include_str!("shaders/bloom.wgsl"));
-        let hud_shader = shader("hud_shader", include_str!("shaders/hud.wgsl"));
+        let shader = |label: &str, src| shaders::module(&device, label, src);
+        let sky_shader = shader("sky_shader", wgsl!("common.wgsl", "sky.wgsl"));
+        let bloom_shader = shader("bloom_shader", wgsl!("bloom.wgsl"));
+        let hud_shader = shader("hud_shader", wgsl!("hud.wgsl"));
 
-        macro_rules! scene_shaders {
-            ($fs:literal) => {
-                [
-                    shader(
-                        concat!("static:", $fs),
-                        concat!(include_str!("shaders/common.wgsl"), include_str!("shaders/vs_static.wgsl"), include_str!($fs)),
-                    ),
-                    shader(
-                        concat!("zombie:", $fs),
-                        concat!(
-                            include_str!("shaders/common.wgsl"),
-                            include_str!("shaders/anim_zombie.wgsl"),
-                            include_str!("shaders/creature_vs.wgsl"),
-                            include_str!($fs)
-                        ),
-                    ),
-                    shader(
-                        concat!("xeno:", $fs),
-                        concat!(
-                            include_str!("shaders/common.wgsl"),
-                            include_str!("shaders/anim_xeno.wgsl"),
-                            include_str!("shaders/creature_vs.wgsl"),
-                            include_str!($fs)
-                        ),
-                    ),
-                    shader(
-                        concat!("beast:", $fs),
-                        concat!(
-                            include_str!("shaders/common.wgsl"),
-                            include_str!("shaders/anim_beast.wgsl"),
-                            include_str!("shaders/creature_vs.wgsl"),
-                            include_str!($fs)
-                        ),
-                    ),
-                ]
-            };
-        }
-        let toaster_shaders = scene_shaders!("shaders/fs_toaster.wgsl");
-        let photoreal_shaders = scene_shaders!("shaders/fs_photoreal.wgsl");
+        let shader_dir = crate::engine::arg_value("--shader-dir");
+        let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, shader_dir.as_deref());
+        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, shader_dir.as_deref());
 
         let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pipeline_layout"),
@@ -818,20 +815,8 @@ impl Renderer {
         let xeno_shadow_pipeline = shadow_pipe(&toaster_shaders[2], ZombieInstanceRaw::desc());
         let beast_shadow_pipeline = shadow_pipe(&toaster_shaders[3], ZombieInstanceRaw::desc());
 
-        let scene_set = |modules: &[wgpu::ShaderModule; 4], format: wgpu::TextureFormat| {
-            let geo = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
-                create_geometry_pipeline(&device, &scene_pipeline_layout, module, instances, Some(format))
-            };
-            ScenePipelines {
-                statics: geo(&modules[0], InstanceRaw::desc()),
-                zombie: geo(&modules[1], ZombieInstanceRaw::desc()),
-                xeno: geo(&modules[2], ZombieInstanceRaw::desc()),
-                beast: geo(&modules[3], ZombieInstanceRaw::desc()),
-                sky: create_sky_pipeline(&device, &scene_pipeline_layout, &sky_shader, format),
-            }
-        };
-        let toaster = scene_set(&toaster_shaders, surface_format);
-        let photoreal = scene_set(&photoreal_shaders, hdr_format);
+        let toaster = scene_pipelines(&device, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
+        let photoreal = scene_pipelines(&device, &scene_pipeline_layout, &photoreal_shaders, &sky_shader, hdr_format);
 
         // Fullscreen HDR bloom post-process pipelines
         let bloom_pipeline_layout =
@@ -907,7 +892,13 @@ impl Renderer {
 
         Self {
             screenshot_request: None,
-            last_acquire_ms: 0.0,
+            skip: 0,
+            variants: Vec::new(),
+            variant: None,
+            hdr_format,
+            scene_layout: scene_pipeline_layout,
+            timings: FrameTimings::default(),
+            gpu_timer,
             can_capture,
             surface,
             offscreen,
@@ -921,7 +912,6 @@ impl Renderer {
             static_shadow,
             shadow_key: (Mat4::IDENTITY, MapId::EarthOutpost),
             static_shadow_key: None,
-            hdr_format,
             bloom_bgl,
             bloom_sampler,
             bloom,
@@ -1128,6 +1118,17 @@ impl Renderer {
         };
         self.light_dist2[slot] = d2;
         self.lights[slot] = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
+    }
+
+    /// Adds the scene pipelines of the shaders in `dir` as a variant for A/B timing.
+    pub fn add_shader_variant(&mut self, dir: &str) {
+        let sky = shaders::module(&self.device, "sky_variant", wgsl!(in Some(dir); "common.wgsl", "sky.wgsl"));
+        let build = |mode, format| {
+            let modules = scene_modules(&self.device, mode, Some(dir));
+            scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, format)
+        };
+        let set = [build(GraphicsMode::Toaster, self.config.format), build(GraphicsMode::Photoreal, self.hdr_format)];
+        self.variants.push(set);
     }
 
     /// Forgets the cached static shadows. Call before `begin_frame` when world props change.
@@ -1342,7 +1343,8 @@ impl Renderer {
         }
         let t_acquire = std::time::Instant::now();
         let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
-        self.last_acquire_ms = t_acquire.elapsed().as_secs_f64() * 1000.0;
+        self.timings.acquire = lap(t_acquire);
+        let t_encode = std::time::Instant::now();
         let target = output.as_ref().map(|o| &o.texture)
             .or(self.offscreen.as_ref()).expect("configured render target");
         let color_view = target
@@ -1381,18 +1383,25 @@ impl Renderer {
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
 
+        let draws_statics = self.static_shadow.is_some() && self.draws_static_casters();
+        let photoreal = self.graphics_mode == GraphicsMode::Photoreal;
+        let draws_moving = self.static_shadow.is_none()
+            || dynamic_batches > 0
+            || !self.zombies.shadow.is_empty()
+            || !self.xenos.shadow.is_empty()
+            || self.beasts.iter().any(|b| !b.shadow.is_empty())
+            || self.characters.as_ref().is_some_and(|c| c.casts_shadows());
+        if let Some(t) = &mut self.gpu_timer {
+            t.begin([draws_statics, draws_moving, true, photoreal, photoreal, photoreal, photoreal]);
+        }
+
         // Pass 1: shadow map. Static casters come from the cache (or are drawn here on GL), moving
         // ones on top.
         {
             let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
-            let has_dynamic = !dynamic.is_empty()
-                || !self.zombies.shadow.is_empty()
-                || !self.xenos.shadow.is_empty()
-                || self.beasts.iter().any(|b| !b.shadow.is_empty())
-                || self.characters.as_ref().is_some_and(|c| c.casts_shadows());
             if let Some((cache, cache_view)) = &self.static_shadow {
-                if self.draws_static_casters() {
-                    let mut pass = self.begin_shadow_pass(&mut encoder, cache_view, wgpu::LoadOp::Clear(1.0));
+                if draws_statics {
+                    let mut pass = self.begin_shadow_pass(&mut encoder, cache_view, wgpu::LoadOp::Clear(1.0), 0);
                     let (calls, tris) = self.draw_casters(&mut pass, statics);
                     draw_calls += calls;
                     triangles += tris;
@@ -1403,12 +1412,12 @@ impl Renderer {
                     self.shadow_map.size(),
                 );
             }
-            if has_dynamic || self.static_shadow.is_none() {
+            if draws_moving {
                 let (load, statics) = match self.static_shadow {
                     Some(_) => (wgpu::LoadOp::Load, &[][..]),
                     None => (wgpu::LoadOp::Clear(1.0), statics),
                 };
-                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, load);
+                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, load, 1);
                 for beast in &self.beasts {
                     let (calls, tris) = beast.draw_shadow(&mut pass, &self.arena, &self.beast_shadow_pipeline);
                     draw_calls += calls;
@@ -1435,6 +1444,10 @@ impl Renderer {
                 GraphicsMode::Photoreal => ("photoreal_hdr_pass", &self.bloom.hdr_view, &self.photoreal),
             };
 
+            let pipes = match self.variant {
+                Some(v) => &self.variants[v][(self.graphics_mode == GraphicsMode::Photoreal) as usize],
+                None => pipes,
+            };
             let mut main_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(pass_label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1458,27 +1471,32 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(2)),
                 occlusion_query_set: None,
             });
 
             main_pass.set_bind_group(0, &self.scene_bind_group, &[]);
+            let skips = |bit: u32| self.skip >> bit & 1 != 0;
+            if skips(6) {
+                main_pass.set_scissor_rect(0, 0, 1, 1);
+            }
             // Characters bind their own vertex and index buffers, so they go before the arena.
-            if let Some(c) = &self.characters {
+            if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
                 let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
                 draw_calls += calls;
                 triangles += tris;
             }
             self.arena.bind(&mut main_pass);
-            for beast in &self.beasts {
+            for beast in self.beasts.iter().filter(|_| !skips(4)) {
                 let (calls, tris) = beast.draw(&mut main_pass, &self.arena, &pipes.beast);
                 draw_calls += calls;
                 triangles += tris;
             }
-            for (calls, tris) in [
-                self.zombies.draw(&mut main_pass, &self.arena, &pipes.zombie),
-                self.xenos.draw(&mut main_pass, &self.arena, &pipes.xeno),
-            ] {
+            for (batch, pipe) in [(&self.zombies, &pipes.zombie), (&self.xenos, &pipes.xeno)] {
+                if skips(4) {
+                    break;
+                }
+                let (calls, tris) = batch.draw(&mut main_pass, &self.arena, pipe);
                 draw_calls += calls;
                 triangles += tris;
             }
@@ -1493,6 +1511,14 @@ impl Renderer {
                     for batch in &self.draw_batches {
                         let mesh = &self.arena.meshes[batch.mesh_idx];
                         if mesh.chunks.is_empty() == terrain_pass {
+                            continue;
+                        }
+                        let kind = match batch.mesh_idx {
+                            _ if terrain_pass => 0,
+                            m if m == MeshId::GrassPatch as usize => 1,
+                            _ => 2,
+                        };
+                        if skips(kind) {
                             continue;
                         }
                         let instances = batch.start..batch.end;
@@ -1512,9 +1538,11 @@ impl Renderer {
             }
 
             // Sky last at the far plane: only pixels not covered by geometry are shaded.
-            main_pass.set_pipeline(&pipes.sky);
-            main_pass.draw(0..3, 0..1);
-            draw_calls += 1;
+            if !skips(5) {
+                main_pass.set_pipeline(&pipes.sky);
+                main_pass.draw(0..3, 0..1);
+                draw_calls += 1;
+            }
 
             if self.graphics_mode == GraphicsMode::Toaster {
                 draw_calls += self.draw_hud(&mut main_pass, &self.hud_toaster_pipeline);
@@ -1523,12 +1551,14 @@ impl Renderer {
 
         // Optional HDR Bloom post-process pipeline (Photoreal mode only)
         if self.graphics_mode == GraphicsMode::Photoreal {
+            let timer = |p| self.gpu_timer.as_ref().and_then(|t| t.writes(p));
             run_fullscreen_pass(
                 &mut encoder,
                 "bloom_bright_pass",
                 &self.bloom.bloom_a_view,
                 &self.bloom_bright_pipeline,
                 &self.bloom.bright_bg,
+                timer(3),
             );
             run_fullscreen_pass(
                 &mut encoder,
@@ -1536,6 +1566,7 @@ impl Renderer {
                 &self.bloom.bloom_b_view,
                 &self.bloom_blur_h_pipeline,
                 &self.bloom.blur_h_bg,
+                timer(4),
             );
             run_fullscreen_pass(
                 &mut encoder,
@@ -1543,6 +1574,7 @@ impl Renderer {
                 &self.bloom.bloom_a_view,
                 &self.bloom_blur_v_pipeline,
                 &self.bloom.blur_v_bg,
+                timer(5),
             );
             let mut composite_pass = run_fullscreen_pass(
                 &mut encoder,
@@ -1550,6 +1582,7 @@ impl Renderer {
                 &color_view,
                 &self.bloom_composite_pipeline,
                 &self.bloom.composite_bg,
+                timer(6),
             );
             draw_calls += 4 + self.draw_hud(&mut composite_pass, &self.hud_photoreal_pipeline);
         }
@@ -1590,8 +1623,18 @@ impl Renderer {
             None => None,
         };
 
-        self.queue.submit(std::iter::once(encoder.finish()));
+        if let Some(t) = &self.gpu_timer {
+            t.resolve(&mut encoder);
+        }
+        let commands = encoder.finish();
+        self.timings.encode = lap(t_encode);
+        let t_submit = std::time::Instant::now();
+        self.queue.submit(std::iter::once(commands));
+        self.timings.submit = lap(t_submit);
         self.belt.recall();
+        if let Some(t) = &mut self.gpu_timer {
+            t.end();
+        }
         self.static_shadow_key = Some(self.shadow_key);
 
         if let Some((path, buf, w, h, padded)) = capture {
@@ -1623,7 +1666,9 @@ impl Renderer {
         }
 
         if let Some(frame) = output {
+            let t_present = std::time::Instant::now();
             frame.present();
+            self.timings.present = lap(t_present);
         }
 
         Ok(RenderStats {
@@ -1639,6 +1684,7 @@ impl Renderer {
         encoder: &'e mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         load: wgpu::LoadOp<f32>,
+        timer_pass: usize,
     ) -> wgpu::RenderPass<'e> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
@@ -1648,7 +1694,7 @@ impl Renderer {
                 depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(timer_pass)),
             occlusion_query_set: None,
         });
         pass.set_bind_group(0, &self.shadow_bind_group, &[]);
@@ -2039,6 +2085,7 @@ fn run_fullscreen_pass<'e>(
     target_view: &wgpu::TextureView,
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -2051,13 +2098,52 @@ fn run_fullscreen_pass<'e>(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes,
         occlusion_query_set: None,
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[]);
     pass.draw(0..3, 0..1);
     pass
+}
+
+/// Static, zombie, xenomorph and beast modules of one graphics mode.
+fn scene_modules(device: &wgpu::Device, mode: GraphicsMode, dir: Option<&str>) -> [wgpu::ShaderModule; 4] {
+    macro_rules! modules {
+        ($fs:literal) => {
+            [
+                wgsl!(in dir; "common.wgsl", "vs_static.wgsl", $fs),
+                wgsl!(in dir; "common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", $fs),
+                wgsl!(in dir; "common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", $fs),
+                wgsl!(in dir; "common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", $fs),
+            ]
+        };
+    }
+    let sources = match mode {
+        GraphicsMode::Toaster => modules!("fs_toaster.wgsl"),
+        GraphicsMode::Photoreal => modules!("fs_photoreal.wgsl"),
+    };
+    let label = dir.unwrap_or("scene_shader");
+    sources.map(|src| shaders::module(device, label, src))
+}
+
+fn scene_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    modules: &[wgpu::ShaderModule; 4],
+    sky: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> ScenePipelines {
+    let geo = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
+        create_geometry_pipeline(device, layout, module, instances, Some(format))
+    };
+    ScenePipelines {
+        statics: geo(&modules[0], InstanceRaw::desc()),
+        zombie: geo(&modules[1], ZombieInstanceRaw::desc()),
+        xeno: geo(&modules[2], ZombieInstanceRaw::desc()),
+        beast: geo(&modules[3], ZombieInstanceRaw::desc()),
+        sky: create_sky_pipeline(device, layout, sky, format),
+    }
 }
 
 fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -2257,11 +2343,7 @@ fn configure_target(
 mod shader_tests {
     use wgpu::naga;
 
-    macro_rules! wgsl {
-        ($($file:literal),+) => {
-            concat!($(include_str!(concat!("shaders/", $file))),+)
-        };
-    }
+    use crate::wgsl;
 
     #[test]
     fn shader_shadow_map_size_matches() {
@@ -2284,7 +2366,7 @@ mod shader_tests {
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
         ];
-        for source in modules {
+        for source in &modules {
             let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
                 .validate(&module)
