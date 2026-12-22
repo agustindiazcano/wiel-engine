@@ -14,7 +14,7 @@ struct SceneUniform {
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
     map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = radius of the planet
-    light_count: vec4<f32>,  // x = active point lights
+    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
 
@@ -54,10 +54,13 @@ const MAT_ROCK: u32 = 12u;
 const MAT_CAMO: u32 = 13u;
 const MAT_CHITIN: u32 = 14u;
 const MAT_TWILL: u32 = 15u;
+// Waves of the water shader.
+const MAT_RIPPLE: u32 = 18u;
 // Self-lit: no texture layer, drawn through the emissive path.
-const MAT_GLOW: u32 = 18u;
-const MAT_WATER: u32 = 19u;
-const MAT_LAST: f32 = 19.0;
+const MAT_GLOW: u32 = 19u;
+const MAT_WATER: u32 = 20u;
+const MAT_SEABED: u32 = 21u;
+const MAT_LAST: f32 = 21.0;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -211,41 +214,152 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
 }
 
-// Sea and rivers: four moving waves bend the normal, which mirrors the sky over a dark body.
-// Everything is per pixel, fog included, because the mesh is a coarse plane.
-fn water_color(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec3<f32> {
+// ---------------------------------------------------------------- water
+// The surface is y = 0 where scene.light_count.y is 1 (clear sea). What lies below fades by the
+// meters of water in front of it (`submerge`), so the surface only blends its reflection on top
+// and no copy of the depth buffer is needed. Rivers use the same surface, opaque.
+
+// Light scattered back by deep clear water.
+const SCATTER: vec3<f32> = vec3<f32>(0.010, 0.115, 0.170);
+
+// Shadows on the water fade out at the edge of the shadow map instead of ending in a straight line.
+fn water_shadow(shadow: f32, coord: vec2<f32>) -> f32 {
+    let e = abs(coord - 0.5) * 2.0;
+    return mix(shadow, 1.0, smoothstep(0.70, 0.98, max(e.x, e.y)));
+}
+
+fn water_light(shadow: f32) -> vec3<f32> {
+    return scene.sun_color.rgb * (max(scene.sun_dir.y, 0.0) * shadow) + scene.sky_color.rgb * scene.sun_dir.w;
+}
+
+// Long swell, too large for the texture: slope at `p`.
+fn swell(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let a = cos(dot(p, vec2<f32>(0.115, 0.062)) + t * 0.75);
+    let b = cos(dot(p, vec2<f32>(-0.071, 0.153)) + t * 0.95 + a * 0.6);
+    return vec2<f32>(0.88, 0.47) * (a * 0.035) + vec2<f32>(-0.42, 0.91) * (b * 0.035);
+}
+
+// How far the waves shift what is seen `depth` meters below them.
+fn refraction(p: vec3<f32>) -> vec2<f32> {
+    if (p.y >= 0.0 || scene.light_count.y == 0.0) {
+        return vec2<f32>(0.0);
+    }
+    let t = scene.camera_pos.w;
+    let to_cam = scene.camera_pos.xyz - p;
+    // Where the line of sight crosses the surface.
+    let s = p.xz + to_cam.xz * (-p.y / max(to_cam.y, 0.1));
+    let w = vec2<f32>(sin(s.y * 1.9 + t * 1.7) + sin(s.x * 0.9 - t * 1.1), sin(s.x * 1.7 - t * 1.5) + sin(s.y * 0.8 + t * 1.2));
+    return (swell(s, t) * 2.0 + w * 0.045) * min(-p.y, 6.0);
+}
+
+// Bright web that the waves focus on whatever is under them.
+fn caustics(p: vec2<f32>, t: f32) -> f32 {
+    let q = p * 0.62;
+    let a = sin(q.x * 1.9 + 1.5 * sin(q.y * 1.3 + t * 0.8)) + sin(q.y * 2.1 + 1.5 * sin(q.x * 1.1 - t * 0.7));
+    let b = sin(q.x * 1.3 - q.y * 1.6 + 1.3 * sin(q.x * 1.7 + t * 0.9)) + sin(q.x * 1.8 + q.y * 1.1 - t * 0.6);
+    let k = clamp(1.0 - 0.75 * min(abs(a), abs(b)), 0.0, 1.0);
+    return k * k * k * k;
+}
+
+// Color of a surface seen through the water above it.
+fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
+    if (p.y >= 0.0 || scene.light_count.y == 0.0) {
+        return lit;
+    }
+    let depth = -p.y;
+    let t = scene.camera_pos.w;
+    let vy = normalize(scene.camera_pos.xyz - p).y;
+    // Down for the light, up along the refracted ray for the eye.
+    let path = depth * (1.0 + inverseSqrt(1.0 - 0.565 * (1.0 - vy * vy)));
+    let clear = exp(-path * vec3<f32>(0.290, 0.066, 0.050));
+    let web = caustics(p.xz, t) * (1.0 - exp(-depth * 1.6)) * exp(-depth * 0.16) * shadow;
+    var col = lit * clear * (0.86 + 1.25 * web * max(scene.sun_dir.y, 0.0));
+    col = col + SCATTER * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
+    // Foam where the waves run up a beach or lap a hull.
+    let run = 0.34 + 0.16 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.10 * sin(p.x * 1.3 + p.z * 1.7 + t * 1.3);
+    if (depth < run) {
+        let near = 2.0 + clamp(log2(length(scene.camera_pos.xyz - p) * 0.03), -2.0, 5.0);
+        let a = textureSampleLevel(mat_normal_height, mat_sampler, p.xz * 0.13 + t * 0.012, i32(MAT_RIPPLE), near).a;
+        let b = textureSampleLevel(mat_normal_height, mat_sampler, p.zx * 0.31 - t * 0.017, i32(MAT_RIPPLE), near).a;
+        // Solid at the edge of the water, broken into threads further out.
+        let foam = smoothstep(0.0, 0.35, (a + b) * 0.5 - 0.35 - 0.45 * depth / run);
+        col = mix(col, water_light(shadow) * 0.85, foam * 0.80);
+    }
+    return col;
+}
+
+// Bottom of the open sea, fog included: the mesh is a coarse plane.
+fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
+    let dist = length(scene.camera_pos.xyz - p);
+    var col = SCATTER * water_light(1.0);
+    if (dist < 320.0) {
+        let q = p.xz + refraction(p);
+        let lod = clamp(log2(dist * 0.045), 0.0, 9.0);
+        let grain = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.09, i32(MAT_TERRAIN), lod).g * 2.0;
+        let patches = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.011, i32(MAT_ROCK), max(lod - 3.0, 4.5)).g * 2.0;
+        let sand = mix(vec3<f32>(0.10, 0.13, 0.09), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.55, 1.05, patches)) * grain;
+        let near = submerge(sand * water_light(shadow), p, shadow);
+        col = mix(near, col, smoothstep(180.0, 320.0, dist));
+    }
+    return mix(col, scene.fog_color.rgb, fog_factor(dist));
+}
+
+// Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
+fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
     let t = scene.camera_pos.w;
-    let a = vec4<f32>(
-        dot(p.xz, vec2<f32>(0.21, 0.13)) + t * 0.9,
-        dot(p.xz, vec2<f32>(-0.17, 0.38)) + t * 1.3,
-        dot(p.xz, vec2<f32>(0.92, -0.55)) + t * 1.9,
-        dot(p.xz, vec2<f32>(0.61, 1.73)) + t * 2.6,
-    );
-    // The short waves fade first: they would shimmer in the distance.
-    let k = cos(a + sin(a.wzyx) * 0.8) * vec4<f32>(0.075, 0.075, 0.060, 0.045) * clamp(vec4<f32>(420.0, 260.0, 120.0, 70.0) / dist, vec4<f32>(0.0), vec4<f32>(1.0));
-    let slope = k.x * vec2<f32>(0.85, 0.52) + k.y * vec2<f32>(-0.41, 0.91) + k.z * vec2<f32>(0.86, -0.51) + k.w * vec2<f32>(0.33, 0.94);
-    let n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    let clear = scene.light_count.y;
+
+    // Three layers of wind waves of different size and heading. The mips flatten them far away.
+    let r1 = textureSample(mat_normal_height, mat_sampler, p.xz * 0.017 + t * vec2<f32>(0.0070, 0.0045), i32(MAT_RIPPLE));
+    let q2 = vec2<f32>(p.x * 0.80 - p.z * 0.60, p.x * 0.60 + p.z * 0.80);
+    let r2 = textureSample(mat_normal_height, mat_sampler, q2 * 0.061 + t * vec2<f32>(-0.014, 0.017), i32(MAT_RIPPLE));
+    let q3 = vec2<f32>(p.x * 0.34 + p.z * 0.94, p.z * 0.34 - p.x * 0.94);
+    let r3 = textureSample(mat_normal_height, mat_sampler, q3 * 0.213 + t * vec2<f32>(0.050, 0.022), i32(MAT_RIPPLE));
+    let s2 = (r2.xy - 0.5) * 2.0;
+    let s3 = (r3.xy - 0.5) * 2.0;
+    let slope = (r1.xy - 0.5) * 0.62
+        + vec2<f32>(s2.x * 0.80 + s2.y * 0.60, s2.y * 0.80 - s2.x * 0.60) * 0.20
+        + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12;
+    let bend = slope - swell(p.xz, t) * clear;
+    let n = normalize(vec3<f32>(bend.x, 1.0, bend.y));
+
     let l = scene.sun_dir.xyz;
     var r = reflect(-v, n);
     r.y = abs(r.y);
     let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
     let f2 = f * f;
-    let fres = 0.03 + 0.80 * f2 * f2 * f;
-    let light = scene.sun_color.rgb * (max(l.y, 0.0) * shadow) + scene.sky_color.rgb * scene.sun_dir.w;
-    var col = mix(body * light * (0.85 + 2.2 * (k.x + k.y)), sky_env(r), fres);
+    // A rough sea mirrors less than flat water at grazing angles.
+    let fres = 0.022 + 0.72 * f2 * f2 * f;
+    let light = water_light(shadow);
+
+    var a = mix(1.0, fres, clear);
+    var col = mix(body * light, sky_env(r), fres);
+    // Light through the crests that lean toward the viewer.
+    let crest = max(r1.a * 0.65 + r2.a * 0.35 - 0.55, 0.0);
+    col = mix(col, sky_env(r) * fres + vec3<f32>(0.004, 0.060, 0.055) * light * crest, clear);
+    // The shadow of a ship darkens the water, not only what is under it.
+    let dim = (1.0 - shadow) * 0.30 * clear;
+    a = a + (1.0 - a) * dim;
+
+    // Sun: sparkles close by, a wide road of light far away.
     let s = max(dot(r, l), 0.0);
-    let s4 = s * s * s * s;
-    let s32 = s4 * s4 * s4 * s4 * s4 * s4 * s4 * s4;
-    col = col + scene.sun_color.rgb * (s32 * s32 * s32 * s32 * 2.2 + s32 * 0.10) * shadow;
-    // Broken crests
-    let streak = 0.5 + 0.5 * sin(dot(p.xz, vec2<f32>(5.3, 2.1)) + a.z * 1.7) * sin(dot(p.xz, vec2<f32>(-1.9, 4.7)) - a.w);
-    let crest = smoothstep(0.165, 0.235, k.x + k.y + k.z + 0.5 * k.w) * streak;
-    col = mix(col, light * 0.8, crest * 0.5);
-    col = col + body * eval_point_lights(p, n);
-    return mix(col, scene.fog_color.rgb, fog_factor(dist));
+    let far = clamp(dist / 420.0, 0.0, 1.0);
+    let glint = (pow(s, mix(900.0, 160.0, far)) * mix(3.2, 0.9, far) + pow(s, 48.0) * 0.07) * shadow;
+    col = col + scene.sun_color.rgb * glint;
+    a = max(a, clamp(glint, 0.0, 1.0));
+
+    // Whitecaps, only where the big and the small waves add up.
+    let cap = smoothstep(0.80, 0.92, r1.a * 0.60 + r2.a * 0.40) * smoothstep(0.50, 0.85, r3.a) * clear;
+    col = mix(col, light * 0.90, cap * 0.60);
+    a = mix(a, 1.0, cap * 0.60);
+    let spill = eval_point_lights(p, n);
+    col = col + mix(body, vec3<f32>(0.05), clear) * spill;
+
+    let fog = fog_factor(dist);
+    return vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog));
 }
 
 // Diffuse-only wrapped point lights with a smooth window falloff (zero contribution at radius).

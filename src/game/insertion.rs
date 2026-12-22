@@ -231,6 +231,7 @@ fn draw_passenger(renderer: &mut Renderer, ground: Vec3, yaw: f32, seat: usize, 
         death: 0.0,
         weapon: if seat % 3 == 0 { WeaponKind::Smg } else { WeaponKind::AssaultRifle },
         unarmed: None,
+        seated: false,
         outfit: Outfit::Marine,
         tint,
     };

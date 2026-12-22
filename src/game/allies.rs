@@ -96,6 +96,15 @@ pub struct AllyShot {
     pub weapon: WeaponKind,
 }
 
+/// How a passenger travels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Ride {
+    Standing,
+    Sitting,
+    /// Out of sight in a closed cabin.
+    Inside,
+}
+
 /// Friendly AI tactical soldier that escorts the player in formation and lays down rifle fire.
 #[derive(Copy, Clone, Debug)]
 pub struct Ally {
@@ -123,6 +132,8 @@ pub struct Ally {
     pub order_pos: Option<Vec2>,
     /// Common goal of the units that got the same order: they share its path.
     order_center: Vec2,
+    /// How it travels while `seat` is set.
+    pub ride: Ride,
     /// Vehicle and seat where it rides. The vehicle moves it.
     pub seat: Option<(u8, u8)>,
     /// Vehicle it is walking to.
@@ -168,6 +179,7 @@ impl Ally {
             selected: false,
             order_pos: None,
             order_center: pos,
+            ride: Ride::Standing,
             seat: None,
             boarding: None,
             stand: None,
@@ -292,7 +304,7 @@ impl AllyManager {
 
     pub fn select_all(&mut self) {
         for ally in &mut self.allies {
-            ally.selected = ally.is_up();
+            ally.selected = ally.is_up() && ally.seat.is_none();
         }
     }
 
@@ -311,7 +323,7 @@ impl AllyManager {
 
         for (i, ally) in self.allies.iter().enumerate() {
             let d2 = (ally.pos - world_xz).length_squared();
-            if d2 <= best_d2 && ally.is_up() {
+            if d2 <= best_d2 && ally.is_up() && ally.seat.is_none() {
                 best_d2 = d2;
                 best_idx = Some(i);
             }
@@ -345,7 +357,7 @@ impl AllyManager {
         }
 
         let mut count = 0u32;
-        for ally in self.allies.iter_mut().filter(|a| a.is_up()) {
+        for ally in self.allies.iter_mut().filter(|a| a.is_up() && a.seat.is_none()) {
             let torso = ally.feet() + Vec3::Y * 0.9;
             if let Some(uv) = camera.world_to_screen01(torso) {
                 if uv.x >= lo.x && uv.x <= hi.x && uv.y >= lo.y && uv.y <= hi.y {
@@ -731,6 +743,9 @@ impl AllyManager {
         let flash_col = [1.60, 0.35, 0.25, 1.0];
 
         for (i, ally) in self.allies.iter().enumerate() {
+            if ally.seat.is_some() && ally.ride == Ride::Inside {
+                continue;
+            }
             let ground = ally.feet();
             let vel = self.velocities.get(i).copied().unwrap_or(Vec2::ZERO);
             let stride = (vel.length() / ALLY_WALK_SPEED).clamp(0.0, 1.25);
@@ -767,6 +782,7 @@ impl AllyManager {
                     death: ally.fall,
                     weapon,
                     unarmed: None,
+                    seated: ally.seat.is_some() && ally.ride == Ride::Sitting,
                     outfit: Outfit::Marine,
                     // Blue-gray fatigues tell the squad apart from the player.
                     tint: lerp_col([0.72, 0.92, 1.18, 1.0], flash_col, ally.hit_flash),

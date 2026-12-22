@@ -139,13 +139,17 @@ pub const MAT_TWILL: u8 = 15;
 pub const MAT_MOLDED: u8 = 16;
 /// Black anodized metal: matte micro-blast finish.
 pub const MAT_ANODIZED: u8 = 17;
+/// Wind waves: only the water samples it.
+pub const MAT_RIPPLE: u8 = 18;
 /// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
-pub const MAT_COUNT: usize = 18;
+pub const MAT_COUNT: usize = 19;
 /// Self-lit surface (neon, lit windows, lamp heads, machine eyes): takes the emissive path and
 /// blooms in PHOTOREAL. It has no texture layer.
 pub const MAT_GLOW: u8 = MAT_COUNT as u8;
-/// Animated water: no texture either.
+/// Animated water, drawn with blending after everything opaque.
 pub const MAT_WATER: u8 = MAT_GLOW + 1;
+/// Sandy bottom of the clear sea.
+pub const MAT_SEABED: u8 = MAT_WATER + 1;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
@@ -504,7 +508,15 @@ pub enum MeshId {
     Serac = 118,
     IceModule = 119,
     Radome = 120,
-    COUNT = 121,
+    LittleBird = 121,
+    LittleRotor = 122,
+    Osprey = 123,
+    Nacelle = 124,
+    ProRotor = 125,
+    Seabed = 126,
+    /// Flat ring of radius 1 under selected vehicles.
+    SelectRing = 127,
+    COUNT = 128,
 }
 
 impl MeshId {
