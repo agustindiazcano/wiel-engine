@@ -2,8 +2,8 @@ use std::f32::consts::TAU;
 
 use crate::engine::types::*;
 
-const TEX_SIZE: usize = 512;
-const LAYER_COUNT: usize = MAT_COUNT;
+pub const TEX_SIZE: usize = 512;
+pub const LAYER_COUNT: usize = MAT_COUNT;
 /// Full mip chain 512 -> 1 (10 levels). Without mips, minified samples alias into moire/noise.
 const MIP_LEVELS: u32 = 10;
 
@@ -105,6 +105,17 @@ fn build_layer(layer: u8, ar_out: &mut [u8], nh_out: &mut [u8]) {
             }
         }
     }
+}
+
+/// Level 0 of every albedo + roughness layer, for the scene export.
+pub fn albedo_roughness_level0() -> Vec<u8> {
+    let layer_bytes = TEX_SIZE * TEX_SIZE * 4;
+    let mut out = vec![0u8; layer_bytes * LAYER_COUNT];
+    let mut unused = vec![0u8; layer_bytes];
+    for (layer, ar) in out.chunks_mut(layer_bytes).enumerate() {
+        build_layer(layer as u8, ar, &mut unused);
+    }
+    out
 }
 
 impl ProceduralTextures {
