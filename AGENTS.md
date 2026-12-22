@@ -22,8 +22,7 @@ src/
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
-│   │   └── optimize.rs      # Cadena de LOD por error, LOD de sombra y orden de vértices/índices (meshopt)
-│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
+│   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), optimize (LOD por error y sombra, meshopt),
 │   │                        #   soldier, weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── textures.rs          # 15 materiales PBR procedurales 512x512 (capa del array == id de material)
