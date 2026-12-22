@@ -3,7 +3,7 @@
 > **Última actualización**: 2026-12-22 (ART)
 
 ## Ritmo de frames y costo de GPU (2026-12-22)
-- Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER queda en 60 FPS estables; PHOTOREAL en ~49. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
+- Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER da 59 a 60 FPS con caídas aisladas (peor frame, 21 a 50 ms); PHOTOREAL, 31 a 49 según cantidad de enemigos y temperatura. Los FPS promedio no subieron: lo que mejoró es la regularidad del movimiento. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
 - Siguiente paso: llevar PHOTOREAL a 60 FPS sin tocar la imagen (ver `PENDING.md`).
 
 ## Integración de todas las ramas (2026-12-21)
