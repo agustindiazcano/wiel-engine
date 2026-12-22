@@ -21,12 +21,18 @@ const MIN_SHRINK: f32 = 0.8;
 const MAX_REL_ERROR: f32 = 0.12;
 /// Normal weight of the quadric error. Lower values dent ribbed barrels and drop crate planks.
 const NORMAL_WEIGHT: f32 = 0.25;
-/// Noisy hive growth tolerates far more normal deviation than manufactured props.
-const ORGANIC_NORMAL_WEIGHT: f32 = 0.05;
 const COLOR_WEIGHT: f32 = 0.05;
+/// Noisy hive growth tolerates far more normal deviation than manufactured props, but its baked
+/// occlusion must survive: losing it shows as dark patches.
+const ORGANIC_NORMAL_WEIGHT: f32 = 0.05;
+const ORGANIC_COLOR_WEIGHT: f32 = 0.18;
+/// Soldier parts and weapons: a few instances whose silhouette and camouflage carry the figure.
+const SMALL_MESH: f32 = 1.0;
+const SMALL_NORMAL_WEIGHT: f32 = 2.0;
+const SMALL_COLOR_WEIGHT: f32 = 0.3;
 /// Terrain colors carry roads and craters, so they weigh more than on props.
 const TERRAIN_NORMAL_WEIGHT: f32 = 0.05;
-const TERRAIN_COLOR_WEIGHT: f32 = 0.20;
+const TERRAIN_COLOR_WEIGHT: f32 = 0.8;
 /// Cumulative triangle ratios of the terrain chunk levels.
 const TERRAIN_RATIOS: [f32; 2] = [0.40, 0.18];
 /// Shadow level error: one shadow texel, less for creatures (thin limbs).
@@ -37,7 +43,7 @@ const SHADOW_CELL_RATIO: f32 = 2.125;
 /// Clustering cells (meters) tried when quadric simplification stalls.
 const CELLS: [f32; 8] = [0.02, 0.035, 0.05, 0.08, 0.12, 0.18, 0.26, 0.36];
 /// Grass levels: keep every n-th blade, with the error that detail loss is worth.
-const GRASS_LEVELS: [(usize, f32); 2] = [(2, 0.025), (4, 0.06)];
+const GRASS_LEVELS: [(usize, f32); 2] = [(2, 0.05), (4, 0.12)];
 /// Indices of one double-sided blade.
 const BLADE: usize = 6;
 /// Levels below this index count are not worth a draw.
@@ -112,7 +118,9 @@ pub fn optimize(id: usize, mesh: MeshData) -> OptimizedMesh {
     let base: Vec<u32> = mesh.indices.iter().map(|&i| i as u32).collect();
     let mut ctx = Ctx::new(&mesh.vertices);
     if is_organic(id) {
-        ctx.normal_weight = ORGANIC_NORMAL_WEIGHT;
+        ctx.weights = (ORGANIC_NORMAL_WEIGHT, ORGANIC_COLOR_WEIGHT);
+    } else if kind != Kind::Creature && ctx.extent(&base) < SMALL_MESH {
+        ctx.weights = (SMALL_NORMAL_WEIGHT, SMALL_COLOR_WEIGHT);
     }
 
     if kind == Kind::Terrain {
@@ -224,7 +232,8 @@ struct Ctx<'a> {
     attributes: Vec<f32>,
     /// Vertices whose position is shared with another material.
     locks: Vec<SimplifyVertex>,
-    normal_weight: f32,
+    /// Normal and color weights of the quadric error.
+    weights: (f32, f32),
 }
 
 fn position_key(v: &Vertex) -> [u32; 3] {
@@ -245,7 +254,7 @@ impl<'a> Ctx<'a> {
             .iter()
             .map(|v| if materials[&position_key(v)].1 { SimplifyVertex::Protect } else { SimplifyVertex::None })
             .collect();
-        Self { vertices, attributes, locks, normal_weight: NORMAL_WEIGHT }
+        Self { vertices, attributes, locks, weights: (NORMAL_WEIGHT, COLOR_WEIGHT) }
     }
 
     fn adapter(&self) -> VertexDataAdapter<'_> {
@@ -290,21 +299,23 @@ impl<'a> Ctx<'a> {
         (out, error)
     }
 
-    /// The best level of at most `limit` indices, or `None` when nothing reaches it.
+    /// The best level of at most `limit` indices, or `None` when nothing reaches it. Quadric errors
+    /// include the weighted normal and color deviation.
     fn reduce(&self, base: &[u32], target: usize, limit: usize, thin: bool) -> Option<Level> {
         let max_error = self.extent(base) * MAX_REL_ERROR;
         let options = SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune | SimplifyOptions::Permissive;
-        let quadric = self.quadric(base, target, max_error, (self.normal_weight, COLOR_WEIGHT), options);
+        let quadric = self.quadric(base, target, max_error, self.weights, options);
         let fits = |l: &Level| l.0.len() >= MIN_INDICES && l.0.len() <= limit;
         if fits(&quadric) && quadric.0.len() <= target + target / 4 {
             return Some(quadric);
         }
-        // Stalled: compare with vertex clustering, whose error is about its cell size.
+        // Stalled: compare with vertex clustering. It ignores attributes, so charge it the cell
+        // diagonal, the farthest a vertex can move.
         let clustered = (!thin)
             .then(|| {
                 CELLS.iter().filter(|&&cell| cell <= max_error).find_map(|&cell| {
                     let out = cluster_indices(self.vertices, base, cell, true);
-                    let level = (out, cell);
+                    let level = (out, cell * 3f32.sqrt());
                     (level.0.len() <= target + target / 4).then_some(level)
                 })
             })
@@ -348,7 +359,7 @@ impl<'a> Ctx<'a> {
                 let target = ((part.len() as f32 * ratio) as usize / 3 * 3).max(12);
                 let options = SimplifyOptions::ErrorAbsolute | SimplifyOptions::Permissive;
                 let max_error = self.extent(part) * 0.5;
-                let (out, e) = self.quadric(part, target, max_error, (self.normal_weight, COLOR_WEIGHT), options);
+                let (out, e) = self.quadric(part, target, max_error, self.weights, options);
                 error = error.max(e);
                 level.extend(out);
             }
