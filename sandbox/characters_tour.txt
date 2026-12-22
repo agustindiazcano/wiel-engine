@@ -1,0 +1,50 @@
+# Textured characters: both outfits, both render modes, gait, far LODs and first person.
+god on
+hud off
+tod day
+yaw 0
+freeze on
+gfx photoreal
+outfit officer
+weapon 1
+cam lens 45 0.1
+cam pose 1.1 1.55 1.7 0 1.05 0.1
+frames 3
+screenshot sandbox/out/ch_officer_pistol.png
+gfx toaster
+weapon 3
+frames 3
+screenshot sandbox/out/ch_officer_toaster.png
+cam free
+gfx photoreal
+weapon 1
+cam fps
+frames 4
+screenshot sandbox/out/ch_officer_fps_pistol.png
+cam tactical
+outfit marine
+weapon 3
+allies 4
+select all
+order 6 6
+cam lens 45 0.5
+freeze off
+wait 1.0
+freeze on
+cam orbit 0.6 0.45 9
+frames 4
+screenshot sandbox/out/ch_squad.png
+gfx toaster
+cam orbit 0.6 0.5 15
+frames 4
+screenshot sandbox/out/ch_squad_far.png
+stats
+map lv426
+skip
+gfx photoreal
+freeze off
+wait 0.5
+cam orbit 0.6 0.35 5
+frames 4
+screenshot sandbox/out/ch_lv426.png
+quit

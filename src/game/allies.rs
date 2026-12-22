@@ -5,7 +5,7 @@ use crate::engine::camera::TacticalCamera;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
-use crate::game::soldier::{self, SoldierPose};
+use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::weapons::WeaponKind;
 use crate::game::world::World;
 use crate::game::zombie::ZombieManager;
@@ -507,6 +507,7 @@ impl AllyManager {
                     reload: 0.0,
                     death: 0.0,
                     weapon,
+                    outfit: Outfit::Marine,
                     // Blue-gray fatigues tell the squad apart from the player.
                     tint: lerp_col([0.72, 0.92, 1.18, 1.0], flash_col, ally.hit_flash),
                 },

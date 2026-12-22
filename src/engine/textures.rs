@@ -48,6 +48,9 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_BARK => (bark, 6.0),
         MAT_ROCK => (rock, 4.2),
         MAT_CAMO => (camo, 0.9),
+        MAT_TWILL => (twill, 0.5),
+        MAT_MOLDED => (molded, 0.22),
+        MAT_ANODIZED => (anodized, 0.10),
         _ => (chitin, 3.0),
     }
 }
@@ -403,6 +406,17 @@ fn cloth(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.90 + (1.0 - weave) * 0.07 }
 }
 
+/// 15: uniform twill: diagonal ribs over fine threads, faint wear.
+fn twill(u: f32, v: f32) -> Texel {
+    const THREADS: f32 = 128.0;
+    let rib = 0.5 + 0.5 * ((u + v) * THREADS * 0.5 * std::f32::consts::TAU).sin();
+    let thread = 0.5 + 0.5 * (v * THREADS * std::f32::consts::TAU).sin();
+    let wear = tile_fbm(u, v, 4, 4, 443);
+    let h = 0.30 + rib * 0.20 + thread * 0.08 + wear * 0.20;
+    let tone = lerp(0.93, 1.05, rib) * lerp(0.88, 1.12, wear);
+    Texel { h, rgb: grey(tone), rough: 0.84 + (1.0 - rib) * 0.08 }
+}
+
 /// Plain weave height (0..1) and which thread set is on top.
 fn weave(u: f32, v: f32, threads: f32) -> (f32, f32) {
     let (x, y) = (u * threads, v * threads);
@@ -499,6 +513,23 @@ fn gunmetal(u: f32, v: f32) -> Texel {
     let scratch = crease(u, v, 8, 2, 617, 0.006) * smoothstep(0.52, 0.68, smudge);
     let k = 0.86 + brush * 0.12 + smudge * 0.16 + scratch * 0.75;
     Texel { h: 0.5 + brush * 0.12 - scratch * 0.12, rgb: [k, k, k * 1.02], rough: 0.34 + smudge * 0.20 + brush * 0.06 - scratch * 0.1 }
+}
+
+/// Weapon polymer: sub-millimeter spark-eroded grain, polished where hands rub it.
+fn molded(u: f32, v: f32) -> Texel {
+    let grain = tile_noise(u, v, 170, 701) * 0.6 + tile_noise(u, v, 256, 709) * 0.4;
+    let rub = tile_fbm(u, v, 3, 4, 719);
+    let k = 0.94 + grain * 0.08 + rub * 0.08;
+    Texel { h: 0.35 + grain * 0.3, rgb: grey(k), rough: 0.70 - rub * 0.22 + grain * 0.08 }
+}
+
+/// Black anodized metal: blasted micro texture, faint handling marks and sparse hairlines.
+fn anodized(u: f32, v: f32) -> Texel {
+    let blast = tile_noise(u, v, 256, 727);
+    let marks = tile_fbm(u, v, 4, 4, 733);
+    let hair = smoothstep(0.93, 0.99, tile_fbm(wrap01(u + v), wrap01(v * 24.0), 24, 2, 739));
+    let k = 0.92 + blast * 0.07 + marks * 0.12 + hair * 0.35;
+    Texel { h: 0.4 + blast * 0.2, rgb: grey(k), rough: 0.56 - marks * 0.18 + blast * 0.05 }
 }
 
 /// 11: furrowed conifer bark (furrows run along V).

@@ -1,0 +1,72 @@
+# Police tactical officer: T-pose turnaround, close-ups, armed poses and first person.
+god on
+freeze on
+hud off
+gfx photoreal
+tod day
+outfit officer
+tpose on
+yaw 0
+frames 3
+cam pose 0 1.10 2.45 0 0.90 0
+frames 2
+screenshot sandbox/out/officer_tpose_front.png
+cam pose 1.65 1.35 1.65 0 0.90 0
+frames 2
+screenshot sandbox/out/officer_tpose_left34.png
+cam pose -1.65 1.35 1.65 0 0.90 0
+frames 2
+screenshot sandbox/out/officer_tpose_right34.png
+cam pose 0 1.20 -2.45 0 0.90 0
+frames 2
+screenshot sandbox/out/officer_tpose_back.png
+cam lens 22 0.1
+cam pose 0.42 1.68 0.90 0 1.61 0
+frames 2
+screenshot sandbox/out/officer_head.png
+cam lens 45 0.1
+cam pose 0.30 1.36 0.80 0 1.24 0
+frames 2
+screenshot sandbox/out/officer_chest.png
+cam pose -0.70 1.05 0.55 -0.08 0.88 0
+frames 2
+screenshot sandbox/out/officer_belt_right.png
+cam pose 0.80 1.08 0.40 0.05 0.92 0
+frames 2
+screenshot sandbox/out/officer_belt_left.png
+cam pose 0.42 0.42 0.72 0 0.20 0.03
+frames 2
+screenshot sandbox/out/officer_boots.png
+cam pose 0.95 1.60 0.45 0.74 1.34 0
+frames 2
+screenshot sandbox/out/officer_hand.png
+tpose off
+weapon 3
+cam pose 1.5 1.55 2.0 0 1.0 0
+frames 2
+screenshot sandbox/out/officer_rifle.png
+cam pose -1.3 1.5 2.0 0 1.0 0
+frames 2
+screenshot sandbox/out/officer_rifle_right.png
+weapon 1
+cam pose 1.3 1.6 1.7 0 1.05 0.1
+frames 2
+screenshot sandbox/out/officer_pistol.png
+gfx toaster
+weapon 3
+cam pose 1.5 1.55 2.0 0 1.0 0
+frames 2
+screenshot sandbox/out/officer_rifle_toaster.png
+cam lens 45 0.5
+cam free
+gfx photoreal
+freeze off
+cam tactical
+cam orbit 0.6 0.5 8
+frames 4
+screenshot sandbox/out/officer_tactical.png
+cam fps
+frames 4
+screenshot sandbox/out/officer_fps.png
+stats
+quit

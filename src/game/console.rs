@@ -15,6 +15,7 @@ use glam::{Vec2, Vec3};
 
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{GraphicsMode, MapId, RenderStats, TimeOfDay};
+use crate::game::soldier::Outfit;
 use crate::game::weapons::WeaponKind;
 use crate::game::Game;
 
@@ -26,6 +27,7 @@ commands (one per line, '#' comments):
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
+  cam lens FOV_DEG NEAR        field of view and near plane (default 45 0.5)
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
   cam free                     release a locked pose
   skip                         skip the cinematic
@@ -35,11 +37,17 @@ commands (one per line, '#' comments):
   stats                        print telemetry
   bench SECONDS                measure frame / update / render CPU times (use --novsync)
   god on|off                   ignore player damage
+  hud on|off                   show or hide the HUD (clean captures)
   freeze on|off                pause simulation (rendering continues)
   timescale F                  simulation speed multiplier
   fixeddt SECONDS|off          fixed simulation step (deterministic runs)
   tp X Z                       teleport the player
   gold N | weapon 1-5          economy / unlock + equip weapon
+  outfit marine|officer        player character model
+  models textured|procedural   soldier meshes: converted Rocketbox or built in code
+  tpose on|off                 show the player unarmed in T-pose
+  inspect on|off               show only the active weapon, 1.4 m above the player position
+  yaw RADIANS                  turn the player (use with freeze on)
   allies N                     hire N allied soldiers next to the player
   spawn N                      spawn N hostiles at the arena edge
   select all|none | order X Z | follow   RTS squad commands
@@ -275,8 +283,15 @@ impl DebugConsole {
                         game.camera.zoom(d);
                     }
                 }
+                Some("lens") => match (num(2), num(3)) {
+                    (Some(fov), Some(near)) => {
+                        game.camera.fov_y = fov.clamp(5.0, 120.0).to_radians();
+                        game.camera.near = near.clamp(0.02, 5.0);
+                    }
+                    _ => println!("[console] usage: cam lens FOV_DEG NEAR"),
+                },
                 Some("free") => game.camera.cinematic = None,
-                _ => println!("[console] usage: cam tactical|fps|pose|orbit|free"),
+                _ => println!("[console] usage: cam tactical|fps|pose|lens|orbit|free"),
             },
             "skip" => game.skip_cinematic(),
             "wait" => {
@@ -327,6 +342,7 @@ impl DebugConsole {
                 return true;
             }
             "god" => game.god_mode = on(1),
+            "hud" => game.hide_hud = !on(1),
             "freeze" => self.frozen = on(1),
             "timescale" => self.timescale = num(1).unwrap_or(1.0).clamp(0.0, 20.0),
             "fixeddt" => self.fixed_dt = num(1).map(|v| v.clamp(0.001, 0.1)),
@@ -343,6 +359,19 @@ impl DebugConsole {
                     game.player.equip_weapon(w);
                 }
             }
+            "outfit" => match parts.get(1).copied() {
+                Some("marine") => game.player.outfit = Outfit::Marine,
+                Some("officer") => game.player.outfit = Outfit::Officer,
+                _ => println!("[console] usage: outfit marine|officer"),
+            },
+            "models" => match parts.get(1).copied() {
+                Some("textured") => renderer.procedural_soldiers = false,
+                Some("procedural") => renderer.procedural_soldiers = true,
+                _ => println!("[console] usage: models textured|procedural"),
+            },
+            "tpose" => game.player.bind_pose = on(1),
+            "inspect" => game.player.inspect_weapon = on(1),
+            "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
             "allies" => {
                 for _ in 0..num(1).unwrap_or(1.0) as u32 {
                     game.allies.spawn_near(game.player.position, &game.world);

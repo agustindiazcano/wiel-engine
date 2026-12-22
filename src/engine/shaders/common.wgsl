@@ -51,7 +51,8 @@ const MAT_BARK: u32 = 11u;
 const MAT_ROCK: u32 = 12u;
 const MAT_CAMO: u32 = 13u;
 const MAT_CHITIN: u32 = 14u;
-const MAT_LAST: f32 = 14.0;
+const MAT_TWILL: u32 = 15u;
+const MAT_LAST: f32 = 17.0;
 
 struct VertexInput {
     @location(0) pos: vec3<f32>,
@@ -98,6 +99,9 @@ fn material_params(id: u32) -> vec4<f32> {
         case 11u: { return vec4<f32>(0.80, 0.030, 0.0, 0.04); }
         case 12u: { return vec4<f32>(0.26, 0.026, 0.0, 0.05); }
         case 13u: { return vec4<f32>(1.70, 0.0, 0.0, 0.03); }
+        case 15u: { return vec4<f32>(7.00, 0.0, 0.0, 0.03); }
+        case 16u: { return vec4<f32>(8.00, 0.0, 0.0, 0.04); }
+        case 17u: { return vec4<f32>(8.00, 0.0, 0.30, 0.05); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
 }

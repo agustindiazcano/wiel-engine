@@ -21,12 +21,18 @@
 - [x] **Fase 4 de optimización** (`docs/PERFORMANCE_ARCHITECTURE.md`): arena de geometría, LOD por error en pantalla, sombras estáticas en caché, instancias de 56 B, PCF bilineal, HUD en el último pass, `StagingBelt`, una sola construcción de grilla por tick.
 - [x] **glTF model pipeline** (`tools/models`, `assets/models`, `mesh/assets.rs`): marine, infected, stalker, barrel, crate, sandbags, brood pod and rock, plus STL exports and CI. Weapons stay procedural and are not exported.
 
+- [x] **Oficial táctico policial** (`mesh/officer.rs`): 83k triángulos, atuendo por defecto del jugador (`Outfit::Officer`); la escuadra sigue como marines.
+- [x] **Carabina negra del oficial** (`mesh/carbine.rs`): reemplaza al fusil solo con `Outfit::Officer`; mismos anclajes que `weapons::rifle`. Empuñadura, guardamonte y culata rehechos con `mesh/plate.rs`; acabados `MAT_MOLDED` y `MAT_ANODIZED`.
+- [x] **Marine y oficial texturados** (`characters.rs`, `tools/characters/convert.py`): avatares de Microsoft Rocketbox (MIT) con skinning, color 2048 BC1, normales y rugosidad 1024 BC3, 3 LODs y brazos en primera persona. Reemplazan a los procedurales, que quedan de respaldo.
+
 ## Pendiente (Siguiente Iteración)
 - [ ] 🔴 **Medir el remodelado en la UHD 620** con `sandbox/bench.txt` (solo se midió con Vulkan por software, donde es ~2x más lento). La Fase 4 baja los triángulos a la mitad; si TOASTER sigue bajo 60 FPS, ver la tabla *Tuning* de `docs/PERFORMANCE_ARCHITECTURE.md`.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos; la Fase 4 ya quitó `tracers.remove(0)`, los `retain` y los staging buffers por escritura.
 - [ ] 🔴 **Measure the glTF models on the UHD 620**: run `sandbox/bench.txt` with and without `--procedural-models`. If TOASTER drops below 60 FPS, lower `TRI_SCALE` in `tools/models/wiel_models/creatures.py`.
 - [ ] 🟡 **Pick one art direction**: `art/industrial-horror` also remodels the patrol and the enemies and conflicts with this work.
+- [ ] 🟡 **Medir los personajes texturados en la UHD 620** (`models textured` contra `models procedural`, con `allies 30`); solo se midió con lavapipe.
+- [ ] 🟢 **Decidir los parches** de los texturados: bandera de EE.UU. en el marine y `S.W.A.T.` en el oficial.
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
 - [ ] 🟢 **Hitbox de corredores cuadrúpedos** (altura de impacto `1.18` aproximada).
 - [ ] 🟢 **Limpieza de warnings** (`dead_code` / re-exports en `src/engine/mod.rs`, `HumanoidLimb` legado).

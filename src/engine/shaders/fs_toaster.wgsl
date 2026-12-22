@@ -65,25 +65,10 @@ fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return extra;
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Derivatives need uniform control flow: take them before the emissive return.
-    let dpx = dpdx(in.obj_pos.xyz);
-    let dpy = dpdy(in.obj_pos.xyz);
-    let fx = in.world_pos.w;
-    let fog_t = in.world_normal.w;
-
-    // Emissive fast-path (tracers, muzzle flashes, sparks)
-    if (fx > 0.5) {
-        let emissive = in.tint.rgb * fx;
-        return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
-    }
-
+// Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `mp` = material_params.
+fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     let world_pos = in.world_pos.xyz;
-    let mp = in.mat_params;
-    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
-    let flash = max(-fx, 0.0);
+    let flash = max(-in.world_pos.w, 0.0);
     let base_color = in.tint.rgb * ar.rgb * 2.0;
 
     let n = normalize(in.world_normal.xyz);
@@ -130,6 +115,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let flash_col = select(vec3<f32>(1.0, 0.42, 0.28), vec3<f32>(0.22, 0.95, 0.18), in.mat_id == MAT_CHITIN);
     lit = lit + flash_col * (flash * (0.12 + 0.40 * fres));
 
-    lit = mix(lit, scene.fog_color.rgb, fog_t);
+    lit = mix(lit, scene.fog_color.rgb, in.world_normal.w);
     return vec4<f32>(tonemap_aces(lit), 1.0);
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Derivatives need uniform control flow: take them before the emissive return.
+    let dpx = dpdx(in.obj_pos.xyz);
+    let dpy = dpdy(in.obj_pos.xyz);
+    let fx = in.world_pos.w;
+    let fog_t = in.world_normal.w;
+
+    // Emissive fast-path (tracers, muzzle flashes, sparks)
+    if (fx > 0.5) {
+        let emissive = in.tint.rgb * fx;
+        return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
+    }
+
+    let mp = in.mat_params;
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
+    return shade(in, ar, mp);
 }

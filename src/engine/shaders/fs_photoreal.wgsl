@@ -119,6 +119,87 @@ fn eval_ggx_light(
     return (diffuse + spec) * radiance * n_dot_l;
 }
 
+// Fog color with the sun glare. `v` points to the camera.
+fn glare_fog(v: vec3<f32>) -> vec3<f32> {
+    let glare = max(dot(-v, scene.sun_dir.xyz), 0.0);
+    let glare2 = glare * glare;
+    let glare4 = glare2 * glare2;
+    return scene.fog_color.rgb + glare4 * glare4 * 0.32 * scene.sun_color.rgb;
+}
+
+// Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `v` points to the
+// camera, `mp` = material_params.
+fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32>, mp: vec4<f32>, v: vec3<f32>, fog_col: vec3<f32>) -> vec4<f32> {
+    let l = scene.sun_dir.xyz;
+    let roughness = clamp(ar.a, 0.10, 0.98);
+    let base = clamp(in.tint.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
+    let metallic = mp.z;
+    let albedo = base * (1.0 - metallic);
+    let f0 = mix(vec3<f32>(mp.w), base * 2.2 + vec3<f32>(0.06), metallic);
+
+    let n_dot_v = max(dot(n, v), 0.001);
+    let n_dot_l = max(dot(n, l), 0.0);
+
+    var shadow = 0.0;
+    if (n_dot_l > 0.001 && dot(geo_n, l) > 0.0) {
+        shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l);
+    }
+
+    var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
+
+    // Thin-surface transmission: leaves and skin glow softly when lit from behind.
+    if (in.mat_id == MAT_FOLIAGE || in.mat_id == MAT_SKIN) {
+        let wrap = clamp((dot(-geo_n, l) + 0.45) / 1.45, 0.0, 1.0);
+        let tint = select(vec3<f32>(1.0, 0.36, 0.22), vec3<f32>(0.85, 1.0, 0.35), in.mat_id == MAT_FOLIAGE);
+        color = color + albedo * tint * scene.sun_color.rgb * (wrap * 0.22);
+    }
+
+    // Hemisphere irradiance + split-sum approximated sky reflection (Karis analytic BRDF).
+    let ambient_strength = scene.sun_dir.w;
+    let hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let irrad = hemi * ambient_strength;
+    let r_dir = reflect(-v, n);
+    let env = mix(sky_env(r_dir), hemi, roughness * roughness);
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r4 = roughness * c0 + c1;
+    let a004 = min(r4.x * r4.x, exp2(-9.28 * n_dot_v)) * r4.x + r4.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r4.zw;
+    color = color + (albedo * irrad + env * (f0 * ab.x + ab.y) * min(ambient_strength * 1.8, 1.0)) * ao;
+
+    // Tactical flashlight + warm muzzle flash share the same origin.
+    if (scene.flash_dir.w > 0.01 || scene.flash_pos.w > 0.01) {
+        let to_frag = in.world_pos.xyz - scene.flash_pos.xyz;
+        let d2 = dot(to_frag, to_frag);
+        if (d2 < SPOT_RANGE * SPOT_RANGE) {
+            let d = sqrt(d2);
+            let dir = to_frag / max(d, 1e-4);
+            let cos_angle = dot(dir, scene.flash_dir.xyz);
+            if (scene.flash_dir.w > 0.01 && cos_angle > 0.75) {
+                let cone = smoothstep(0.75, 0.94, cos_angle);
+                let range_fade = 1.0 - d / SPOT_RANGE;
+                let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
+                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(3.8, 3.5, 2.95) * atten, albedo, roughness, f0, n_dot_v);
+                // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
+                color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
+            }
+            if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
+                let range_fade = 1.0 - d / MUZZLE_RANGE;
+                let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d2);
+                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(6.5, 3.6, 1.25) * atten, albedo, roughness, f0, n_dot_v);
+            }
+        }
+    }
+
+    // Subtle rim silhouette separation + hit flash (acid green on LV-426 creatures).
+    let rim = pow(max(1.0 - n_dot_v, 0.0), 3.2) * (0.28 + 0.72 * n_dot_l);
+    color = color + mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45) * (rim * 0.12 * ao);
+    let flash_col = select(vec3<f32>(2.0, 0.85, 0.55), vec3<f32>(0.35, 2.0, 0.25), in.mat_id == MAT_CHITIN);
+    color = color + flash_col * (max(-in.world_pos.w, 0.0) * (0.08 + 0.30 * rim));
+
+    return vec4<f32>(mix(color, fog_col, in.world_normal.w), 1.0);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Derivatives need uniform control flow: take them before the emissive return.
@@ -132,12 +213,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let to_cam = scene.camera_pos.xyz - world_pos;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
-    let l = scene.sun_dir.xyz;
     let fog_t = in.world_normal.w;
-    let glare2 = max(dot(-v, l), 0.0) * max(dot(-v, l), 0.0);
-    let glare4 = glare2 * glare2;
-    let sun_glare = glare4 * glare4 * 0.32 * scene.sun_color.rgb;
-    let fog_col = scene.fog_color.rgb + sun_glare;
+    let fog_col = glare_fog(v);
 
     // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
     if (fx > 0.5) {
@@ -182,72 +259,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
 
-    let ao = nh.b;
-    let roughness = clamp(ar.a, 0.10, 0.98);
-    let base = clamp(in.tint.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
-    let metallic = mp.z;
-    let albedo = base * (1.0 - metallic);
-    let f0 = mix(vec3<f32>(mp.w), base * 2.2 + vec3<f32>(0.06), metallic);
-
-    let n_dot_v = max(dot(n, v), 0.001);
-    let n_dot_l = max(dot(n, l), 0.0);
-
-    var shadow = 0.0;
-    if (n_dot_l > 0.001 && dot(geo_n, l) > 0.0) {
-        shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l);
-    }
-
-    var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
-
-    // Thin-surface transmission: leaves and skin glow softly when lit from behind.
-    if (in.mat_id == MAT_FOLIAGE || in.mat_id == MAT_SKIN) {
-        let wrap = clamp((dot(-geo_n, l) + 0.45) / 1.45, 0.0, 1.0);
-        let tint = select(vec3<f32>(1.0, 0.36, 0.22), vec3<f32>(0.85, 1.0, 0.35), in.mat_id == MAT_FOLIAGE);
-        color = color + albedo * tint * scene.sun_color.rgb * (wrap * 0.22);
-    }
-
-    // Hemisphere irradiance + split-sum approximated sky reflection (Karis analytic BRDF).
-    let ambient_strength = scene.sun_dir.w;
-    let hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let irrad = hemi * ambient_strength;
-    let r_dir = reflect(-v, n);
-    let env = mix(sky_env(r_dir), hemi, roughness * roughness);
-    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
-    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
-    let r4 = roughness * c0 + c1;
-    let a004 = min(r4.x * r4.x, exp2(-9.28 * n_dot_v)) * r4.x + r4.y;
-    let ab = vec2<f32>(-1.04, 1.04) * a004 + r4.zw;
-    color = color + (albedo * irrad + env * (f0 * ab.x + ab.y) * min(ambient_strength * 1.8, 1.0)) * ao;
-
-    // Tactical flashlight + warm muzzle flash share the same origin.
-    if (scene.flash_dir.w > 0.01 || scene.flash_pos.w > 0.01) {
-        let to_frag = world_pos - scene.flash_pos.xyz;
-        let d2 = dot(to_frag, to_frag);
-        if (d2 < SPOT_RANGE * SPOT_RANGE) {
-            let d = sqrt(d2);
-            let dir = to_frag / max(d, 1e-4);
-            let cos_angle = dot(dir, scene.flash_dir.xyz);
-            if (scene.flash_dir.w > 0.01 && cos_angle > 0.75) {
-                let cone = smoothstep(0.75, 0.94, cos_angle);
-                let range_fade = 1.0 - d / SPOT_RANGE;
-                let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
-                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(3.8, 3.5, 2.95) * atten, albedo, roughness, f0, n_dot_v);
-                // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
-                color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
-            }
-            if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
-                let range_fade = 1.0 - d / MUZZLE_RANGE;
-                let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d2);
-                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(6.5, 3.6, 1.25) * atten, albedo, roughness, f0, n_dot_v);
-            }
-        }
-    }
-
-    // Subtle rim silhouette separation + hit flash (acid green on LV-426 creatures).
-    let rim = pow(1.0 - n_dot_v, 3.2) * (0.28 + 0.72 * n_dot_l);
-    color = color + mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45) * (rim * 0.12 * ao);
-    let flash_col = select(vec3<f32>(2.0, 0.85, 0.55), vec3<f32>(0.35, 2.0, 0.25), in.mat_id == MAT_CHITIN);
-    color = color + flash_col * (max(-fx, 0.0) * (0.08 + 0.30 * rim));
-
-    return vec4<f32>(mix(color, fog_col, fog_t), 1.0);
+    return shade(in, ar, nh.b, geo_n, n, mp, v, fog_col);
 }

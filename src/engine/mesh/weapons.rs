@@ -58,13 +58,13 @@ fn rail(b: &mut MeshBuilder, y: f32, z0: f32, z1: f32, col: Rgb) {
 }
 
 /// Barrel end: crown ring with a dark bore.
-fn bore(b: &mut MeshBuilder, y: f32, z: f32, r_out: f32, r_in: f32, col: Rgb) {
+pub(super) fn bore(b: &mut MeshBuilder, y: f32, z: f32, r_out: f32, r_in: f32, col: Rgb) {
     b.mat(MAT_GUNMETAL);
     b.loft(&[rz(0.0, y, z - 0.004, r_out, r_out, col), rz(0.0, y, z, r_out * 0.9, r_out * 0.9, col), rz(0.0, y, z, r_in, r_in, col), rz(0.0, y, z - 0.012, r_in, r_in, void())], 14, false, true);
 }
 
 /// Curved box magazine following an arc from the well.
-fn curved_mag(b: &mut MeshBuilder, top: glam::Vec3, len: f32, w: f32, d: f32, sweep: f32, col: Rgb) {
+pub(super) fn curved_mag(b: &mut MeshBuilder, top: glam::Vec3, len: f32, w: f32, d: f32, sweep: f32, col: Rgb) {
     let n = 6;
     let rings: Vec<Ring> = (0..=n)
         .map(|k| {

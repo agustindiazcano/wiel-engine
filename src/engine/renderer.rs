@@ -5,6 +5,7 @@ use wgpu::util::StagingBelt;
 use winit::window::Window;
 
 use crate::engine::geometry::{GeometryArena, GpuMesh};
+use crate::engine::characters::{CharacterId, Characters, Frame, Targets, BONES};
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
@@ -30,6 +31,8 @@ const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_CREATURE_CAPACITY: usize = 512;
 /// Beyond this distance creatures switch to their low-poly mesh (TOASTER, PHOTOREAL).
 const CREATURE_LOD_DIST: [f32; 2] = [15.0, 24.0];
+/// Textured characters (TOASTER, PHOTOREAL): distances where the 35% and the 10% mesh take over.
+const CHARACTER_LOD_DIST: [[f32; 2]; 2] = [[6.0, 18.0], [14.0, 55.0]];
 /// Largest on-screen deviation a detail level may introduce, in pixels (TOASTER, PHOTOREAL).
 const LOD_ERROR_PX: [f32; 2] = [1.5, 0.8];
 /// Instances whose bounding radius covers less than this fraction of the distance are skipped
@@ -347,6 +350,9 @@ pub struct Renderer {
     // GPU-animated creatures
     zombies: CreatureBatch,
     xenos: CreatureBatch,
+    characters: Option<Characters>,
+    /// Console switch that forces the procedural soldiers.
+    pub procedural_soldiers: bool,
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -394,7 +400,8 @@ impl Renderer {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("toaster_engine_device"),
-                    required_features: rg11b10,
+                    // Textured characters need BC; without it soldiers use the procedural models.
+                    required_features: rg11b10 | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
@@ -773,6 +780,11 @@ impl Renderer {
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
         let zombies = CreatureBatch::new(&device, "zombie_instances", MeshId::ZombieUnified, MeshId::ZombieLod);
         let xenos = CreatureBatch::new(&device, "xeno_instances", MeshId::XenomorphUnified, MeshId::XenomorphLod);
+        let characters = Characters::new(
+            &device,
+            &queue,
+            &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
+        );
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
@@ -820,6 +832,8 @@ impl Renderer {
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             zombies,
             xenos,
+            characters,
+            procedural_soldiers: false,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
@@ -880,6 +894,9 @@ impl Renderer {
         }
         self.zombies.clear();
         self.xenos.clear();
+        if let Some(c) = &mut self.characters {
+            c.clear();
+        }
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
@@ -1028,6 +1045,36 @@ impl Renderer {
         }
     }
 
+    /// Joint offsets of a textured character, or `None` when the procedural soldier must be used.
+    pub fn character_frame(&self, id: CharacterId) -> Option<Frame> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.frame(id))
+    }
+
+    /// Joints of the T-pose stored with a textured character.
+    pub fn character_bind_pose(&self, id: CharacterId) -> Option<[Mat4; BONES]> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.bind_pose(id))
+    }
+
+    pub fn submit_character(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        let visible = radius <= 0.0 || self.frustum.contains_sphere(center, radius);
+        if !visible {
+            self.culled_count += 1;
+        }
+        let shadow = in_shadow_box(self.shadow_center, center, radius) && self.shadow_reaches_view(center, radius);
+        let distance = center.distance(self.camera_pos);
+        let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
+        if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
+            c.push(id, bones, tint, visible.then_some(lod), shadow, false);
+        }
+    }
+
+    /// First-person arms: only the arm triangles, never culled, without a shadow.
+    pub fn submit_character_arms(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4]) {
+        if let Some(c) = &mut self.characters {
+            c.push(id, bones, tint, Some(0), false, true);
+        }
+    }
+
     pub fn submit_zombie(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
         let mesh = self.zombies.mesh_far;
         let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
@@ -1142,6 +1189,10 @@ impl Renderer {
         self.zombies.upload(&mut uploader);
         self.xenos.upload(&mut uploader);
         self.belt.finish();
+        if let Some(c) = &mut self.characters {
+            c.upload(&self.device, &self.queue);
+        }
+        let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let zombie_main_count = self.zombies.visible();
         let xeno_main_count = self.xenos.visible();
 
@@ -1154,7 +1205,8 @@ impl Renderer {
             let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
             let has_dynamic = !dynamic.is_empty()
                 || !self.zombies.shadow.is_empty()
-                || !self.xenos.shadow.is_empty();
+                || !self.xenos.shadow.is_empty()
+                || self.characters.as_ref().is_some_and(|c| c.casts_shadows());
             if let Some((cache, cache_view)) = &self.static_shadow {
                 if self.draws_static_casters() {
                     let mut pass = self.begin_shadow_pass(&mut encoder, cache_view, wgpu::LoadOp::Clear(1.0));
@@ -1179,6 +1231,8 @@ impl Renderer {
                     self.draw_casters(&mut pass, dynamic),
                     self.zombies.draw_shadow(&mut pass, &self.arena, &self.zombie_shadow_pipeline),
                     self.xenos.draw_shadow(&mut pass, &self.arena, &self.xeno_shadow_pipeline),
+                    // Last: characters bind their own vertex and index buffers.
+                    self.characters.as_ref().map_or((0, 0), |c| c.draw_shadow(&mut pass)),
                 ] {
                     draw_calls += calls;
                     triangles += tris;
@@ -1221,6 +1275,12 @@ impl Renderer {
             });
 
             main_pass.set_bind_group(0, &self.scene_bind_group, &[]);
+            // Characters bind their own vertex and index buffers, so they go before the arena.
+            if let Some(c) = &self.characters {
+                let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
+            }
             self.arena.bind(&mut main_pass);
             for (calls, tris) in [
                 self.zombies.draw(&mut main_pass, &self.arena, &pipes.zombie),
@@ -1373,7 +1433,7 @@ impl Renderer {
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances + zombie_main_count + xeno_main_count,
+            total_instances: main_instances + zombie_main_count + xeno_main_count + character_count,
             culled_instances: self.culled_count,
             triangles,
         })
@@ -1995,6 +2055,8 @@ mod shader_tests {
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
+            wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
         ];
         for source in modules {

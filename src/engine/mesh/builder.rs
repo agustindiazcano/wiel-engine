@@ -365,6 +365,29 @@ impl MeshBuilder {
         }
     }
 
+    /// Smooth skin over arbitrary cross-sections with equal point counts. A quad faces
+    /// `(next point) x (next row)`, or the opposite side with `flip`.
+    pub fn skin(&mut self, rows: &[Vec<Vec3>], closed: bool, flip: bool, col: Rgb) {
+        let m = self.mark();
+        let n = rows[0].len();
+        for row in rows {
+            assert_eq!(row.len(), n, "skin rows must have equal point counts");
+            for &p in row {
+                self.vert(p, Vec3::Y, col);
+            }
+        }
+        let at = |r: usize, k: usize| (m.v + r * n + k % n) as u16;
+        for r in 0..rows.len() - 1 {
+            for k in 0..if closed { n } else { n - 1 } {
+                let (a, b, c, d) = (at(r, k), at(r, k + 1), at(r + 1, k + 1), at(r + 1, k));
+                let (b, d) = if flip { (d, b) } else { (b, d) };
+                self.tri_idx(a, b, c);
+                self.tri_idx(a, c, d);
+            }
+        }
+        self.smooth_normals(m);
+    }
+
     fn disc(&mut self, r: &Ring, sides: usize, out: Vec3) {
         let n = r.u.cross(r.v).normalize_or(out);
         let flip = n.dot(out) < 0.0;

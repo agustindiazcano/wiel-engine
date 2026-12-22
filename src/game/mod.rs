@@ -53,6 +53,8 @@ pub struct Game {
     pub cinematic: DropshipCinematic,
     /// Debug console: player ignores incoming damage.
     pub god_mode: bool,
+    /// Sandbox captures without HUD.
+    pub hide_hud: bool,
     pending_skip: bool,
     // RTS squad control state
     prev_left_down: bool,
@@ -92,6 +94,7 @@ impl Game {
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
             god_mode: false,
+            hide_hud: false,
             pending_skip: false,
             prev_left_down: false,
             prev_right_down: false,
@@ -583,18 +586,20 @@ impl Game {
         }
         self.effects.render(renderer);
         self.render_order_marker(renderer);
-        self.effects.submit_hud(
-            renderer,
-            &self.camera,
-            &self.player,
-            &self.zombies,
-            &self.allies,
-            self.input.mouse_pos,
-            self.screen_w,
-            self.screen_h,
-            self.menu.open || self.shop.open || self.cinematic.active,
-        );
-        self.render_rts_hud(renderer);
+        if !self.hide_hud {
+            self.effects.submit_hud(
+                renderer,
+                &self.camera,
+                &self.player,
+                &self.zombies,
+                &self.allies,
+                self.input.mouse_pos,
+                self.screen_w,
+                self.screen_h,
+                self.menu.open || self.shop.open || self.cinematic.active,
+            );
+            self.render_rts_hud(renderer);
+        }
         self.shop.render(
             renderer,
             self.player.gold,
