@@ -19,6 +19,9 @@ src/
 │   ├── types.rs             # Contratos POD (Vertex, InstanceRaw, SceneUniform, HudVertex, MeshId)
 │   ├── math.rs              # Transform, Aabb, Ray, Frustum (wgpu clip-space [0,1])
 │   ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
+│   ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
+│   ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
+│   ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
 │   ├── input.rs             # Estado de teclado y mouse
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
@@ -68,6 +71,10 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
 - `models textured|procedural` alterna los soldados; `sandbox/characters_tour.txt` captura los texturados.
 - `--headless --script X` captura sin ventana; `lineup`, `cam hostile N` y `cam prop crate|spire|egg|tree|sandbag|barrel|ruinwall N` encuadran modelos.
+- Rendimiento: `--size 1920x1009` fija el tamaño, `--gpu-timing` mide cada pase de GPU, `bench S [archivo.csv]` informa ritmo de frames y los peores,
+  `omit PARTE..` saca partes del pase principal y `abshaders RONDAS DIR..` compara carpetas de shaders en un mismo proceso (con `--novsync`).
+  `--shader-dir DIR` lee los shaders del disco. `sandbox/bench_squad.txt` imita una partida real. No comparar tiempos de GPU entre corridas: la frecuencia varía.
+- `cargo build --profile iter` compila en ~15 s para iterar; las cifras finales salen de `--release`.
 - `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
