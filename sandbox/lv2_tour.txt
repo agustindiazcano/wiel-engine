@@ -1,0 +1,20 @@
+# LV-2: opening, warehouse and contamination alarm. Captures in sandbox/out/.
+map lv2
+god on
+fixeddt 0.033
+wait 8
+screenshot sandbox/out/lv2_1_hangar.png
+wait 24
+screenshot sandbox/out/lv2_2_colony.png
+skip
+wait 1
+screenshot sandbox/out/lv2_3_pad.png
+tp 0 9
+wait 5
+screenshot sandbox/out/lv2_4_warehouse.png
+wait 9
+screenshot sandbox/out/lv2_5_alarm.png
+wait 8
+screenshot sandbox/out/lv2_6_breach.png
+stats
+quit

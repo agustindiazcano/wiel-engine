@@ -2,6 +2,14 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## LV-2 y combate nuevo (2026-12-22, rama `feat/lv2-refinery` sobre `feat/sound`, sin subir)
+- `game/arrival.rs`: una línea de tiempo con las tomas en constantes; las naves son funciones del tiempo (`ships`) y la cámara sale de `shot`. El hangar está en y = 600, la nave nodriza en y = 1200 y la colonia en x = 600 del mismo mundo. `Renderer::space` cambia luz y cielo.
+- `game/civilians.rs`: civiles y `Outbreak` (acercamiento, calma, alarma, contenedores rotos). Hasta la rotura, `ZombieManager::hold` frena las oleadas.
+- `world/refinery.rs` y `mesh/refinery.rs`: el techo del galpón es una malla aparte sin colisión que se oculta desde arriba. `World::alarm` prende las balizas y apaga las lámparas del galpón.
+- Los infectados de LV-2 son humanos; el resto usa mallas de xenomorfo (`ZombieKind::is_xeno`).
+- `CARGO_PROFILE_TEST_OPT_LEVEL=1 cargo test` corre los tests en ~10 s en vez de ~50 (la primera vez recompila dependencias).
+- `sandbox/lv2_tour.txt` recorre la misión.
+
 ## Sonido (2026-12-22, rama `feat/sound`, sin PR)
 - `engine/audio.rs`: mezclador en el hilo del driver (`cpal`, solo Windows; en otros sistemas corre en silencio). Cupo fijo de voces por tipo: disparos 12, impactos 6, pasos 5, criaturas 6, grandes 3. El juego envía eventos por una cola acotada y controla los ambientes con atómicos.
 - `game/sound/bank.rs` sintetiza todo en un hilo aparte al arrancar. `game/sound.rs` decide qué suena, desde dónde y cuánto; `Game::update_sound` corre después de cada paso.
@@ -56,4 +64,4 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- Escuchar la rama `feat/sound`, ajustar niveles y decidir el PR.
+- El autor prueba LV-2 y el sonido; ajustar lo que diga y decidir los PR de `feat/sound` y `feat/lv2-refinery`.

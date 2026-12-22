@@ -34,8 +34,18 @@
 - [x] **Copia del mapa de sombras**: medida (0,4 a 0,5 ms) y reemplazada por un dibujo (`shadow_restore.wgsl`), con imagen idéntica.
 - [x] **Parches de los uniformes**: decidido por el autor el 2026-12-22, se quedan la bandera de EE.UU. del marine y el `S.W.A.T.` del oficial.
 - [x] **Sonido** (`engine/audio.rs`, `game/sound.rs`): 27 efectos y 7 ambientes sintetizados al arrancar, mezclador propio de 32 voces, volumen en `Esc` y `--mute`. Mezclar cuesta de 2 a 5 % de un núcleo, sin efecto medible en FPS.
+- [x] **Combate** (`game/ballistics.rs`): balas en 3D con cabeza (x2,5), torso y piernas (x0,55), mira con el botón derecho en primera persona, retroceso, dispersión y ráfagas de los aliados.
+- [x] **Brújula y detector de movimiento** (`game/hud.rs`) con enemigos y aliados.
+- [x] **Soldados por especialidad** (`game/allies.rs`): fusil, SMG, ametralladora pesada y médico que busca, cura y levanta heridos; se compran en la tienda.
+- [x] **Drones** (`game/drones.rs`): artillado y de misiles, seguidores y comprables.
+- [x] **Vista de comando 100 % RTS** (`V`): el jugador también se selecciona y recibe órdenes.
+- [x] **Búsqueda de caminos** (`game/nav.rs`): campos de flujo compartidos por aliados, civiles y hordas.
+- [x] **LV-2 REFINERY** (`map lv2`, mapa inicial al abrir el juego sin argumentos): cinemática nave nodriza → colonia → refinería (`game/arrival.rs`), galpón con contenedores, 30 civiles y alerta de contaminación (`game/civilians.rs`).
 
 ## Pendiente (Siguiente Iteración)
+- [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).
+- [ ] 🟡 **PR de `feat/sound` y `feat/lv2-refinery`**: sin subir; esperan el OK del autor.
+- [ ] 🟢 **Civiles**: no hablan ni se convierten en infectados al morir.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`; la imagen no sería idéntica bit a bit).
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron después; si vuelven, correr `bench` con `--gpu-timing` y mirar qué otro programa usa la GPU.
