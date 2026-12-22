@@ -24,6 +24,8 @@ const SHADOW_NEAR: f32 = 1.0;
 const SHADOW_FAR: f32 = 140.0;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// About 2 mm of depth resolution over the shadow box.
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const INITIAL_INSTANCE_CAPACITY: usize = 1024;
 const INITIAL_CREATURE_CAPACITY: usize = 512;
@@ -1651,7 +1653,7 @@ fn create_shadow_map(device: &wgpu::Device, label: &str, usage: wgpu::TextureUsa
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
+        format: SHADOW_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
         view_formats: &[],
     });
@@ -1905,7 +1907,7 @@ fn create_geometry_pipeline(
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
+            format: if is_shadow { SHADOW_FORMAT } else { DEPTH_FORMAT },
             depth_write_enabled: true,
             depth_compare: if is_shadow { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
             stencil: wgpu::StencilState::default(),
