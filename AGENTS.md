@@ -29,6 +29,7 @@ src/
 │   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain,
 │   │                        #   city (NEON SQUARE y BLACKSTORM), beasts (dinosaurios, calamar, máquinas), flat (builder facetado)
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
+│   ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
 │   ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── characters.rs        # Personajes texturados con skinning (assets/characters, BC1/BC3, 3 LODs)
 │   ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
@@ -74,6 +75,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Rendimiento: `--size 1920x1009` fija el tamaño, `--gpu-timing` mide cada pase de GPU, `bench S [archivo.csv]` informa ritmo de frames y los peores,
   `omit PARTE..` saca partes del pase principal y `abshaders RONDAS DIR..` compara carpetas de shaders en un mismo proceso (con `--novsync`).
   `--shader-dir DIR` lee los shaders del disco. `sandbox/bench_squad.txt` imita una partida real. No comparar tiempos de GPU entre corridas: la frecuencia varía.
+- `dumpscene DIR` exporta el cuadro actual (geometría, texturas, instancias) y `bench/realmap` lo compara con Three.js en la GPU real; método y límites en su README.
 - `cargo build --profile iter` compila en ~15 s para iterar; las cifras finales salen de `--release`.
 - `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`

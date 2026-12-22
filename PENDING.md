@@ -35,6 +35,7 @@
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🔴 **PHOTOREAL a 60 FPS en 1080p**: necesita ~20 ms de GPU y hay 16,7 (UHD 620, 18 aliados). Candidatos sin pérdida visual: vértices de props (~2 ms), copia del mapa de sombras, `f16` en shaders (requiere actualizar `wgpu`).
 - [ ] 🔴 **Entrega despareja de frames sin VSync**: con la misma imagen, p99 de 43 ms contra 24 ms de Three.js en Chrome (`bench/realmap`). Comparar la presentación Vulkan con la de Chrome.
+- [ ] 🟡 **Three.js contra el motor en una partida completa**: mismo combate con 50, 200 y 500 unidades animadas, física e IA. La prueba actual es una escena quieta y no muestra el costo de JavaScript.
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron después; si vuelven, correr `bench` con `--gpu-timing` y mirar qué otro programa usa la GPU.
 - [ ] 🔴 **Measure the glTF models on the UHD 620**: run `sandbox/bench.txt` with and without `--procedural-models`. If TOASTER drops below 60 FPS, lower `TRI_SCALE` in `tools/models/wiel_models/creatures.py`.
 - [ ] 🟡 **Medir los personajes texturados en la UHD 620** (`models textured` contra `models procedural`, con `allies 30`); solo se midió con lavapipe.

@@ -42,7 +42,9 @@ returns in Chrome before the GPU is done.
 
 ## Limits
 
-- One computer, one camera, static scene. Nothing here measures simulation, skinning or PHOTOREAL.
+- One computer, one camera, static scene. Nothing here measures simulation, physics, units, skinning or PHOTOREAL, so
+  it does not show how either one scales in a full game. See "What that test leaves out" in
+  `docs/PERFORMANCE_ARCHITECTURE.md`.
 - The engine runs on Vulkan and Chrome normally on Direct3D 12, so drivers and shader compilers differ too.
 - `three-tuned` encodes sRGB in the shader (the canvas has no sRGB format) and leaves out the point light loop, which
   has no lights in this frame. It does not upload instances every frame; the engine does.
