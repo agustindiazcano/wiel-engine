@@ -17,6 +17,8 @@ gltf = { version = "1.4", default-features = false, features = ["names", "utils"
 [target.'cfg(windows)'.dependencies]
 # Same version as winit, so nothing new is compiled.
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Threading"] }
+# Sound output. Only on Windows: elsewhere it needs system libraries, and the game runs silent.
+cpal = { version = "0.18", default-features = false }
 
 [profile.release]
 opt-level = 3
