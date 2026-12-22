@@ -347,6 +347,14 @@ impl AllyManager {
         }
     }
 
+    /// Selected allies stay where they are.
+    pub fn command_hold_selected(&mut self) {
+        for ally in self.allies.iter_mut().filter(|a| a.selected) {
+            let at = ally.pos;
+            ally.order(at, at);
+        }
+    }
+
     /// Clears hold orders for all selected allies so they resume escorting the player.
     pub fn command_follow_selected(&mut self) {
         for ally in &mut self.allies {

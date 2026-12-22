@@ -35,7 +35,7 @@ use crate::game::drones::{DroneKind, Drones, BLAST_DAMAGE, BLAST_RADIUS};
 use crate::game::effects::Effects;
 use crate::game::menu::{MenuAction, PauseMenu};
 use crate::game::nav::Nav;
-use crate::game::player::Player;
+use crate::game::player::{Drive, Player};
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
@@ -91,6 +91,9 @@ pub struct Game {
     prev_left_down: bool,
     prev_right_down: bool,
     select_drag_start: Option<Vec2>,
+    /// The player's own soldier in the command view.
+    player_selected: bool,
+    player_order: Option<Vec2>,
     right_press_pos: Vec2,
     order_marker: Vec3,
     order_marker_timer: f32,
@@ -140,6 +143,8 @@ impl Game {
             prev_left_down: false,
             prev_right_down: false,
             select_drag_start: None,
+            player_selected: false,
+            player_order: None,
             right_press_pos: Vec2::ZERO,
             order_marker: Vec3::ZERO,
             order_marker_timer: 0.0,
@@ -150,6 +155,10 @@ impl Game {
         self.screen_w = width.max(1) as f32;
         self.screen_h = height.max(1) as f32;
         self.camera.resize(width, height);
+    }
+
+    pub fn screen_size(&self) -> Vec2 {
+        Vec2::new(self.screen_w, self.screen_h)
     }
 
     /// Requests the active cinematic to jump to its end on the next update.
@@ -219,6 +228,7 @@ impl Game {
         self.storm.settle(self.world.map_id == MapId::Blackstorm);
         self.camera.cinematic = None;
         self.select_drag_start = None;
+        self.player_order = None;
         self.order_marker_timer = 0.0;
         if self.world.map_id == MapId::AlienHive {
             self.deploy_marines();
@@ -416,6 +426,11 @@ impl Game {
                 .toggle_mode(self.player.eye_world_pos(), self.player.yaw);
         }
 
+        // V enters and leaves the command view
+        if self.input.is_key_just_pressed(KeyCode::KeyV) {
+            self.toggle_command();
+        }
+
         self.elapsed += dt;
         self.muzzle_light_timer = (self.muzzle_light_timer - dt).max(0.0);
 
@@ -438,7 +453,11 @@ impl Game {
                 dyaw -= 2.1 * dt;
             }
             let mut dpitch = 0.0_f32;
-            if self.input.right_down {
+            let command = self.camera.is_command();
+            if command {
+                self.pan_command_view(dt);
+            }
+            if if command { self.input.middle_down } else { self.input.right_down } {
                 dyaw -= self.input.mouse_delta.x * 0.0065;
                 dpitch -= self.input.mouse_delta.y * 0.0045;
             }
@@ -471,13 +490,15 @@ impl Game {
         let was_dashing = self.player.dash_timer > 0.0;
 
         // Player update (movement, aiming, weapons, firing)
-        let aim = if self.camera.is_fps() { None } else { self.cursor_aim() };
+        let drive = self.camera.is_command().then(|| self.drive_player());
+        let aim = if self.camera.is_fps() || drive.is_some() { None } else { self.cursor_aim() };
         let shot = self.player.update(
             dt,
             &self.input,
             &self.camera,
             &self.world,
             aim,
+            drive,
         );
         self.input.left_down = saved_left.0;
         self.input.left_just_pressed = saved_left.1;
@@ -591,7 +612,9 @@ impl Game {
 
         // Sync camera position
         let follow_pos = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
-        self.camera.follow_target(follow_pos, dt);
+        if !self.camera.is_command() {
+            self.camera.follow_target(follow_pos, dt);
+        }
         self.camera.set_fps_eye(self.player.eye_world_pos());
         self.camera.sights = self.player.sights;
         self.camera.sight_fov = self.player.inventory.active_stats().sight_fov;
@@ -610,7 +633,7 @@ impl Game {
     }
 
     pub fn render(&mut self, renderer: &mut Renderer) -> RenderStats {
-        let target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
+        let target = if self.camera.is_command() { self.camera.target } else { self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0) };
         let eye = self.camera.eye_position();
         let vp = self.camera.view_proj();
         let frustum = self.camera.frustum();
@@ -655,6 +678,11 @@ impl Game {
         self.drones.render(renderer);
         if self.cinematic.marines_visible() {
             self.player.render(renderer, &self.camera);
+        }
+        if self.camera.is_command() && self.player_selected && self.player.alive {
+            let at = self.player.world_pos() + Vec3::Y * 0.04;
+            let m = Mat4::from_scale_rotation_translation(Vec3::new(1.05, 0.04, 1.05), Quat::IDENTITY, at);
+            renderer.submit(MeshId::Cylinder, InstanceRaw::new(m, [0.25, 0.75, 1.5, 1.8]), at, 1.2);
         }
         self.effects.render(renderer);
         self.render_order_marker(renderer);
@@ -768,6 +796,49 @@ impl Game {
         None
     }
 
+    pub fn toggle_command(&mut self) {
+        self.camera.toggle_command(self.player.world_pos() + Vec3::Y * 0.9);
+        self.player_order = None;
+        self.player_selected = self.camera.is_command();
+        self.select_drag_start = None;
+    }
+
+    /// Keys, arrows and the edges of the screen move the command view; SPACE returns to the player.
+    fn pan_command_view(&mut self, dt: f32) {
+        const EDGE: f32 = 6.0;
+        let key = |a, b| self.input.is_key_down(a) || self.input.is_key_down(b);
+        let m = self.input.mouse_pos;
+        // A cursor that never moved sits at the corner.
+        let edges = m != Vec2::ZERO && self.select_drag_start.is_none();
+        let axis = |plus: bool, minus: bool| plus as i32 as f32 - minus as i32 as f32;
+        let step = Vec2::new(
+            axis(key(KeyCode::KeyD, KeyCode::ArrowRight) || edges && m.x >= self.screen_w - EDGE, key(KeyCode::KeyA, KeyCode::ArrowLeft) || edges && m.x <= EDGE),
+            axis(key(KeyCode::KeyW, KeyCode::ArrowUp) || edges && m.y <= EDGE, key(KeyCode::KeyS, KeyCode::ArrowDown) || edges && m.y >= self.screen_h - EDGE),
+        );
+        self.camera.pan(step.normalize_or_zero() * 0.85 * dt);
+        if self.input.is_key_down(KeyCode::Space) {
+            self.camera.follow_target(self.player.world_pos() + Vec3::Y * 0.9, dt);
+        }
+    }
+
+    /// In the command view the player's soldier walks to its order and fires at what it sees.
+    fn drive_player(&mut self) -> Drive {
+        let at = self.player.position;
+        let left = self.player_order.map_or(0.0, |g| g.distance(at));
+        if left < 0.35 {
+            self.player_order = None;
+        }
+        let dir = self.player_order.map_or(Vec2::ZERO, |g| self.nav.steer(at, g));
+        let muzzle = self.player.world_pos() + Vec3::Y * 1.35;
+        let range = self.player.inventory.active_stats().range.min(28.0);
+        let aim = self.zombies.find_nearest_alive(at, range).map(|i| self.zombies.aim_point(i, Zone::Torso)).filter(|&p| {
+            let to = p - muzzle;
+            let d = to.length().max(0.01);
+            !matches!(self.world.trace(muzzle, to / d, d - 0.6), Some((_, Surface::Wall)))
+        });
+        Drive { dir, run: left > 5.0 && aim.is_none(), aim, fire: aim.is_some() }
+    }
+
     /// What the cursor points at in the tactical view: the exact spot of a hostile (so its head and
     /// legs can be aimed at), or chest height over the ground.
     fn cursor_aim(&self) -> Option<Vec3> {
@@ -819,7 +890,23 @@ impl Game {
         Some(Vec2::new(p.x, p.z))
     }
 
+    /// Where an order at the cursor sends the units: the ground, or firing distance of a hostile.
+    fn order_target(&self) -> Option<Vec2> {
+        const FIRING_DISTANCE: f32 = 13.0;
+        if self.camera.is_command() {
+            let m = self.input.mouse_pos;
+            let ray = self.camera.screen_to_ray(m.x, m.y, self.screen_w, self.screen_h);
+            if let Some((i, _, _)) = self.zombies.trace(ray.origin, ray.dir, 140.0) {
+                let foe = self.zombies.position(i);
+                let from = self.player.position - foe;
+                return Some(foe + from.clamp_length_max(FIRING_DISTANCE));
+            }
+        }
+        self.pick_ground()
+    }
+
     /// RTS controls:
+    /// - V: command view. LMB selects without CTRL, the player included; H holds the position
     /// - CTRL + LMB click / drag: select soldier / box-select (SHIFT adds)
     /// - RMB click (F in first person): move selected soldiers there (RMB drag still orbits the camera)
     /// - F1: select whole squad, F2: deselect, G: selected regroup on the player
@@ -836,17 +923,26 @@ impl Game {
 
         if self.input.is_key_just_pressed(KeyCode::F1) {
             self.allies.select_all();
+            self.player_selected = true;
         }
         if self.input.is_key_just_pressed(KeyCode::F2) {
             self.allies.deselect_all();
+            self.player_selected = false;
         }
         if self.input.is_key_just_pressed(KeyCode::KeyG) {
             self.allies.command_follow_selected();
         }
+        let command = self.camera.is_command();
+        if command && self.input.is_key_just_pressed(KeyCode::KeyH) {
+            self.allies.command_hold_selected();
+            if self.player_selected {
+                self.player_order = None;
+            }
+        }
 
         let mut consumed = false;
         if !self.camera.is_fps() {
-            if left && !self.prev_left_down && ctrl {
+            if left && !self.prev_left_down && (ctrl || command) {
                 self.select_drag_start = Some(mouse);
             }
             if let Some(start) = self.select_drag_start {
@@ -854,14 +950,20 @@ impl Game {
                 if !left {
                     if (mouse - start).length() < CLICK_SLOP_PX {
                         if let Some(g) = self.pick_ground() {
-                            if !self.allies.select_near_world(g, 1.6, shift) && !shift {
+                            let me = command && g.distance(self.player.position) < 1.2;
+                            let found = !me && self.allies.select_near_world(g, 1.6, shift);
+                            if !found && !shift {
                                 self.allies.deselect_all();
                             }
+                            self.player_selected = me || shift && self.player_selected;
                         }
                     } else {
                         let inv = Vec2::new(1.0 / self.screen_w, 1.0 / self.screen_h);
                         self.allies
                             .select_in_screen_rect(start * inv, mouse * inv, &self.camera, shift);
+                        let (lo, hi) = ((start * inv).min(mouse * inv), (start * inv).max(mouse * inv));
+                        let inside = self.camera.world_to_screen01(self.player.world_pos() + Vec3::Y * 0.9).is_some_and(|p| p.cmpge(lo).all() && p.cmple(hi).all());
+                        self.player_selected = inside || shift && self.player_selected;
                     }
                     self.select_drag_start = None;
                 }
@@ -878,10 +980,14 @@ impl Game {
         } else {
             right_released && (mouse - self.right_press_pos).length() < CLICK_SLOP_PX
         };
-        if ordered && self.allies.selected_count() > 0 {
-            if let Some(g) = self.pick_ground() {
+        let lead = command && self.player_selected;
+        if ordered && (lead || self.allies.selected_count() > 0) {
+            if let Some(g) = self.order_target() {
                 let g = self.world.resolve_circle(g, 0.5);
                 self.allies.command_move_selected(g);
+                if lead {
+                    self.player_order = Some(g);
+                }
                 self.order_marker = Vec3::new(g.x, terrain_height(g.x, g.y), g.y);
                 self.order_marker_timer = 1.0;
             }
@@ -957,7 +1063,18 @@ impl Game {
             renderer.submit_hud_rect(lo.x + size.x - t, lo.y, t, size.y, c);
         }
 
-        if self.allies.count() > 0 {
+        if self.camera.is_command() {
+            draw_text_centered(renderer, "COMMAND VIEW", 0.5, 0.085, 0.0080, 0.020, [0.45, 0.85, 1.0, 0.9]);
+            draw_text_centered(
+                renderer,
+                "DRAG SELECT   RMB MOVE/ATTACK   H HOLD   G FOLLOW   F1 ALL   SPACE CENTER   V EXIT",
+                0.5,
+                0.928,
+                0.0062,
+                0.016,
+                [0.62, 0.84, 0.98, 0.9],
+            );
+        } else if self.allies.count() > 0 {
             draw_text_centered(
                 renderer,
                 "CTRL+DRAG SELECT   RMB MOVE   F1 ALL   F2 NONE   G REGROUP",

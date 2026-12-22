@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 use glam::{Vec2, Vec3};
+use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use crate::engine::audio::write_wav;
@@ -68,6 +69,7 @@ commands (one per line, '#' comments):
   sights on|off | fire on|off  hold the right / left mouse button
   key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m)
   allies N [ROLE]              hire N soldiers: rifle|smg|gunner|medic, or one of each in turn
+  mouse X Y [left|right]       move the cursor (0..1) and hold a button
   wound N | drone gun|missile | shop on|off   wound ally N, get a drone, open the shop
   lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
@@ -386,7 +388,15 @@ impl DebugConsole {
                 _ => println!("[console] usage: tod day|sunset|night"),
             },
             "cam" => match parts.get(1).copied() {
+                Some("command") => {
+                    if !game.camera.is_command() {
+                        game.toggle_command();
+                    }
+                }
                 Some("tactical") => {
+                    if game.camera.is_command() {
+                        game.toggle_command();
+                    }
                     if game.camera.is_fps() {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
                     }
@@ -606,6 +616,16 @@ impl DebugConsole {
                 for _ in 0..num(1).unwrap_or(1.0) as u32 {
                     game.allies.spawn_near(role.unwrap_or(Role::ALL[game.allies.allies.len() % 4]), game.player.position, &game.world);
                 }
+            }
+            "mouse" => {
+                // Cursor in 0..1 of the screen, and which button is held.
+                if let (Some(x), Some(y)) = (num(1), num(2)) {
+                    let size = game.screen_size();
+                    game.input.handle_cursor_moved(x * size.x, y * size.y);
+                }
+                let held = parts.get(3).copied();
+                game.input.handle_mouse_button(MouseButton::Left, held == Some("left"));
+                game.input.handle_mouse_button(MouseButton::Right, held == Some("right"));
             }
             "wound" => {
                 game.allies.hurt(num(1).unwrap_or(0.0) as usize, 1e4);

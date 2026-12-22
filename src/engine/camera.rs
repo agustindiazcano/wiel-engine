@@ -5,6 +5,9 @@ const MIN_PITCH: f32 = 0.45;
 const MAX_PITCH: f32 = 1.35;
 const MIN_DISTANCE: f32 = 10.0;
 const MAX_DISTANCE: f32 = 42.0;
+/// Zoom and reach of the command view.
+const COMMAND_MAX_DISTANCE: f32 = 62.0;
+const COMMAND_REACH: f32 = 54.0;
 const FPS_FOV_DEG: f32 = 70.0;
 const FPS_NEAR: f32 = 0.08;
 const FPS_MAX_PITCH: f32 = 1.15;
@@ -17,6 +20,8 @@ pub enum CameraMode {
     #[default]
     Tactical3rd,
     FirstPerson,
+    /// Free camera over the battlefield: every unit, the player included, takes orders.
+    Command,
 }
 
 /// Men of War style angled tactical third-person/isometric camera with optional first-person mode.
@@ -76,7 +81,7 @@ impl TacticalCamera {
 
     pub fn toggle_mode(&mut self, player_eye: Vec3, player_yaw: f32) {
         match self.mode {
-            CameraMode::Tactical3rd => {
+            CameraMode::Tactical3rd | CameraMode::Command => {
                 self.mode = CameraMode::FirstPerson;
                 self.fps_eye = player_eye;
                 self.fps_yaw = player_yaw;
@@ -168,7 +173,7 @@ impl TacticalCamera {
         }
         match self.mode {
             CameraMode::FirstPerson => self.fps_eye + shake,
-            CameraMode::Tactical3rd => {
+            _ => {
                 let cos_p = self.pitch.cos();
                 let offset = Vec3::new(
                     cos_p * self.yaw.sin(),
@@ -187,7 +192,7 @@ impl TacticalCamera {
                 let f = self.fps_forward();
                 Vec2::new(f.x, f.z).normalize_or(Vec2::Y)
             }
-            CameraMode::Tactical3rd => Vec2::new(-self.yaw.sin(), -self.yaw.cos()),
+            _ => Vec2::new(-self.yaw.sin(), -self.yaw.cos()),
         }
     }
 
@@ -198,7 +203,7 @@ impl TacticalCamera {
                 let r = self.fps_right();
                 Vec2::new(r.x, r.z).normalize_or(Vec2::NEG_X)
             }
-            CameraMode::Tactical3rd => Vec2::new(self.yaw.cos(), -self.yaw.sin()),
+            _ => Vec2::new(self.yaw.cos(), -self.yaw.sin()),
         }
     }
 
@@ -209,7 +214,7 @@ impl TacticalCamera {
         }
         match self.mode {
             CameraMode::FirstPerson => Mat4::look_at_rh(eye, eye + self.fps_forward(), Vec3::Y),
-            CameraMode::Tactical3rd => Mat4::look_at_rh(eye, self.target, Vec3::Y),
+            _ => Mat4::look_at_rh(eye, self.target, Vec3::Y),
         }
     }
 
@@ -224,7 +229,7 @@ impl TacticalCamera {
                 FPS_NEAR,
                 self.far,
             ),
-            CameraMode::Tactical3rd => {
+            _ => {
                 Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far)
             }
         }
@@ -249,7 +254,32 @@ impl TacticalCamera {
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        self.distance = (self.distance + delta).clamp(MIN_DISTANCE, MAX_DISTANCE);
+        let far = if self.is_command() { COMMAND_MAX_DISTANCE } else { MAX_DISTANCE };
+        self.distance = (self.distance + delta).clamp(MIN_DISTANCE, far);
+    }
+
+    pub fn is_command(&self) -> bool {
+        self.mode == CameraMode::Command
+    }
+
+    /// Enters or leaves the command view, centered on `player`.
+    pub fn toggle_command(&mut self, player: Vec3) {
+        self.target = player;
+        if self.is_command() {
+            self.mode = CameraMode::Tactical3rd;
+            self.distance = self.distance.min(MAX_DISTANCE);
+        } else {
+            self.mode = CameraMode::Command;
+            self.distance = self.distance.max(34.0);
+            self.pitch = self.pitch.max(1.0);
+        }
+    }
+
+    /// Slides the command view over the ground. `step` is right and forward, in screen terms.
+    pub fn pan(&mut self, step: Vec2) {
+        let d = (self.right_xz() * step.x + self.forward_xz() * step.y) * self.distance;
+        self.target.x = (self.target.x + d.x).clamp(-COMMAND_REACH, COMMAND_REACH);
+        self.target.z = (self.target.z + d.y).clamp(-COMMAND_REACH, COMMAND_REACH);
     }
 
     pub fn add_shake(&mut self, intensity: f32, duration: f32) {

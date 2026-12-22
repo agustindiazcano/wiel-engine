@@ -724,7 +724,7 @@ impl Effects {
             renderer.submit_hud_rect(strip_x, strip_y, strip_w, 0.028, [0.04, 0.05, 0.04, 0.44]);
             draw_text_centered(
                 renderer,
-                "C: FPS/3RD   B: SHOP   1-5: WEAPONS   ESC: MENU",
+                "C: FPS/3RD   V: COMMAND   B: SHOP   1-5: WEAPONS   ESC: MENU",
                 0.5,
                 strip_y + 0.008,
                 hint_w,

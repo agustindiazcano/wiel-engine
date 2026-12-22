@@ -215,7 +215,11 @@ impl Game {
 
         // The tactical camera is far above the fight: the player's position hears better.
         let scripted = self.camera.cinematic.is_some();
-        sound.listener = if scripted || self.camera.is_fps() { self.camera.eye_position() } else { self.player.eye_world_pos() };
+        sound.listener = if scripted || self.camera.is_fps() {
+            self.camera.eye_position()
+        } else if self.camera.is_command() {
+            self.camera.target + Vec3::Y * 1.5
+        } else { self.player.eye_world_pos() };
         sound.right = self.camera.view_matrix().row(0).truncate();
 
         let level = if paused { PAUSED } else { 1.0 };

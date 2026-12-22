@@ -25,6 +25,15 @@ pub struct ShotFired {
     pub range: f32,
 }
 
+/// How the command view drives the player's soldier.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Drive {
+    pub dir: Vec2,
+    pub run: bool,
+    pub aim: Option<Vec3>,
+    pub fire: bool,
+}
+
 pub struct Player {
     pub position: Vec2,
     pub velocity: Vec2,
@@ -234,7 +243,8 @@ impl Player {
         false
     }
 
-    /// `aim` is the point under the cursor in the tactical view.
+    /// `aim` is the point under the cursor in the tactical view. `drive` replaces the movement and
+    /// fire keys in the command view.
     pub fn update(
         &mut self,
         dt: f32,
@@ -242,7 +252,10 @@ impl Player {
         camera: &TacticalCamera,
         world: &World,
         aim: Option<Vec3>,
+        drive: Option<Drive>,
     ) -> Option<ShotFired> {
+        let aim = drive.map_or(aim, |d| d.aim);
+        let trigger = drive.map_or(input.left_down, |d| d.fire);
         self.hit_flash = (self.hit_flash - dt * 4.5).max(0.0);
         self.muzzle_flash = (self.muzzle_flash - dt * 16.0).max(0.0);
         self.recoil = (self.recoil - dt * 2.6).max(0.0);
@@ -316,6 +329,10 @@ impl Player {
             move_input -= cam_right;
         }
 
+        if let Some(d) = drive {
+            move_input = d.dir;
+        }
+
         let has_move = move_input.length_squared() > 0.001;
         if has_move {
             move_input = move_input.normalize();
@@ -324,6 +341,7 @@ impl Player {
 
         // Tactical dash (Space)
         if input.is_key_just_pressed(KeyCode::Space)
+            && drive.is_none()
             && self.dash_cooldown <= 0.0
             && self.stamina >= Self::DASH_COST
         {
@@ -339,7 +357,7 @@ impl Player {
 
         // Sprint logic (Shift)
         let wants_sprint = has_move
-            && (input.is_key_down(KeyCode::ShiftLeft) || input.is_key_down(KeyCode::ShiftRight));
+            && drive.map_or(input.is_key_down(KeyCode::ShiftLeft) || input.is_key_down(KeyCode::ShiftRight), |d| d.run);
         if self.dash_timer > 0.0 {
             self.dash_timer -= dt;
             self.is_sprinting = false;
@@ -380,11 +398,13 @@ impl Player {
                 if to_aim.length_squared() > 0.04 {
                     self.yaw = to_aim.x.atan2(to_aim.y);
                 }
+            } else if speed > 0.5 {
+                self.yaw = self.velocity.x.atan2(self.velocity.y);
             }
         }
 
         // Shooting (LMB)
-        if input.left_down && self.fire_cooldown <= 0.0 && self.reload_timer <= 0.0 {
+        if trigger && self.fire_cooldown <= 0.0 && self.reload_timer <= 0.0 {
             if !self.inventory.consume_ammo() {
                 self.ammo = 0;
                 self.reload_timer = self.reload_duration;
