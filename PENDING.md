@@ -49,7 +49,8 @@
 ## Pendiente (Siguiente Iteración)
 - [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).
 - [ ] 🔴 **Mapas grandes a gusto del autor**: probar a mano el manejo del helicóptero y la lancha, y la dificultad de selva y Antártida con 16 soldados.
-- [ ] 🟡 **PR de `feat/sound`, `feat/lv2-refinery` y `feat/big-maps`**: sin subir; esperan el OK del autor.
+- [ ] 🟡 **Separar motor y juego** (propuesto): primero en paquetes dentro de este repo, con las mallas, luces y mapas registrados por el juego; después el juego a su propio repo.
+- [ ] 🟢 **Paquete web del motor** (propuesto): WASM + API en JavaScript dentro del repo del motor, después de separar el juego.
 - [ ] 🟢 **Civiles**: no hablan ni se convierten en infectados al morir.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`; la imagen no sería idéntica bit a bit).
