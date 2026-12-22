@@ -21,9 +21,11 @@
 
 - [x] **Oficial táctico policial** (`mesh/officer.rs`): 83k triángulos, atuendo por defecto del jugador (`Outfit::Officer`); la escuadra sigue como marines.
 - [x] **Carabina negra del oficial** (`mesh/carbine.rs`): reemplaza al fusil solo con `Outfit::Officer`; mismos anclajes que `weapons::rifle`. Empuñadura, guardamonte y culata rehechos con `mesh/plate.rs`; acabados `MAT_MOLDED` y `MAT_ANODIZED`.
+- [x] **Marine y oficial texturados** (`characters.rs`, `tools/characters/convert.py`): avatares de Microsoft Rocketbox (MIT) con skinning, color 2048 BC1, normales y rugosidad 1024 BC3, 3 LODs y brazos en primera persona. Reemplazan a los procedurales, que quedan de respaldo.
 
 ## Pendiente (Siguiente Iteración)
-- [ ] 🟡 **Medir al oficial en la UHD 620** (`outfit marine` contra `outfit officer`); solo se midió con lavapipe.
+- [ ] 🟡 **Medir los personajes texturados en la UHD 620** (`models textured` contra `models procedural`, con `allies 30`); solo se midió con lavapipe.
+- [ ] 🟢 **Decidir los parches** de los texturados: bandera de EE.UU. en el marine y `S.W.A.T.` en el oficial.
 - [ ] 🔴 **Medir el remodelado en la UHD 620** con `sandbox/bench.txt` (solo se midió con Vulkan por software, donde es ~2x más lento). Si TOASTER cae de 60 FPS: bajar `PROP_LOD_DIST`, `grass_dist` y `CREATURE_LOD_DIST`.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos (posible `tracers.remove(0)`, `particles.retain`, recreación de buffers).
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).

@@ -8,7 +8,7 @@
 **Toaster Engine 3D** (`toaster_engine`) es un motor gráfico 3D construido **desde cero en Rust + WGSL (`wgpu`)**, diseñado con una premisa clara:
 - **Velocidad Top 1% en PCs de bajos recursos ("tostadoras")** aprovechando el hardware al límite (Data-Oriented Design, cache locality, SIMD, mínimo bandwidth PCIe/VRAM y compilación agresiva a código máquina nativo).
 - **Sin resignar calidad visual**: estética táctica nítida estilo *Men of War* (sombras direccionales PCF, iluminación hemisférica cielo/tierra, niebla atmosférica, *tone mapping* fílmico ACES, siluetas claras y jugabilidad fluida con cientos/miles de entidades).
-- **Ejecutable nativo autocontenido** (`target/release/toaster_engine.exe`) con geometría procedural y arranque instantáneo.
+- **Ejecutable nativo autocontenido** (`target/release/toaster_engine.exe`) con geometría procedural, dos personajes texturados embebidos y arranque instantáneo.
 
 ## Arquitectura Actual
 ```text
@@ -24,12 +24,14 @@ src/
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
 │   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain
+│   ├── characters.rs        # Personajes texturados con skinning (assets/characters, BC1/BC3, 3 LODs)
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
 │   └── shaders/
 │       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
 │       ├── vs_static.wgsl   # Vértices estáticos instanciados + sombra (viento en follaje)
+│       ├── character_vs.wgsl / fs_character_*.wgsl # Skinning y texturas de personajes; la luz es `shade` de fs_*.wgsl
 │       ├── creature_vs.wgsl # Vértices de criaturas; usa animate() de anim_zombie.wgsl / anim_xeno.wgsl
 │       ├── fs_toaster.wgsl  # 1 fetch de textura + PCF 3x3 (early-out) + hemisférica + niebla + ACES
 │       ├── fs_photoreal.wgsl# PBR GGX + POM + PCF Poisson 25 (early-out)
@@ -59,6 +61,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
+- `models textured|procedural` alterna los soldados; `sandbox/characters_tour.txt` captura los texturados.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
 - `stats` informa también `tris` (triángulos de los pases principal y de sombra).
@@ -68,6 +71,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 ## Reglas para Modelos y Materiales
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl`; `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
+- Marine y oficial son avatares de Microsoft Rocketbox (MIT, conservar `assets/characters/LICENSE.md`) convertidos con `tools/characters/convert.py`. Regenerarlos si cambian las medidas del esqueleto. Sin soporte BC, o con `models procedural`, se usan las mallas procedurales.
 - Una malla nueva recibe LOD lejano y de sombra automáticos (`mesh/lod.rs`). Si es muy fina, agregarla a `keeps_full_detail`.
 
 ## Principios de Ingeniería y Performance ("Lenguaje Máquina")
