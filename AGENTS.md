@@ -23,9 +23,9 @@ src/
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
-│   │                        #   soldier, weapons, zombie, xeno, props, dropship, terrain
+│   │                        #   soldier, officer, weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
-│   ├── textures.rs          # 15 materiales PBR procedurales 512x512 (capa del array == id de material)
+│   ├── textures.rs          # 16 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
 │   └── shaders/
 │       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
@@ -58,6 +58,7 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 - Órdenes clave: `map earth|lv426`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
+- Modelos: `outfit marine|officer`, `tpose on|off`, `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
 - `stats` informa también `tris` (triángulos de los pases principal y de sombra).

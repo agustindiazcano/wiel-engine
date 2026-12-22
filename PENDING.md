@@ -19,7 +19,10 @@
 - [x] **Repositorio remoto** conectado: `https://github.com/agustindiazcano/wiel-engine`.
 - [x] **Remodelado visual completo**: marines con codos y rodillas (IK), 5 armas, zombies, xenomorfos, props de ambos mapas, dropship, 15 materiales PBR 512x512, cielo procedural, pasto con viento, AO horneado y LOD.
 
+- [x] **Oficial táctico policial** (`mesh/officer.rs`): 83k triángulos, atuendo por defecto del jugador (`Outfit::Officer`); la escuadra sigue como marines.
+
 ## Pendiente (Siguiente Iteración)
+- [ ] 🟡 **Medir al oficial en la UHD 620** (`outfit marine` contra `outfit officer`); solo se midió con lavapipe.
 - [ ] 🔴 **Medir el remodelado en la UHD 620** con `sandbox/bench.txt` (solo se midió con Vulkan por software, donde es ~2x más lento). Si TOASTER cae de 60 FPS: bajar `PROP_LOD_DIST`, `grass_dist` y `CREATURE_LOD_DIST`.
 - [ ] 🟡 **1% lows** (≈25 FPS en PHOTOREAL con 300 hostiles): perfilar picos (posible `tracers.remove(0)`, `particles.retain`, recreación de buffers).
 - [ ] 🟡 **Dropship en la cinemática con llamas VTOL más visibles en TOASTER** (el brillo HDR solo luce en PHOTOREAL).
