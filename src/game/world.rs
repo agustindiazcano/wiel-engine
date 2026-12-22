@@ -10,6 +10,7 @@ use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
 mod blackstorm;
 mod carrier;
+mod antarctica;
 mod jungle;
 mod city;
 pub mod refinery;
@@ -115,6 +116,7 @@ impl World {
             MapId::Blackstorm => blackstorm::generate(),
             MapId::Refinery => refinery::generate(),
             MapId::Carrier => carrier::generate(),
+            MapId::Antarctica => antarctica::generate(),
             MapId::Jungle => jungle::generate(),
         }
     }
@@ -743,6 +745,7 @@ impl World {
             MapId::Blackstorm => MeshId::TerrainWaste,
             MapId::Refinery => MeshId::TerrainRefinery,
             MapId::Carrier => MeshId::Sea,
+            MapId::Antarctica => MeshId::TerrainIce,
             MapId::Jungle => MeshId::TerrainJungle,
         };
         renderer.submit_uncullable(terrain, identity);

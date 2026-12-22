@@ -337,6 +337,21 @@ impl Effects {
         }
     }
 
+    /// Snow carried by the wind around `center`. The flakes land or fade in two seconds.
+    pub fn blow_snow(&mut self, center: Vec3) {
+        // Leaves most of the particles to the fight.
+        if self.particles.len() > Self::MAX_PARTICLES / 2 {
+            return;
+        }
+        let mut rng = rand::thread_rng();
+        for _ in 0..2 {
+            let mut around = |r: f32| rng.gen_range(-r..r);
+            let pos = center + Vec3::new(around(16.0) - 6.0, 5.0 + around(4.0), around(16.0));
+            let vel = Vec3::new(7.0 + around(1.5), -2.4 + around(0.6), 1.5 + around(1.0));
+            self.push_particle(Particle { pos, vel, size: 0.045, life: 2.0, max_life: 2.0, color: [0.92, 0.95, 1.0, 0.9], gravity: 0.0, bounce: 0.0 });
+        }
+    }
+
     /// Water thrown up by a hull or a rotor.
     pub fn spawn_spray(&mut self, pos: Vec3, vel: Vec3, size: f32) {
         let mut rng = rand::thread_rng();

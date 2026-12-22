@@ -518,6 +518,23 @@ impl ZombieManager {
                 };
                 if rng.gen::<f32>() < rex { ZombieKind::Rex } else { ZombieKind::Raptor }
             }
+            // The frozen crew, then the thing they dug up.
+            MapId::Antarctica => {
+                let w = self.wave as f32;
+                let squid = if self.wave >= 2 { (0.05 + 0.025 * w).min(0.18) } else { 0.0 };
+                let brute = if self.wave >= 3 { (0.04 + 0.02 * w).min(0.16) } else { 0.0 };
+                let runner = (0.12 + 0.06 * w).min(0.38);
+                let roll: f32 = rng.gen();
+                if roll < squid {
+                    ZombieKind::Squid
+                } else if roll < squid + brute {
+                    ZombieKind::Brute
+                } else if roll < squid + brute + runner {
+                    ZombieKind::Runner
+                } else {
+                    ZombieKind::Shambler
+                }
+            }
             MapId::EarthOutpost | MapId::Carrier => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
@@ -563,11 +580,13 @@ impl ZombieManager {
             MapId::NeonCity => &[ZombieKind::Shambler, ZombieKind::Raptor, ZombieKind::Squid, ZombieKind::Rex],
             MapId::Blackstorm => &[ZombieKind::Android, ZombieKind::Juggernaut, ZombieKind::Sentinel, ZombieKind::Walker],
             MapId::Jungle => &[ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Rex],
+            MapId::Antarctica => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Squid],
             _ => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior],
         };
         let spacing = match self.map_id {
             MapId::NeonCity => 5.0,
             MapId::Jungle => 4.5,
+            MapId::Antarctica => 4.0,
             MapId::Blackstorm => 6.0,
             _ => 3.0,
         };
@@ -1046,6 +1065,9 @@ impl ZombieManager {
                     ZombieKind::Brute => (0.66_f32, 0.54_f32, 0.66_f32),
                     _ => (0.80_f32, 0.80_f32, 0.80_f32),
                 };
+                // Frost on the crew of the station
+                let frost = if self.map_id == MapId::Antarctica { 0.55 } else { 0.0 };
+                let (base_r, base_g, base_b) = (base_r + (0.72 - base_r) * frost, base_g + (0.88 - base_g) * frost, base_b + (1.0 - base_b) * frost);
                 let mul = self.tint_var[i] * fade * 255.0;
                 let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;
                 let g = (base_g * mul).clamp(0.0, 255.0).round() as u8;

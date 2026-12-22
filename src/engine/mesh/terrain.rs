@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use glam::Vec3;
 
 use super::builder::*;
-use super::{jungle, carrier, city};
+use super::{antarctica, jungle, carrier, city};
 use crate::engine::math::Ray;
 use crate::engine::types::*;
 
@@ -18,6 +18,7 @@ pub enum GroundProfile {
     Refinery = 2,
     Carrier = 3,
     Jungle = 4,
+    Antarctica = 5,
 }
 
 #[cfg(not(test))]
@@ -60,6 +61,7 @@ pub fn terrain_ceiling() -> f32 {
         p if p == GroundProfile::Refinery as u8 => 16.0,
         p if p == GroundProfile::Carrier as u8 => carrier::DECK_H,
         p if p == GroundProfile::Jungle as u8 => jungle::MAX_HEIGHT,
+        p if p == GroundProfile::Antarctica as u8 => antarctica::MAX_HEIGHT,
         _ => ROLLING_MAX,
     }
 }
@@ -102,6 +104,7 @@ pub fn terrain_height(x: f32, z: f32) -> f32 {
         p if p == GroundProfile::Refinery as u8 => crater_height(x, z),
         p if p == GroundProfile::Carrier as u8 => carrier::height(x, z),
         p if p == GroundProfile::Jungle as u8 => jungle::height(x, z),
+        p if p == GroundProfile::Antarctica as u8 => antarctica::height(x, z),
         _ => rolling_height(x, z),
     }
 }

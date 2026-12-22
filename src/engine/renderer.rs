@@ -191,6 +191,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 flashlight: 1.0,
             },
         },
+        // Antarctica: low sun and blowing snow.
+        MapId::Antarctica => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.62, 0.50, 0.44).normalize(),
+                sun_color: [0.92, 0.88, 0.82],
+                ambient: 0.46,
+                sky_color: [0.56, 0.68, 0.86],
+                ground_color: [0.38, 0.42, 0.48],
+                fog_color: [0.72, 0.79, 0.87],
+                fog_start: 34.0,
+                fog_end: 165.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.80, 0.26, -0.46).normalize(),
+                sun_color: [1.20, 0.62, 0.42],
+                ambient: 0.36,
+                sky_color: [0.44, 0.42, 0.62],
+                ground_color: [0.28, 0.24, 0.32],
+                fog_color: [0.60, 0.46, 0.50],
+                fog_start: 30.0,
+                fog_end: 150.0,
+                flashlight: 0.35,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.42, 0.66, -0.52).normalize(),
+                sun_color: [0.22, 0.34, 0.50],
+                ambient: 0.26,
+                sky_color: [0.10, 0.18, 0.28],
+                ground_color: [0.07, 0.10, 0.14],
+                fog_color: [0.05, 0.085, 0.13],
+                fog_start: 24.0,
+                fog_end: 115.0,
+                flashlight: 1.0,
+            },
+        },
         // Open sea: clear air, so the ship is seen from far away.
         MapId::Carrier => match time_of_day {
             TimeOfDay::Day => LightingPreset {
@@ -1991,6 +2027,7 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::ColonyGround as usize
         && mesh_idx != MeshId::Islet as usize
         && mesh_idx != MeshId::TerrainJungle as usize
+        && mesh_idx != MeshId::TerrainIce as usize
         && mesh_idx != MeshId::Sea as usize
         && mesh_idx != MeshId::RiverWater as usize
         && mesh_idx != MeshId::Fern as usize

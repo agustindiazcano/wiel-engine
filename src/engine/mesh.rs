@@ -7,6 +7,7 @@ mod builder;
 mod carbine;
 pub mod carrier;
 pub mod city;
+pub mod antarctica;
 pub mod jungle;
 pub mod drones;
 mod dropship;
@@ -148,6 +149,10 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::Palm as usize => jungle::palm(),
         i if i == MeshId::Fern as usize => jungle::fern(),
         i if i == MeshId::Temple as usize => jungle::temple(),
+        i if i == MeshId::TerrainIce as usize => antarctica::terrain(),
+        i if i == MeshId::Serac as usize => antarctica::serac(),
+        i if i == MeshId::IceModule as usize => antarctica::module(),
+        i if i == MeshId::Radome as usize => antarctica::radome(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

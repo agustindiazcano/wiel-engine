@@ -78,6 +78,8 @@ pub enum MapId {
     Carrier = 5,
     /// Jungle with dinosaurs.
     Jungle = 6,
+    /// Research station with infected.
+    Antarctica = 7,
 }
 
 impl MapId {
@@ -90,7 +92,8 @@ impl MapId {
             Self::Blackstorm => Self::Refinery,
             Self::Refinery => Self::Carrier,
             Self::Carrier => Self::Jungle,
-            Self::Jungle => Self::EarthOutpost,
+            Self::Jungle => Self::Antarctica,
+            Self::Antarctica => Self::EarthOutpost,
         }
     }
 
@@ -103,6 +106,7 @@ impl MapId {
             Self::Refinery => "LV-2 REFINERY",
             Self::Carrier => "OPEN SEA CARRIER",
             Self::Jungle => "LOST VALLEY",
+            Self::Antarctica => "ANTARCTICA",
         }
     }
 }
@@ -496,7 +500,11 @@ pub enum MeshId {
     Palm = 114,
     Fern = 115,
     Temple = 116,
-    COUNT = 117,
+    TerrainIce = 117,
+    Serac = 118,
+    IceModule = 119,
+    Radome = 120,
+    COUNT = 121,
 }
 
 impl MeshId {

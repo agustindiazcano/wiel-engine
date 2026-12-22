@@ -40,11 +40,14 @@ static CITY_PADS: [Vec2; 2] = [Vec2::new(0.0, -3.0), Vec2::new(0.0, 30.0)];
 
 static JUNGLE_PADS: [Vec2; 2] = [Vec2::new(0.0, -9.0), Vec2::new(0.0, 13.0)];
 
+static ICE_PADS: [Vec2; 2] = [Vec2::new(0.0, -9.0), Vec2::new(0.0, 13.0)];
+
 fn plan(map: MapId) -> Option<Plan> {
     use std::f32::consts::PI;
     match map {
         MapId::NeonCity => Some(Plan { pads: &CITY_PADS, yaw: 0.0, from: (150.0, 46.0), livery: [1.5, 1.6, 1.8, 1.0], title: "NEON SQUARE  -  SQUAD INSERTION" }),
         MapId::Jungle => Some(Plan { pads: &JUNGLE_PADS, yaw: 0.0, from: (150.0, 44.0), livery: [0.95, 1.05, 0.90, 1.0], title: "LOST VALLEY  -  SQUAD INSERTION" }),
+        MapId::Antarctica => Some(Plan { pads: &ICE_PADS, yaw: 0.0, from: (150.0, 44.0), livery: [1.25, 1.30, 1.35, 1.0], title: "ANTARCTICA  -  SQUAD INSERTION" }),
         _ => None,
     }
     .map(|p| Plan { yaw: p.yaw.rem_euclid(2.0 * PI), ..p })
@@ -258,7 +261,7 @@ mod tests {
 
     #[test]
     fn ships_move_smoothly_and_land_on_their_pads() {
-        for map in [MapId::Jungle, MapId::NeonCity] {
+        for map in [MapId::Antarctica, MapId::Jungle, MapId::NeonCity] {
             let plan = plan(map).expect("arrives by air");
             for k in 0..plan.pads.len() {
                 let mut last = Insertion::flight(&plan, k, 0.8).pos;

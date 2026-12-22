@@ -202,6 +202,7 @@ impl Game {
             MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
             MapId::Refinery => crate::engine::mesh::GroundProfile::Refinery,
             MapId::Carrier => crate::engine::mesh::GroundProfile::Carrier,
+            MapId::Antarctica => crate::engine::mesh::GroundProfile::Antarctica,
             MapId::Jungle => crate::engine::mesh::GroundProfile::Jungle,
             _ => crate::engine::mesh::GroundProfile::Rolling,
         });
@@ -713,6 +714,10 @@ impl Game {
         }
         self.storm.on_wave(self.zombies.wave);
         self.storm.update(dt, false, self.player.position, &mut self.camera);
+
+        if self.world.map_id == MapId::Antarctica && dt > 0.0 {
+            self.effects.blow_snow(if self.camera.is_command() { self.camera.target } else { self.player.world_pos() });
+        }
 
         // Particles & tracers physics
         self.effects.update(dt);
