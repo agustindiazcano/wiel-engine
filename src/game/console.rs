@@ -30,7 +30,7 @@ use crate::game::Game;
 pub const HELP: &str = "\
 commands (one per line, '#' comments):
   help                         this list
-  map earth|lv426|city|blackstorm|lv2  switch map (lv426/blackstorm play a cinematic)
+  map earth|lv426|city|blackstorm|lv2|carrier  switch map (lv426/blackstorm play a cinematic)
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
@@ -67,7 +67,7 @@ commands (one per line, '#' comments):
   look YAW PITCH               first-person view direction (radians)
   aim N head|torso|legs        point the view or the cursor at live hostile N
   sights on|off | fire on|off  hold the right / left mouse button
-  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m)
+  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m q e x z)
   allies N [ROLE]              hire N soldiers: rifle|smg|gunner|medic, or one of each in turn
   mouse X Y [left|right]       move the cursor (0..1) and hold a button
   wound N | drone gun|missile | shop on|off   wound ally N, get a drone, open the shop
@@ -375,7 +375,8 @@ impl DebugConsole {
                 Some("city" | "neon") => game.switch_map(MapId::NeonCity),
                 Some("blackstorm" | "storm" | "matrix") => game.switch_map(MapId::Blackstorm),
                 Some("lv2" | "refinery") => game.switch_map(MapId::Refinery),
-                _ => println!("[console] usage: map earth|lv426|city|blackstorm|lv2"),
+                Some("carrier" | "sea") => game.switch_map(MapId::Carrier),
+                _ => println!("[console] usage: map earth|lv426|city|blackstorm|lv2|carrier"),
             },
             "gfx" => match parts.get(1).copied() {
                 Some("toaster") => game.menu.graphics_mode = GraphicsMode::Toaster,
@@ -671,6 +672,10 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "h" => KeyCode::KeyH,
         "f" => KeyCode::KeyF,
         "m" => KeyCode::KeyM,
+        "q" => KeyCode::KeyQ,
+        "e" => KeyCode::KeyE,
+        "x" => KeyCode::KeyX,
+        "z" => KeyCode::KeyZ,
         "space" => KeyCode::Space,
         "shift" => KeyCode::ShiftLeft,
         "ctrl" => KeyCode::ControlLeft,

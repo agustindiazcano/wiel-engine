@@ -123,12 +123,23 @@ pub struct Ally {
     pub order_pos: Option<Vec2>,
     /// Common goal of the units that got the same order: they share its path.
     order_center: Vec2,
+    /// Vehicle and seat where it rides. The vehicle moves it.
+    pub seat: Option<(u8, u8)>,
+    /// Vehicle it is walking to.
+    pub boarding: Option<u8>,
+    /// Where its feet are when that is not the ground.
+    pub stand: Option<Vec3>,
 }
 
 impl Ally {
     #[inline]
     pub fn forward_xz(&self) -> Vec2 {
         Vec2::new(self.yaw.sin(), self.yaw.cos())
+    }
+
+    /// World position of the feet.
+    pub fn feet(&self) -> Vec3 {
+        self.stand.unwrap_or_else(|| Vec3::new(self.pos.x, terrain_height(self.pos.x, self.pos.y), self.pos.y))
     }
 
     pub fn is_up(&self) -> bool {
@@ -157,6 +168,9 @@ impl Ally {
             selected: false,
             order_pos: None,
             order_center: pos,
+            seat: None,
+            boarding: None,
+            stand: None,
         }
     }
 
@@ -332,11 +346,7 @@ impl AllyManager {
 
         let mut count = 0u32;
         for ally in self.allies.iter_mut().filter(|a| a.is_up()) {
-            let torso = Vec3::new(
-                ally.pos.x,
-                terrain_height(ally.pos.x, ally.pos.y) + 0.9,
-                ally.pos.y,
-            );
+            let torso = ally.feet() + Vec3::Y * 0.9;
             if let Some(uv) = camera.world_to_screen01(torso) {
                 if uv.x >= lo.x && uv.x <= hi.x && uv.y >= lo.y && uv.y <= hi.y {
                     ally.selected = true;
@@ -491,7 +501,7 @@ impl AllyManager {
             let mut sep = Vec2::ZERO;
 
             for j in 0..len {
-                if i == j || !self.allies[j].is_up() {
+                if i == j || !self.allies[j].is_up() || self.allies[j].seat.is_some() {
                     continue;
                 }
                 let diff = pi - self.allies[j].pos;
@@ -527,7 +537,7 @@ impl AllyManager {
 
         for i in 0..len {
             let sep = self.sep_buf[i];
-            let patient = if self.allies[i].role == Role::Medic && self.allies[i].is_up() { self.patient(i, leader) } else { None };
+            let patient = if self.allies[i].role == Role::Medic && self.allies[i].is_up() && self.allies[i].seat.is_none() { self.patient(i, leader) } else { None };
             let patient_pos = patient.map(|p| p.map_or(player_pos, |k| self.allies[k].pos));
             let treating = patient_pos.is_some_and(|p| p.distance(self.allies[i].pos) < MEDIC_REACH);
             if treating {
@@ -570,7 +580,7 @@ impl AllyManager {
             ally.fire_cooldown = (ally.fire_cooldown - dt).max(0.0);
             ally.muzzle_timer = (ally.muzzle_timer - dt).max(0.0);
             ally.hit_flash = (ally.hit_flash - dt * 4.5).max(0.0);
-            if lying {
+            if lying || ally.seat.is_some() {
                 self.velocities[i] = Vec2::ZERO;
                 continue;
             }
@@ -721,7 +731,7 @@ impl AllyManager {
         let flash_col = [1.60, 0.35, 0.25, 1.0];
 
         for (i, ally) in self.allies.iter().enumerate() {
-            let ground = Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y), ally.pos.y);
+            let ground = ally.feet();
             let vel = self.velocities.get(i).copied().unwrap_or(Vec2::ZERO);
             let stride = (vel.length() / ALLY_WALK_SPEED).clamp(0.0, 1.25);
             let recoil = (ally.muzzle_timer / ALLY_MUZZLE_FLASH_DUR).clamp(0.0, 1.0);

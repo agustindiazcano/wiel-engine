@@ -5,6 +5,7 @@ mod assets;
 mod beasts;
 mod builder;
 mod carbine;
+pub mod carrier;
 pub mod city;
 pub mod drones;
 mod dropship;
@@ -136,6 +137,10 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::TowerGlass as usize => tag_material(city::tower_glass(), MAT_CONCRETE),
         i if i == MeshId::Bus as usize => tag_material(city::bus(), MAT_PAINT),
         i if i == MeshId::FireTruck as usize => tag_material(city::fire_truck(), MAT_PAINT),
+        i if i == MeshId::Carrier as usize => carrier::ship(),
+        i if i == MeshId::Islet as usize => carrier::islet(),
+        i if i == MeshId::Jet as usize => carrier::jet(),
+        i if i == MeshId::Sea as usize => carrier::sea(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }

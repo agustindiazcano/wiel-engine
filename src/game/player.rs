@@ -35,6 +35,8 @@ pub struct Drive {
 }
 
 pub struct Player {
+    /// Where the feet are while driving a vehicle.
+    pub aboard: Option<Vec3>,
     pub position: Vec2,
     pub velocity: Vec2,
     pub yaw: f32,
@@ -93,6 +95,7 @@ impl Player {
         let stats = inventory.active_stats();
         let ammo = inventory.active_ammo();
         Self {
+            aboard: None,
             position: Vec2::ZERO,
             velocity: Vec2::ZERO,
             yaw: 0.0,
@@ -131,6 +134,7 @@ impl Player {
     }
 
     pub fn reset(&mut self) {
+        self.aboard = None;
         self.inventory.reset();
         let stats = self.inventory.active_stats();
         self.position = Vec2::ZERO;
@@ -165,11 +169,9 @@ impl Player {
     }
 
     pub fn world_pos(&self) -> Vec3 {
-        Vec3::new(
-            self.position.x,
-            terrain_height(self.position.x, self.position.y),
-            self.position.y,
-        )
+        self.aboard.unwrap_or_else(|| {
+            Vec3::new(self.position.x, terrain_height(self.position.x, self.position.y), self.position.y)
+        })
     }
 
     pub fn eye_world_pos(&self) -> Vec3 {

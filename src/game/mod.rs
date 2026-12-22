@@ -17,6 +17,7 @@ pub mod soldier;
 pub mod sound;
 #[cfg(test)]
 mod terrain_tests;
+pub mod vehicles;
 pub mod weapons;
 pub mod world;
 pub mod zombie;
@@ -45,6 +46,7 @@ use crate::game::player::{Drive, Player};
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
+use crate::game::vehicles::{Controls, VehicleKind, Vehicles};
 use crate::game::world::{refinery, Surface, World};
 
 use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
@@ -90,6 +92,7 @@ pub struct Game {
     pub cinematic: DropshipCinematic,
     /// Helicopters that bring the squad to the maps on Earth.
     pub insertion: Insertion,
+    pub vehicles: Vehicles,
     /// Opening of LV-2, from the mothership to the refinery.
     pub arrival: Arrival,
     /// OPERATION BLACKSTORM opening, storm ceiling and lightning.
@@ -151,6 +154,7 @@ impl Game {
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
             insertion: Insertion::new(),
+            vehicles: Vehicles::default(),
             arrival: Arrival::new(),
             storm: StormDirector::new(),
             sound: Soundscape::new(),
@@ -197,6 +201,7 @@ impl Game {
         crate::engine::mesh::set_ground_profile(match map {
             MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
             MapId::Refinery => crate::engine::mesh::GroundProfile::Refinery,
+            MapId::Carrier => crate::engine::mesh::GroundProfile::Carrier,
             _ => crate::engine::mesh::GroundProfile::Rolling,
         });
         if map == MapId::NeonCity {
@@ -207,6 +212,7 @@ impl Game {
         self.nav.rebuild(&self.world);
         self.zombies.set_map(&self.world);
         self.camera.reach = self.world.arena_half_size + 2.0;
+        self.camera.far = if map == MapId::Carrier { 900.0 } else { 220.0 };
         self.menu.map_id = map;
         self.restart();
         if map == MapId::AlienHive {
@@ -280,6 +286,7 @@ impl Game {
         self.player.reset();
         self.allies.reset();
         self.drones.reset();
+        self.vehicles.reset(self.world.map_id, &mut self.allies);
         self.zombies.reset();
         self.effects.reset();
         self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
@@ -298,6 +305,13 @@ impl Game {
         }
         if matches!(self.world.map_id, MapId::AlienHive | MapId::Refinery) {
             self.deploy_marines();
+        }
+        if self.world.map_id == MapId::Carrier {
+            // Nobody attacks: the squad waits next to the first helicopter.
+            self.zombies.hold = true;
+            self.player.position = Vec2::new(9.0, 2.0);
+            self.player.yaw = -0.5;
+            self.allies.spawn_platoon(Vec2::new(9.5, 3.5));
         }
         if !self.allies.allies.is_empty() {
             for ally in &mut self.allies.allies {
@@ -527,10 +541,11 @@ impl Game {
             }
         } else {
             let mut dyaw = 0.0_f32;
-            if self.input.is_key_down(KeyCode::KeyQ) {
+            let driving = self.vehicles.driving.is_some();
+            if self.input.is_key_down(KeyCode::KeyQ) && !driving {
                 dyaw += 2.1 * dt;
             }
-            if self.input.is_key_down(KeyCode::KeyE) {
+            if self.input.is_key_down(KeyCode::KeyE) && !driving {
                 dyaw -= 2.1 * dt;
             }
             let mut dpitch = 0.0_f32;
@@ -568,19 +583,13 @@ impl Game {
             self.input.left_just_pressed = false;
         }
 
+        self.update_vehicles(dt);
         let was_dashing = self.player.dash_timer > 0.0;
 
         // Player update (movement, aiming, weapons, firing)
         let drive = self.camera.is_command().then(|| self.drive_player());
         let aim = if self.camera.is_fps() || drive.is_some() { None } else { self.cursor_aim() };
-        let shot = self.player.update(
-            dt,
-            &self.input,
-            &self.camera,
-            &self.world,
-            aim,
-            drive,
-        );
+        let shot = if self.vehicles.driving.is_some() { None } else { self.player.update(dt, &self.input, &self.camera, &self.world, aim, drive) };
         self.input.left_down = saved_left.0;
         self.input.left_just_pressed = saved_left.1;
 
@@ -780,12 +789,13 @@ impl Game {
             self.arrival.render(renderer);
         }
         self.insertion.render(renderer);
+        self.vehicles.render(renderer);
         self.storm.render(renderer);
         self.zombies.render(renderer);
         self.allies.render(renderer);
         self.drones.render(renderer);
         self.civilians.render(renderer);
-        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() {
+        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() && self.vehicles.driving.map_or(true, |v| self.vehicles.list[v].kind == VehicleKind::Boat && !self.camera.is_fps()) {
             self.player.render(renderer, &self.camera);
         }
         if self.camera.is_command() && self.player_selected && self.player.alive {
@@ -843,15 +853,120 @@ impl Game {
         Leader { pos: self.player.position, health }
     }
 
+    /// X gets in and out of a vehicle, Z calls the squad aboard or sends it out, and the movement
+    /// keys drive.
+    fn update_vehicles(&mut self, dt: f32) {
+        if self.vehicles.list.is_empty() {
+            return;
+        }
+        if self.input.is_key_just_pressed(KeyCode::KeyX) && self.player.alive {
+            self.board_or_leave();
+        }
+        if self.input.is_key_just_pressed(KeyCode::KeyZ) {
+            if let Some(v) = self.vehicles.driving.or_else(|| self.vehicles.near(self.player.position, &self.world)) {
+                // Aboard already: they get off. Units selected on the ground get on.
+                let waiting = self.allies.allies.iter().any(|a| a.selected && a.seat.is_none());
+                if self.vehicles.aboard(v, &self.allies) > 0 && !waiting {
+                    self.vehicles.unload(v, &mut self.allies, &self.world);
+                } else {
+                    self.vehicles.call(v, &mut self.allies);
+                }
+            }
+        }
+        let axis = |plus: &[KeyCode], minus: &[KeyCode]| {
+            let down = |keys: &[KeyCode]| keys.iter().any(|&k| self.input.is_key_down(k)) as i32 as f32;
+            down(plus) - down(minus)
+        };
+        // The command view uses the same keys to move over the map.
+        let controls = if self.camera.is_command() { Controls::default() } else {
+            Controls {
+                forward: axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]),
+                strafe: axis(&[KeyCode::KeyQ], &[KeyCode::KeyE]),
+                turn: axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]),
+                lift: axis(&[KeyCode::Space], &[KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+            }
+        };
+        let heading = |g: &Self| g.vehicles.driving.map(|v| g.vehicles.list[v].yaw);
+        let before = heading(self);
+        self.vehicles.update(dt, controls, &self.world, &mut self.allies, &mut self.effects);
+        if let Some(v) = self.vehicles.driving {
+            let car = &self.vehicles.list[v];
+            let helm = car.helm();
+            self.player.aboard = Some(helm);
+            self.player.position = Vec2::new(helm.x, helm.z);
+            self.player.yaw = car.yaw;
+            self.player.velocity = Vec2::ZERO;
+            self.player.is_moving = false;
+            // First person turns with the vehicle; the chase view swings behind it.
+            self.camera.fps_yaw += car.yaw - before.unwrap_or(car.yaw);
+            if !self.input.right_down && !self.camera.is_command() {
+                self.camera.chase(car.yaw, dt);
+            }
+        } else {
+            self.player.position = self.vehicles.push_out(self.player.position, self.player.radius, &self.world);
+        }
+    }
+
+    fn board_or_leave(&mut self) {
+        if let Some(v) = self.vehicles.driving {
+            if self.vehicles.list[v].docked(&self.world) {
+                self.player.aboard = None;
+                self.player.position = self.vehicles.exit(v, 0, &self.world);
+                self.vehicles.driving = None;
+                self.camera.distance = self.camera.distance.min(22.0);
+                self.camera.pitch = self.camera.pitch.max(0.80);
+                // Who was left waiting follows again.
+                for a in self.allies.allies.iter_mut().filter(|a| a.seat.is_none() && a.boarding.is_none()) {
+                    a.order_pos = None;
+                }
+            }
+        } else if let Some(v) = self.vehicles.near(self.player.position, &self.world) {
+            self.vehicles.driving = Some(v);
+            self.player_order = None;
+            self.camera.distance = self.camera.distance.max(30.0);
+            self.camera.pitch = 0.36;
+            self.camera.fps_yaw = self.vehicles.list[v].yaw;
+            // The rest of the squad waits here instead of running after the vehicle.
+            for a in self.allies.allies.iter_mut().filter(|a| a.seat.is_none() && a.boarding.is_none() && a.order_pos.is_none()) {
+                a.order(a.pos, a.pos);
+            }
+        }
+    }
+
+    /// What the keys do near or inside a vehicle.
+    fn render_vehicle_hud(&self, renderer: &mut Renderer) {
+        use std::fmt::Write;
+        let mut text = crate::engine::font::StackText::<96>::new();
+        if let Some(v) = self.vehicles.driving {
+            let car = &self.vehicles.list[v];
+            let (on, seats) = (self.vehicles.aboard(v, &self.allies), car.seats().len());
+            let knots = car.speed() * 1.944;
+            let _ = match car.kind {
+                VehicleKind::Helicopter => write!(text, "ALTURA {:.0} M   VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}", (car.pos.y - terrain_height(car.pos.x, car.pos.z)).max(0.0)),
+                VehicleKind::Boat => write!(text, "VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}"),
+            };
+            renderer.submit_hud_rect(0.28, 0.105, 0.44, 0.040, [0.03, 0.05, 0.07, 0.55]);
+            draw_text_centered(renderer, text.as_str(), 0.5, 0.115, 0.0080, 0.020, [0.62, 0.92, 1.0, 0.95]);
+            renderer.submit_hud_rect(0.16, 0.922, 0.68, 0.028, [0.03, 0.05, 0.07, 0.55]);
+            let keys = if car.kind == VehicleKind::Helicopter { "W/S VOLAR   A/D GIRAR   Q/E LADEAR   SPACE SUBIR   SHIFT BAJAR   Z ESCUADRA   X SALIR" } else { "W/S MOTOR   A/D TIMON   Z ESCUADRA   X SALIR" };
+            draw_text_centered(renderer, keys, 0.5, 0.928, 0.0062, 0.016, [0.92, 0.92, 0.84, 0.9]);
+        } else if let Some(v) = self.vehicles.near(self.player.position, &self.world) {
+            let name = if self.vehicles.list[v].kind == VehicleKind::Helicopter { "HELICOPTERO" } else { "LANCHA" };
+            renderer.submit_hud_rect(0.24, 0.105, 0.52, 0.040, [0.03, 0.05, 0.07, 0.55]);
+            let _ = write!(text, "X: PILOTAR {name}   Z: SUBIR / BAJAR ESCUADRA ({})", self.vehicles.aboard(v, &self.allies));
+            draw_text_centered(renderer, text.as_str(), 0.5, 0.115, 0.0080, 0.020, [0.62, 0.92, 1.0, 0.95]);
+        }
+    }
+
     /// Everybody the hostiles can hunt this frame.
     fn list_prey(&mut self) {
         self.prey.clear();
         self.victims.clear();
-        if self.player.alive {
+        if self.player.alive && self.player.aboard.is_none() {
             self.prey.push(Prey { pos: self.player.position, radius: self.player.radius });
             self.victims.push(Victim::Player);
         }
-        for (i, a) in self.allies.allies.iter().enumerate().filter(|(_, a)| a.is_up()) {
+        for (i, a) in self.allies.allies.iter().enumerate().filter(|(_, a)| a.is_up() && a.seat.is_none()) {
             self.prey.push(Prey { pos: a.pos, radius: 0.42 });
             self.victims.push(Victim::Ally(i));
         }
@@ -1209,6 +1324,7 @@ impl Game {
         if self.world.map_id == MapId::Refinery {
             self.render_mission_hud(renderer);
         }
+        self.render_vehicle_hud(renderer);
 
         // Box selection rectangle
         if let Some(start) = self.select_drag_start {
@@ -1237,7 +1353,7 @@ impl Game {
                 0.016,
                 [0.62, 0.84, 0.98, 0.9],
             );
-        } else if self.allies.count() > 0 {
+        } else if self.allies.count() > 0 && self.vehicles.driving.is_none() {
             draw_text_centered(
                 renderer,
                 "CTRL+DRAG SELECT   RMB MOVE   F1 ALL   F2 NONE   G REGROUP",

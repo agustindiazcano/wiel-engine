@@ -1,0 +1,50 @@
+# OPEN SEA: carrier, helicopters, boarding, a flight to the island and the boat.
+fixeddt 0.016
+map carrier
+hud off
+wait 1
+screenshot sandbox/out/carrier_01_deck.png
+cam pose -95 40 -120 0 6 0
+frames 3
+screenshot sandbox/out/carrier_02_ship.png
+cam pose 30 5 -58 18 1 -66
+frames 3
+screenshot sandbox/out/carrier_03_boat.png
+cam free
+hud on
+tp 5.5 14
+wait 0.3
+key z on
+frames 2
+key z off
+wait 7
+key x on
+frames 2
+key x off
+wait 3
+key space on
+wait 3
+key space off
+key w on
+wait 3
+screenshot sandbox/out/carrier_04_flight.png
+key w off
+key c on
+frames 2
+key c off
+wait 1
+screenshot sandbox/out/carrier_05_cockpit.png
+map carrier
+tp 16.5 -66
+wait 0.3
+key x on
+frames 2
+key x off
+key w on
+key a on
+wait 1.5
+key a off
+wait 4
+screenshot sandbox/out/carrier_06_sailing.png
+stats
+quit

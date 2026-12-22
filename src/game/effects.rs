@@ -7,7 +7,7 @@ use crate::engine::camera::TacticalCamera;
 use crate::engine::font::{draw_text, draw_text_centered, StackText};
 use crate::engine::mesh::{terrain_ceiling, terrain_height};
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::{InstanceRaw, MapId, MeshId};
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
@@ -334,6 +334,17 @@ impl Effects {
                 gravity: 3.5,
                 bounce: 0.1,
             });
+        }
+    }
+
+    /// Water thrown up by a hull or a rotor.
+    pub fn spawn_spray(&mut self, pos: Vec3, vel: Vec3, size: f32) {
+        let mut rng = rand::thread_rng();
+        for _ in 0..2 {
+            let mut around = || rng.gen_range(-0.5..0.5_f32);
+            let (jitter, kick) = (Vec3::new(around(), 0.0, around()) * size, Vec3::new(around(), around(), around()) * 1.6);
+            let max_life = 0.55 + 0.3 * around();
+            self.push_particle(Particle { pos: pos + jitter, vel: vel + kick, size: size * 0.42, life: max_life, max_life, color: [0.82, 0.90, 0.94, 0.8], gravity: 6.0, bounce: 0.0 });
         }
     }
 
@@ -732,7 +743,8 @@ impl Effects {
             );
         }
 
-        // 3. Top-right wave progress bar & wave pips
+        // 3. Top-right wave progress bar & wave pips (nobody attacks on the open sea)
+        if zombies.map_id != MapId::Carrier {
         let wave_w = 0.175;
         let wave_x = 1.0 - 0.020 - wave_w;
         let wave_y = 0.028;
@@ -777,6 +789,7 @@ impl Effects {
         for i in 0..pip_total {
             let x = wave_x + wave_w - (i + 1) as f32 * (p_w + p_gap) + p_gap;
             renderer.submit_hud_rect(x, wave_y + 0.029, p_w, 0.009, [0.95, 0.62, 0.24, 0.92]);
+        }
         }
 
         // 4. Red screen vignette on player damage (or subtle low-HP pulse)

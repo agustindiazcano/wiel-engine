@@ -94,7 +94,7 @@ fn kind(id: usize) -> Kind {
         Kind::Terrain
     } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) || (MeshId::Raptor as usize..=MeshId::Walker as usize).contains(&id) {
         Kind::Creature
-    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) {
+    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) || is(MeshId::Carrier) || is(MeshId::Sea) {
         Kind::Full
     } else if is(MeshId::GrassPatch) {
         Kind::Grass

@@ -175,7 +175,7 @@ pub fn boat() -> MeshData {
     // Console with wheel and windscreen
     b.mat(MAT_PAINT);
     b.rbox(v3(0.0, 1.10, 0.05), v3(0.95, 1.05, 0.70), 0.08, hull);
-    b.bx_rot(v3(0.0, 1.86, 0.22), v3(0.98, 0.55, 0.04), Quat::from_rotation_x(-0.35), srgb(0.15, 0.22, 0.26));
+    b.bx_rot(v3(0.0, 1.72, 0.30), v3(0.92, 0.24, 0.03), Quat::from_rotation_x(-0.45), srgb(0.15, 0.22, 0.26));
     b.cyl(v3(0.0, 1.42, -0.34), v3(0.0, 1.46, -0.42), 0.22, 0.22, 14, dark);
     // Arch with radar and lights
     b.mat(MAT_GUNMETAL);

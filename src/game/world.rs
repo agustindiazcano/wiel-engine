@@ -9,6 +9,7 @@ use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
 mod blackstorm;
+mod carrier;
 mod city;
 pub mod refinery;
 
@@ -112,6 +113,7 @@ impl World {
             MapId::NeonCity => city::generate(),
             MapId::Blackstorm => blackstorm::generate(),
             MapId::Refinery => refinery::generate(),
+            MapId::Carrier => carrier::generate(),
         }
     }
 
@@ -635,8 +637,13 @@ impl World {
     }
 
     /// Whether the ground at `p` can carry somebody on foot, props aside.
-    pub fn walkable(&self, _p: Vec2) -> bool {
-        true
+    pub fn walkable(&self, p: Vec2) -> bool {
+        self.foothold(p, 0.3).distance_squared(p) < 1e-4
+    }
+
+    /// Closest ground to `p` for somebody on foot, `margin` meters away from any edge.
+    pub fn foothold(&self, p: Vec2, margin: f32) -> Vec2 {
+        if self.map_id == MapId::Carrier { crate::engine::mesh::carrier::footing(p, margin) } else { p }
     }
 
     /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.
@@ -654,7 +661,7 @@ impl World {
         let limit = self.arena_half_size - radius;
         pos.x = pos.x.clamp(-limit, limit);
         pos.y = pos.y.clamp(-limit, limit);
-        pos
+        self.foothold(pos, 0.3)
     }
 
     /// Distance to the wall or ground that stops a bullet, if it is closer than `range`.
@@ -733,6 +740,7 @@ impl World {
             MapId::NeonCity => MeshId::TerrainCity,
             MapId::Blackstorm => MeshId::TerrainWaste,
             MapId::Refinery => MeshId::TerrainRefinery,
+            MapId::Carrier => MeshId::Sea,
         };
         renderer.submit_uncullable(terrain, identity);
 

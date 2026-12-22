@@ -74,6 +74,8 @@ pub enum MapId {
     Blackstorm = 3,
     /// LV-2: a refinery with a contaminated warehouse.
     Refinery = 4,
+    /// Aircraft carrier at sea: vehicles, no hostiles.
+    Carrier = 5,
 }
 
 impl MapId {
@@ -84,7 +86,8 @@ impl MapId {
             Self::AlienHive => Self::NeonCity,
             Self::NeonCity => Self::Blackstorm,
             Self::Blackstorm => Self::Refinery,
-            Self::Refinery => Self::EarthOutpost,
+            Self::Refinery => Self::Carrier,
+            Self::Carrier => Self::EarthOutpost,
         }
     }
 
@@ -95,6 +98,7 @@ impl MapId {
             Self::NeonCity => "NEON SQUARE",
             Self::Blackstorm => "BLACKSTORM FRONT",
             Self::Refinery => "LV-2 REFINERY",
+            Self::Carrier => "OPEN SEA CARRIER",
         }
     }
 }
@@ -132,6 +136,8 @@ pub const MAT_COUNT: usize = 18;
 /// Self-lit surface (neon, lit windows, lamp heads, machine eyes): takes the emissive path and
 /// blooms in PHOTOREAL. It has no texture layer.
 pub const MAT_GLOW: u8 = MAT_COUNT as u8;
+/// Animated water: no texture either.
+pub const MAT_WATER: u8 = MAT_GLOW + 1;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
@@ -475,7 +481,12 @@ pub enum MeshId {
     TowerGlass = 104,
     Bus = 105,
     FireTruck = 106,
-    COUNT = 107,
+    // Open sea.
+    Carrier = 107,
+    Islet = 108,
+    Jet = 109,
+    Sea = 110,
+    COUNT = 111,
 }
 
 impl MeshId {

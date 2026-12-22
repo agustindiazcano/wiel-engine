@@ -255,6 +255,13 @@ impl TacticalCamera {
         self.pitch = (self.pitch + delta_pitch).clamp(MIN_PITCH, MAX_PITCH);
     }
 
+    /// Turns the chase view to look along `heading`.
+    pub fn chase(&mut self, heading: f32, dt: f32) {
+        use std::f32::consts::{PI, TAU};
+        let off = (heading + PI - self.yaw + PI).rem_euclid(TAU) - PI;
+        self.yaw += off * (1.0 - (-2.6 * dt.max(0.0)).exp());
+    }
+
     pub fn zoom(&mut self, delta: f32) {
         let far = if self.is_command() { COMMAND_MAX_DISTANCE } else { MAX_DISTANCE };
         self.distance = (self.distance + delta).clamp(MIN_DISTANCE, far);

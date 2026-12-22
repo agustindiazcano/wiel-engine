@@ -226,7 +226,7 @@ impl Game {
         let level = if paused { PAUSED } else { 1.0 };
         let map = self.world.map_id;
         for (l, on, gain) in [
-            (Loop::Wind, matches!(map, MapId::EarthOutpost | MapId::Refinery) && !scripted, 0.22),
+            (Loop::Wind, matches!(map, MapId::EarthOutpost | MapId::Refinery | MapId::Carrier) && !scripted, 0.22),
             (Loop::Hive, map == MapId::AlienHive, 0.45),
             (Loop::City, map == MapId::NeonCity, 0.35),
             (Loop::Storm, map == MapId::Blackstorm, 0.15 + 0.30 * self.storm.storm),
@@ -247,6 +247,9 @@ impl Game {
         if let Some((ship, power)) = self.insertion.engine(sound.listener) {
             // The chop of the blades: the same engine, slower.
             sound.set_loop_at(Loop::Engine, ship, 1.2 * power * level, 26.0, 0.62);
+        } else if let Some((at, power, boat)) = self.vehicles.engine(sound.listener) {
+            let (gain, pitch) = if boat { (0.75, 1.0 + 0.55 * power) } else { (1.2, 0.35 + 0.27 * power) };
+            sound.set_loop_at(Loop::Engine, at, gain * power * level, 24.0, pitch);
         } else if self.cinematic.active || lv2 {
             sound.set_loop_at(Loop::Engine, ship, 1.1 * thrust * level, 30.0, 0.8 + 0.3 * thrust);
         } else {
@@ -278,7 +281,7 @@ impl Game {
             }
         }
 
-        let step = if map == MapId::NeonCity { Sfx::StepHard } else { Sfx::StepDirt };
+        let step = if matches!(map, MapId::NeonCity | MapId::Carrier) { Sfx::StepHard } else { Sfx::StepDirt };
         // Each half turn of the gait puts one foot down.
         let foot_down = |before: f32, now: f32| (before / std::f32::consts::PI).floor() != (now / std::f32::consts::PI).floor();
         let phase = self.player.walk_phase;

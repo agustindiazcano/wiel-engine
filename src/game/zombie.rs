@@ -508,7 +508,7 @@ impl ZombieManager {
                     ZombieKind::Shambler
                 }
             }
-            MapId::EarthOutpost => match self.wave {
+            MapId::EarthOutpost | MapId::Carrier => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
                     if rng.gen_bool(0.28) {

@@ -155,6 +155,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
             fog_end: 215.0,
             flashlight: 0.0,
         },
+        // Open sea: clear air, so the ship is seen from far away.
+        MapId::Carrier => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.46, 0.66, 0.52).normalize(),
+                sun_color: [1.22, 1.14, 1.00],
+                ambient: 0.50,
+                sky_color: [0.52, 0.66, 0.86],
+                ground_color: [0.16, 0.22, 0.26],
+                fog_color: [0.62, 0.72, 0.82],
+                fog_start: 160.0,
+                fog_end: 760.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.62, 0.22, 0.75).normalize(),
+                sun_color: [1.45, 0.70, 0.34],
+                ambient: 0.38,
+                sky_color: [0.52, 0.40, 0.52],
+                ground_color: [0.16, 0.12, 0.14],
+                fog_color: [0.72, 0.42, 0.30],
+                fog_start: 140.0,
+                fog_end: 700.0,
+                flashlight: 0.3,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.42, 0.62, 0.66).normalize(),
+                sun_color: [0.26, 0.36, 0.56],
+                ambient: 0.24,
+                sky_color: [0.10, 0.16, 0.28],
+                ground_color: [0.03, 0.05, 0.08],
+                fog_color: [0.035, 0.055, 0.10],
+                fog_start: 90.0,
+                fog_end: 480.0,
+                flashlight: 1.0,
+            },
+        },
         // LV-2: thin ochre air by day, cold and industrial by night.
         MapId::Refinery => match time_of_day {
             TimeOfDay::Day => LightingPreset {
@@ -1917,6 +1953,8 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::TerrainWaste as usize
         && mesh_idx != MeshId::TerrainRefinery as usize
         && mesh_idx != MeshId::ColonyGround as usize
+        && mesh_idx != MeshId::Islet as usize
+        && mesh_idx != MeshId::Sea as usize
         && mesh_idx != MeshId::StormCloud as usize
         && mesh_idx != MeshId::Tracer as usize
         && mesh_idx != MeshId::Particle as usize

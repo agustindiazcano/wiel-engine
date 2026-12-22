@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use glam::Vec3;
 
 use super::builder::*;
-use super::city;
+use super::{carrier, city};
 use crate::engine::math::Ray;
 use crate::engine::types::*;
 
@@ -16,12 +16,35 @@ pub enum GroundProfile {
     Rolling = 0,
     City = 1,
     Refinery = 2,
+    Carrier = 3,
 }
 
+#[cfg(not(test))]
 static GROUND_PROFILE: AtomicU8 = AtomicU8::new(GroundProfile::Rolling as u8);
 
+#[cfg(not(test))]
 pub fn set_ground_profile(p: GroundProfile) {
     GROUND_PROFILE.store(p as u8, Ordering::Relaxed);
+}
+
+#[cfg(not(test))]
+#[inline]
+fn ground_profile() -> u8 {
+    GROUND_PROFILE.load(Ordering::Relaxed)
+}
+
+// Tests run in parallel: each thread has its own ground.
+#[cfg(test)]
+thread_local!(static GROUND_PROFILE: AtomicU8 = const { AtomicU8::new(GroundProfile::Rolling as u8) });
+
+#[cfg(test)]
+pub fn set_ground_profile(p: GroundProfile) {
+    GROUND_PROFILE.with(|g| g.store(p as u8, Ordering::Relaxed));
+}
+
+#[cfg(test)]
+fn ground_profile() -> u8 {
+    GROUND_PROFILE.with(|g| g.load(Ordering::Relaxed))
 }
 
 /// City ground: streets at 0, raised sidewalks and lots at curb height.
@@ -31,9 +54,10 @@ fn city_height(x: f32, z: f32) -> f32 {
 
 /// Upper bound of `terrain_height` where fights happen; particles above it skip the ground test.
 pub fn terrain_ceiling() -> f32 {
-    match GROUND_PROFILE.load(Ordering::Relaxed) {
+    match ground_profile() {
         p if p == GroundProfile::City as u8 => city::CURB_H,
         p if p == GroundProfile::Refinery as u8 => 16.0,
+        p if p == GroundProfile::Carrier as u8 => carrier::DECK_H,
         _ => ROLLING_MAX,
     }
 }
@@ -71,9 +95,10 @@ pub fn raycast_ground(ray: &Ray, range: f32) -> Option<Vec3> {
 
 /// Ground height of the active map.
 pub fn terrain_height(x: f32, z: f32) -> f32 {
-    match GROUND_PROFILE.load(Ordering::Relaxed) {
+    match ground_profile() {
         p if p == GroundProfile::City as u8 => city_height(x, z),
         p if p == GroundProfile::Refinery as u8 => crater_height(x, z),
+        p if p == GroundProfile::Carrier as u8 => carrier::height(x, z),
         _ => rolling_height(x, z),
     }
 }

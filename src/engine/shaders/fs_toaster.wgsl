@@ -134,6 +134,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
     }
 
+    if (in.mat_id == MAT_WATER) {
+        let shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0);
+        return vec4<f32>(tonemap_aces(water_color(in.world_pos.xyz, in.tint.rgb, shadow)), 1.0);
+    }
+
     let mp = in.mat_params;
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
