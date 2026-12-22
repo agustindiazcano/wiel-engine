@@ -43,25 +43,25 @@ impl Outfit {
     /// Body, face and helmet.
     fn torso(self) -> [MeshId; 3] {
         match self {
+            Self::Officer => [MeshId::OfficerBody, MeshId::OfficerFace, MeshId::OfficerHelmet],
             // Civilians only have textured models: without BC textures they borrow the marine.
             _ => [MeshId::HumanoidBody, MeshId::HumanoidFace, MeshId::HumanoidHead],
-            Self::Officer => [MeshId::OfficerBody, MeshId::OfficerFace, MeshId::OfficerHelmet],
         }
     }
 
     /// Left thigh, left shin, right thigh, right shin.
     fn legs(self) -> [MeshId; 4] {
         match self {
-            _ => [MeshId::HumanoidThigh, MeshId::HumanoidShin, MeshId::HumanoidThigh, MeshId::HumanoidShin],
             Self::Officer => [MeshId::OfficerThighL, MeshId::OfficerShin, MeshId::OfficerThighR, MeshId::OfficerShin],
+            _ => [MeshId::HumanoidThigh, MeshId::HumanoidShin, MeshId::HumanoidThigh, MeshId::HumanoidShin],
         }
     }
 
     /// Right upper arm, right forearm, left upper arm, left forearm.
     fn arms(self) -> [MeshId; 4] {
         match self {
-            _ => [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm],
             Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmL],
+            _ => [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm],
         }
     }
 
@@ -76,8 +76,8 @@ impl Outfit {
     /// Same as `arms`, with open hands where the outfit has them.
     fn bind_arms(self) -> [MeshId; 4] {
         match self {
-            _ => self.arms(),
             Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmOpenR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmOpenL],
+            _ => self.arms(),
         }
     }
 }
