@@ -245,7 +245,7 @@ pub const SKIP_NAMES: [&str; 7] = ["terrain", "grass", "props", "characters", "c
 /// Milliseconds spent on the CPU in the steps of `render` that can block.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct FrameTimings {
-    /// `get_current_texture`: GPU or compositor back-pressure.
+    /// `acquire`: waiting for the GPU or the display.
     pub acquire: f32,
     pub encode: f32,
     pub submit: f32,
@@ -403,6 +403,10 @@ struct StaticShadow {
 }
 
 pub struct Renderer {
+    /// Swapchain image of the current frame, from `acquire` until `render` presents it.
+    frame: Option<wgpu::SurfaceTexture>,
+    /// The last two submissions, oldest first.
+    submitted: [Option<wgpu::SubmissionIndex>; 2],
     surface: Option<wgpu::Surface<'static>>,
     offscreen: Option<wgpu::Texture>,
     device: wgpu::Device,
@@ -907,6 +911,8 @@ impl Renderer {
             timings: FrameTimings::default(),
             gpu_timer,
             can_capture,
+            frame: None,
+            submitted: [None, None],
             surface,
             offscreen,
             device,
@@ -978,6 +984,8 @@ impl Renderer {
         if width == 0 || height == 0 {
             return;
         }
+        // The surface cannot be configured while one of its images is held.
+        self.frame = None;
         self.size = (width, height);
         self.config.width = width;
         self.config.height = height;
@@ -1309,11 +1317,41 @@ impl Renderer {
         ]);
     }
 
-    pub fn render(&mut self) -> Result<RenderStats, wgpu::SurfaceError> {
-        if self.size.0 == 0 || self.size.1 == 0 {
-            return Ok(RenderStats::default());
+    /// Waits until the next frame can start and takes its image, unless it is already held.
+    /// Called right after presenting, before input is read and the world moves, so a frame shows
+    /// the newest state instead of one that already waited a whole refresh.
+    /// Returns false when the next frame cannot be drawn.
+    pub fn acquire(&mut self) -> Result<bool, wgpu::SurfaceError> {
+        let Some(surface) = &self.surface else {
+            return Ok(true);
+        };
+        if self.frame.is_some() {
+            return Ok(true);
         }
+        let start = std::time::Instant::now();
+        // Stay one frame ahead of the GPU. With a longer queue the driver blocks the loop and then
+        // releases several frames at once, which shows as 1 ms and 40 ms frames.
+        if let Some(index) = self.submitted[0].take() {
+            let _ = self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(index));
+        }
+        let result = surface.get_current_texture();
+        self.timings.acquire = lap(start);
+        match result {
+            Ok(frame) => {
+                self.frame = Some(frame);
+                Ok(true)
+            }
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.resize(self.size.0, self.size.1);
+                Ok(false)
+            }
+            Err(wgpu::SurfaceError::Timeout | wgpu::SurfaceError::Other) => Ok(false),
+            Err(e @ wgpu::SurfaceError::OutOfMemory) => Err(e),
+        }
+    }
 
+    /// Draws the submitted scene and presents the image taken by `acquire`.
+    pub fn render(&mut self) -> RenderStats {
         // Lay out the instance buffer: main batches by detail level, then moving and static casters.
         self.draw_batches.clear();
         self.shadow_batches.clear();
@@ -1359,9 +1397,7 @@ impl Renderer {
                 Err(e) => println!("[console] scene export failed: {e}"),
             }
         }
-        let t_acquire = std::time::Instant::now();
-        let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
-        self.timings.acquire = lap(t_acquire);
+        let output = self.frame.take();
         let t_encode = std::time::Instant::now();
         let target = output.as_ref().map(|o| &o.texture)
             .or(self.offscreen.as_ref()).expect("configured render target");
@@ -1643,7 +1679,8 @@ impl Renderer {
         let commands = encoder.finish();
         self.timings.encode = lap(t_encode);
         let t_submit = std::time::Instant::now();
-        self.queue.submit(std::iter::once(commands));
+        let index = self.queue.submit(std::iter::once(commands));
+        self.submitted = [self.submitted[1].take(), Some(index)];
         self.timings.submit = lap(t_submit);
         self.belt.recall();
         if let Some(t) = &mut self.gpu_timer {
@@ -1685,12 +1722,12 @@ impl Renderer {
             self.timings.present = lap(t_present);
         }
 
-        Ok(RenderStats {
+        RenderStats {
             draw_calls,
             total_instances: main_instances + zombie_main_count + xeno_main_count + beast_main_count + character_count,
             culled_instances: self.culled_count,
             triangles,
-        })
+        }
     }
 
     fn begin_shadow_pass<'e>(
