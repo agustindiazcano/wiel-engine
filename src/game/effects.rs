@@ -76,6 +76,7 @@ pub struct Effects {
     pub damage_vignette: f32,
     pub hit_marker: f32,
     pub kill_marker: f32,
+    pub head_marker: f32,
     /// Glowing green xenomorph acid instead of red blood (LV-426 map).
     pub acid_blood: bool,
 }
@@ -97,6 +98,7 @@ impl Effects {
             damage_vignette: 0.0,
             hit_marker: 0.0,
             kill_marker: 0.0,
+            head_marker: 0.0,
             acid_blood: false,
         }
     }
@@ -107,14 +109,18 @@ impl Effects {
         self.damage_vignette = 0.0;
         self.hit_marker = 0.0;
         self.kill_marker = 0.0;
+        self.head_marker = 0.0;
     }
 
     pub fn trigger_damage(&mut self, strength: f32) {
         self.damage_vignette = (self.damage_vignette + strength).min(1.0);
     }
 
-    pub fn trigger_hit_marker(&mut self, killed: bool) {
+    pub fn trigger_hit_marker(&mut self, killed: bool, head: bool) {
         self.hit_marker = 1.0;
+        if head {
+            self.head_marker = 1.0;
+        }
         if killed {
             self.kill_marker = 1.0;
         }
@@ -271,6 +277,24 @@ impl Effects {
         }
     }
 
+    /// A bullet that reached the ground.
+    pub fn spawn_dirt(&mut self, pos: Vec3) {
+        let mut rng = rand::thread_rng();
+        for _ in 0..4 {
+            let life = rng.gen_range(0.18..0.40);
+            self.push_particle(Particle {
+                pos: pos + Vec3::Y * 0.05,
+                vel: Vec3::new(rng.gen_range(-0.9..0.9), rng.gen_range(1.4..3.8), rng.gen_range(-0.9..0.9)),
+                size: rng.gen_range(0.06..0.13),
+                life,
+                max_life: life,
+                color: [0.50, 0.45, 0.36, 0.85],
+                gravity: 9.0,
+                bounce: 0.0,
+            });
+        }
+    }
+
     pub fn spawn_dash_dust(&mut self, pos_xz: Vec2, move_dir_xz: Vec2) {
         let mut rng = rand::thread_rng();
         let y = terrain_height(pos_xz.x, pos_xz.y) + 0.12;
@@ -308,6 +332,7 @@ impl Effects {
         self.damage_vignette = (self.damage_vignette - dt * 1.9).max(0.0);
         self.hit_marker = (self.hit_marker - dt * 7.0).max(0.0);
         self.kill_marker = (self.kill_marker - dt * 4.5).max(0.0);
+        self.head_marker = (self.head_marker - dt * 1.8).max(0.0);
 
         // Draw order does not matter, so the dead are swap-removed. The element moved
         // into slot `i` has not been stepped yet and is handled next.
@@ -766,7 +791,7 @@ impl Effects {
                 )
             };
             let spread = 0.0075
-                + player.recoil * 0.009
+                + player.recoil * 0.016
                 + if player.is_sprinting {
                     0.006
                 } else if player.is_moving {
@@ -791,6 +816,16 @@ impl Effects {
                 [0.96, 0.98, 0.90, 0.92]
             };
 
+            if self.head_marker > 0.02 {
+                let a = self.head_marker.min(0.6) / 0.6;
+                draw_text_centered(renderer, "HEADSHOT", mx, my + 0.040, 0.0085 / aspect * 1.4, 0.016, [1.0, 0.42, 0.22, a]);
+            }
+            // With the sights up they are the crosshair: only the dot stays.
+            if player.sights > 0.6 {
+                let d = 0.0040;
+                renderer.submit_hud_rect(mx - d * 0.5 / aspect, my - d * 0.5, d / aspect, d, [1.0, 0.16, 0.10, 0.95]);
+                return;
+            }
             // Horizontal arms
             renderer.submit_hud_rect(mx - gap_x - len_x, my - th_y * 0.5, len_x, th_y, col);
             renderer.submit_hud_rect(mx + gap_x, my - th_y * 0.5, len_x, th_y, col);

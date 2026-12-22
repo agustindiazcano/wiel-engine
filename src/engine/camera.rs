@@ -36,6 +36,12 @@ pub struct TacticalCamera {
     pub fps_eye: Vec3,
     pub fps_yaw: f32,
     pub fps_pitch: f32,
+    /// 0 from the hip, 1 aiming down the sights.
+    pub sights: f32,
+    /// Field of view in degrees with the sights up.
+    pub sight_fov: f32,
+    /// Recoil that the view still has to give back (yaw, pitch).
+    recoil: Vec2,
     /// Scripted `(eye, look_at)` override used by in-engine cinematics.
     pub cinematic: Option<(Vec3, Vec3)>,
 }
@@ -57,6 +63,9 @@ impl TacticalCamera {
             fps_eye: Vec3::new(0.0, 1.52, 0.0),
             fps_yaw: 0.0,
             fps_pitch: 0.0,
+            sights: 0.0,
+            sight_fov: FPS_FOV_DEG,
+            recoil: Vec2::ZERO,
             cinematic: None,
         }
     }
@@ -86,8 +95,23 @@ impl TacticalCamera {
     pub fn fps_look(&mut self, dx: f32, dy: f32) {
         // Right-handed Y-up: yaw=0 faces +Z, right = forward x Y = (-cos(yaw), 0, sin(yaw)).
         // Turning right (dx > 0) decreases yaw; moving mouse up (dy < 0) increases pitch.
-        self.fps_yaw -= dx * FPS_SENS_YAW;
-        self.fps_pitch = (self.fps_pitch - dy * FPS_SENS_PITCH).clamp(-FPS_MAX_PITCH, FPS_MAX_PITCH);
+        // The same hand movement covers the same part of the screen when zoomed in.
+        let zoom = self.fps_fov() / FPS_FOV_DEG;
+        self.fps_yaw -= dx * FPS_SENS_YAW * zoom;
+        self.fps_pitch = (self.fps_pitch - dy * FPS_SENS_PITCH * zoom).clamp(-FPS_MAX_PITCH, FPS_MAX_PITCH);
+    }
+
+    fn fps_fov(&self) -> f32 {
+        FPS_FOV_DEG + (self.sight_fov - FPS_FOV_DEG) * self.sights
+    }
+
+    /// Recoil: the view jumps and then comes most of the way back by itself.
+    pub fn kick(&mut self, yaw: f32, pitch: f32) {
+        const RETURNS: f32 = 0.7;
+        let before = self.fps_pitch;
+        self.fps_yaw += yaw;
+        self.fps_pitch = (self.fps_pitch + pitch).min(FPS_MAX_PITCH);
+        self.recoil += Vec2::new(yaw, self.fps_pitch - before) * RETURNS;
     }
 
     pub fn fps_forward(&self) -> Vec3 {
@@ -111,6 +135,10 @@ impl TacticalCamera {
     }
 
     pub fn update(&mut self, dt: f32) {
+        let back = self.recoil * (1.0 - (-7.0 * dt.max(0.0)).exp());
+        self.recoil -= back;
+        self.fps_yaw -= back.x;
+        self.fps_pitch -= back.y;
         if self.shake_time > 0.0 {
             self.shake_time = (self.shake_time - dt.max(0.0)).max(0.0);
             if self.shake_time == 0.0 {
@@ -191,7 +219,7 @@ impl TacticalCamera {
         }
         match self.mode {
             CameraMode::FirstPerson => Mat4::perspective_rh(
-                FPS_FOV_DEG.to_radians(),
+                self.fps_fov().to_radians(),
                 self.aspect.max(0.01),
                 FPS_NEAR,
                 self.far,

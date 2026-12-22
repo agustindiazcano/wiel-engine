@@ -1,4 +1,5 @@
 pub mod allies;
+pub mod ballistics;
 pub mod blackstorm;
 pub mod cinematic;
 pub mod console;
@@ -25,6 +26,7 @@ use crate::engine::font::{draw_text_centered};
 use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::blackstorm::StormDirector;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
+use crate::game::ballistics::Zone;
 use crate::game::allies::{AllyManager, AllyShot};
 use crate::game::effects::Effects;
 use crate::game::menu::{MenuAction, PauseMenu};
@@ -32,8 +34,8 @@ use crate::game::player::Player;
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, SOLDIER_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
-use crate::game::world::World;
-use crate::game::weapons::WeaponKind;
+use crate::game::world::{Surface, World};
+
 use crate::game::zombie::{BulletHit, ZombieKind, ZombieManager};
 
 pub struct Game {
@@ -438,13 +440,13 @@ impl Game {
         let was_dashing = self.player.dash_timer > 0.0;
 
         // Player update (movement, aiming, weapons, firing)
+        let aim = if self.camera.is_fps() { None } else { self.cursor_aim() };
         let shot = self.player.update(
             dt,
             &self.input,
             &self.camera,
             &self.world,
-            self.screen_w,
-            self.screen_h,
+            aim,
         );
         self.input.left_down = saved_left.0;
         self.input.left_just_pressed = saved_left.1;
@@ -459,79 +461,36 @@ impl Game {
         if let Some(shot) = shot {
             self.muzzle_light_timer = if shot.is_flame { 0.14 } else { 0.085 };
             self.camera.add_shake(shot.shake, 0.07);
-            self.sound.gunshot(self.player.inventory.active, shot.muzzle_world);
+            if self.camera.is_fps() {
+                self.camera.kick(shot.kick.x, shot.kick.y);
+            }
+            let weapon = self.player.inventory.active;
+            self.sound.gunshot(weapon, shot.muzzle);
 
             if shot.is_flame {
-                self.effects.spawn_flame_jet(shot.muzzle_world, shot.dir_3d);
-                self.zombies.damage_in_cone(
-                    shot.start_xz,
-                    shot.dir_xz,
-                    shot.range,
-                    0.82,
-                    shot.damage,
-                    &mut self.flame_hits_buf,
-                );
-                let mut any_hit = false;
+                self.effects.spawn_flame_jet(shot.muzzle, shot.dir);
+                let dir_xz = Vec2::new(shot.dir.x, shot.dir.z).normalize_or(Vec2::Y);
+                let start = Vec2::new(shot.muzzle.x, shot.muzzle.z);
+                self.zombies.damage_in_cone(start, dir_xz, shot.range, 0.82, shot.damage, &mut self.flame_hits_buf);
                 let mut any_kill = false;
                 for i in 0..self.flame_hits_buf.len() {
-                    let hit = &self.flame_hits_buf[i];
-                    any_hit = true;
-                    let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
-                    let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
-                    self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
-                    self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, true);
+                    let hit = self.flame_hits_buf[i];
+                    self.effects.spawn_hit(hit.pos, dir_xz, hit.killed, hit.kind.is_machine());
+                    self.sound.hit(hit.pos, hit.kind, hit.killed, self.world.map_id, true);
                     if hit.killed {
                         any_kill = true;
                         let (g, xp) = Self::kill_reward(hit.kind);
                         self.player.add_reward(g, xp);
                     }
                 }
-                if any_hit {
-                    self.effects.trigger_hit_marker(any_kill);
+                if !self.flame_hits_buf.is_empty() {
+                    self.effects.trigger_hit_marker(any_kill, false);
                 }
-            } else {
-                self.effects.spawn_muzzle_flash(shot.muzzle_world, shot.dir_xz);
-                let obs_t = self.world.raycast_obstacles(shot.start_xz, shot.end_xz);
-                let max_t = obs_t.unwrap_or(1.0);
-
-                if let Some(hit) = self.zombies.raycast_and_hit(
-                    shot.start_xz,
-                    shot.end_xz,
-                    max_t,
-                    shot.damage,
-                    shot.dir_xz,
-                ) {
-                    let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
-                    let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
-                    self.effects.spawn_tracer(shot.muzzle_world, hit_world, true);
-                    self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
-                    self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, false);
-                    self.effects.trigger_hit_marker(hit.killed);
-
-                    if hit.killed {
-                        let (g, xp) = Self::kill_reward(hit.kind);
-                        self.player.add_reward(g, xp);
-                        let shake = if hit.kind.is_heavy() {
-                            0.42
-                        } else {
-                            0.16
-                        };
-                        self.camera.add_shake(shake, 0.14);
-                    }
-                } else if let Some(t) = obs_t {
-                    let hit_xz = shot.start_xz.lerp(shot.end_xz, t);
-                    let hit_y = terrain_height(hit_xz.x, hit_xz.y) + 1.02;
-                    let hit_world = Vec3::new(hit_xz.x, hit_y, hit_xz.y);
-                    self.effects.spawn_tracer(shot.muzzle_world, hit_world, false);
-                    self.effects.spawn_sparks(hit_world, -shot.dir_xz, 7);
-                    self.sound.play(Sfx::HitWall, hit_world);
-                } else {
-                    let end_world = Vec3::new(
-                        shot.end_xz.x,
-                        terrain_height(shot.end_xz.x, shot.end_xz.y) + 1.02,
-                        shot.end_xz.y,
-                    );
-                    self.effects.spawn_tracer(shot.muzzle_world, end_world, false);
+            } else if let Some(hit) = self.fire_bullet(shot.muzzle, shot.origin, shot.dir, shot.range, shot.damage) {
+                self.effects.trigger_hit_marker(hit.killed, hit.zone == Zone::Head);
+                if hit.killed {
+                    let shake = if hit.kind.is_heavy() { 0.42 } else { 0.16 };
+                    self.camera.add_shake(shake, 0.14);
                 }
             }
         }
@@ -545,36 +504,9 @@ impl Game {
             &mut self.ally_shots_buf,
         );
         for i in 0..self.ally_shots_buf.len() {
-            let ashot = self.ally_shots_buf[i].clone();
-            self.effects.spawn_muzzle_flash(ashot.muzzle_world, ashot.dir_xz);
-            self.sound.gunshot(WeaponKind::AssaultRifle, ashot.muzzle_world);
-            let obs_t = self.world.raycast_obstacles(ashot.start_xz, ashot.end_xz);
-            let max_t = obs_t.unwrap_or(1.0);
-            if let Some(hit) = self.zombies.raycast_and_hit(
-                ashot.start_xz,
-                ashot.end_xz,
-                max_t,
-                ashot.damage,
-                ashot.dir_xz,
-            ) {
-                let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
-                let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
-                self.effects.spawn_tracer(ashot.muzzle_world, hit_world, true);
-                self.effects.spawn_hit(hit_world, ashot.dir_xz, hit.killed, hit.kind.is_machine());
-                self.sound.hit(hit_world, hit.kind, hit.killed, self.world.map_id, false);
-                if hit.killed {
-                    let (g, xp) = Self::kill_reward(hit.kind);
-                    self.player.add_reward(g, xp);
-                }
-            } else {
-                let end_xz = ashot.start_xz.lerp(ashot.end_xz, max_t);
-                let end_world = Vec3::new(
-                    end_xz.x,
-                    terrain_height(end_xz.x, end_xz.y) + 1.02,
-                    end_xz.y,
-                );
-                self.effects.spawn_tracer(ashot.muzzle_world, end_world, false);
-            }
+            let s = self.ally_shots_buf[i];
+            self.sound.gunshot(s.weapon, s.muzzle);
+            self.fire_bullet(s.muzzle, s.muzzle, s.dir, s.range, s.damage);
         }
 
         // Zombie AI, crowd separation, obstacle collisions, and melee damage
@@ -611,6 +543,8 @@ impl Game {
         let follow_pos = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
         self.camera.follow_target(follow_pos, dt);
         self.camera.set_fps_eye(self.player.eye_world_pos());
+        self.camera.sights = self.player.sights;
+        self.camera.sight_fov = self.player.inventory.active_stats().sight_fov;
         self.camera.update(dt);
 
         self.input.end_frame();
@@ -693,6 +627,63 @@ impl Game {
         renderer.render()
     }
 
+    /// Traces a bullet, applies its damage, effects and reward. `muzzle` is where the tracer starts.
+    fn fire_bullet(&mut self, muzzle: Vec3, origin: Vec3, dir: Vec3, range: f32, damage: f32) -> Option<BulletHit> {
+        let dir_xz = Vec2::new(dir.x, dir.z).normalize_or(Vec2::Y);
+        self.effects.spawn_muzzle_flash(muzzle, dir_xz);
+        let stop = self.world.trace(origin, dir, range);
+        let reach = stop.map_or(range, |(t, _)| t);
+        if let Some(hit) = self.zombies.shoot(origin, dir, reach, damage) {
+            self.effects.spawn_tracer(muzzle, hit.pos, true);
+            self.effects.spawn_hit(hit.pos, dir_xz, hit.killed, hit.kind.is_machine());
+            self.sound.hit(hit.pos, hit.kind, hit.killed, self.world.map_id, false);
+            if hit.killed {
+                let (g, xp) = Self::kill_reward(hit.kind);
+                self.player.add_reward(g, xp);
+            }
+            return Some(hit);
+        }
+        let end = origin + dir * reach;
+        self.effects.spawn_tracer(muzzle, end, false);
+        match stop {
+            Some((_, Surface::Wall)) => {
+                self.effects.spawn_sparks(end, -dir_xz, 7);
+                self.sound.play(Sfx::HitWall, end);
+            }
+            Some((_, Surface::Ground)) => self.effects.spawn_dirt(end),
+            None => {}
+        }
+        None
+    }
+
+    /// What the cursor points at in the tactical view: the exact spot of a hostile (so its head and
+    /// legs can be aimed at), or chest height over the ground.
+    fn cursor_aim(&self) -> Option<Vec3> {
+        let m = self.input.mouse_pos;
+        let ray = self.camera.screen_to_ray(m.x, m.y, self.screen_w, self.screen_h);
+        if let Some((_, _, t)) = self.zombies.trace(ray.origin, ray.dir, 120.0) {
+            // A little past the surface, so the bullet does not graze it.
+            return Some(ray.origin + ray.dir * (t + 0.08));
+        }
+        let mut p = ray.intersect_ground_y(terrain_height(self.player.position.x, self.player.position.y) + 1.15)?;
+        p = ray.intersect_ground_y(terrain_height(p.x, p.z) + 1.15).unwrap_or(p);
+        Some(p)
+    }
+
+    /// Sandbox: points the view (or the cursor, in the tactical camera) at the `n`-th live hostile.
+    pub fn aim_at(&mut self, n: usize, zone: Zone) -> bool {
+        let Some(i) = self.zombies.nth_alive(n) else { return false };
+        let at = self.zombies.aim_point(i, zone);
+        if self.camera.is_fps() {
+            let d = at - self.camera.eye_position();
+            self.camera.fps_yaw = d.x.atan2(d.z);
+            self.camera.fps_pitch = d.y.atan2(Vec2::new(d.x, d.z).length());
+        } else if let Some(uv) = self.camera.world_to_screen01(at) {
+            self.input.mouse_pos = uv * Vec2::new(self.screen_w, self.screen_h);
+        }
+        true
+    }
+
     /// Projects the mouse cursor (or FPS crosshair) onto the terrain.
     fn pick_ground(&self) -> Option<Vec2> {
         let ray = if self.camera.is_fps() {
@@ -718,7 +709,7 @@ impl Game {
 
     /// RTS controls:
     /// - CTRL + LMB click / drag: select soldier / box-select (SHIFT adds)
-    /// - RMB click: move selected soldiers there (RMB drag still orbits the camera)
+    /// - RMB click (F in first person): move selected soldiers there (RMB drag still orbits the camera)
     /// - F1: select whole squad, F2: deselect, G: selected regroup on the player
     /// Returns `true` when the left mouse button is being used for selection.
     fn update_rts(&mut self, dt: f32) -> bool {
@@ -769,8 +760,13 @@ impl Game {
             self.right_press_pos = mouse;
         }
         let right_released = !right && self.prev_right_down;
-        let is_click = self.camera.is_fps() || (mouse - self.right_press_pos).length() < CLICK_SLOP_PX;
-        if right_released && is_click && self.allies.selected_count() > 0 {
+        // In first person the right button raises the sights, so F gives the order.
+        let ordered = if self.camera.is_fps() {
+            self.input.is_key_just_pressed(KeyCode::KeyF)
+        } else {
+            right_released && (mouse - self.right_press_pos).length() < CLICK_SLOP_PX
+        };
+        if ordered && self.allies.selected_count() > 0 {
             if let Some(g) = self.pick_ground() {
                 let g = self.world.resolve_circle(g, 0.5);
                 self.allies.command_move_selected(g);

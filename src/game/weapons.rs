@@ -21,6 +21,10 @@ pub struct WeaponStats {
     pub reload_time: f32,
     pub range: f32,
     pub shake: f32,
+    /// Climb and sideways drift of the view per shot, in radians.
+    pub kick: [f32; 2],
+    /// Vertical field of view in degrees while aiming down the sights.
+    pub sight_fov: f32,
     pub is_flame: bool,
     pub visual_scale: [f32; 3],
     pub visual_color: [f32; 4],
@@ -61,6 +65,28 @@ impl WeaponKind {
         }
     }
 
+    /// Height of the sight line above the grip.
+    pub fn sight_height(self) -> f32 {
+        match self {
+            Self::Pistol => 0.066,
+            Self::Smg => 0.119,
+            Self::AssaultRifle => 0.131,
+            Self::Flamethrower => 0.150,
+            Self::M249 => 0.153,
+        }
+    }
+
+    /// Shots per burst and pause between bursts of an AI soldier.
+    pub fn burst(self) -> (u32, f32) {
+        match self {
+            Self::Pistol => (2, 0.55),
+            Self::Smg => (7, 0.60),
+            Self::AssaultRifle => (4, 0.50),
+            Self::Flamethrower => (12, 0.50),
+            Self::M249 => (14, 0.85),
+        }
+    }
+
     /// Where the support palm touches the weapon.
     pub fn support_local(self) -> [f32; 3] {
         match self {
@@ -84,6 +110,8 @@ impl WeaponKind {
                 reload_time: 0.95,
                 range: 36.0,
                 shake: 0.09,
+                kick: [0.020, 0.006],
+                sight_fov: 52.0,
                 is_flame: false,
                 visual_scale: [1.0, 1.0, 1.0],
                 visual_color: [1.0, 1.0, 1.0, 1.0],
@@ -94,10 +122,12 @@ impl WeaponKind {
                 mag: 35,
                 fire_interval: 0.068,
                 damage: 19.0,
-                spread: 0.065,
+                spread: 0.045,
                 reload_time: 1.15,
                 range: 34.0,
                 shake: 0.08,
+                kick: [0.0095, 0.0060],
+                sight_fov: 50.0,
                 is_flame: false,
                 visual_scale: [1.0, 1.0, 1.0],
                 visual_color: [1.0, 1.0, 1.0, 1.0],
@@ -108,10 +138,12 @@ impl WeaponKind {
                 mag: 30,
                 fire_interval: 0.105,
                 damage: 34.0,
-                spread: 0.032,
+                spread: 0.030,
                 reload_time: 1.35,
                 range: 48.0,
                 shake: 0.12,
+                kick: [0.0140, 0.0055],
+                sight_fov: 42.0,
                 is_flame: false,
                 visual_scale: [1.0, 1.0, 1.0],
                 visual_color: [1.0, 1.0, 1.0, 1.0],
@@ -126,6 +158,8 @@ impl WeaponKind {
                 reload_time: 1.85,
                 range: 11.5,
                 shake: 0.05,
+                kick: [0.0, 0.0],
+                sight_fov: 60.0,
                 is_flame: true,
                 visual_scale: [1.0, 1.0, 1.0],
                 visual_color: [1.0, 1.0, 1.0, 1.0],
@@ -136,10 +170,12 @@ impl WeaponKind {
                 mag: 100,
                 fire_interval: 0.072,
                 damage: 38.0,
-                spread: 0.058,
+                spread: 0.046,
                 reload_time: 2.25,
                 range: 52.0,
                 shake: 0.15,
+                kick: [0.0150, 0.0095],
+                sight_fov: 48.0,
                 is_flame: false,
                 visual_scale: [1.0, 1.0, 1.0],
                 visual_color: [1.0, 1.0, 1.0, 1.0],

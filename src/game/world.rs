@@ -60,6 +60,13 @@ pub struct SpillLight {
     pub intensity: f32,
 }
 
+/// What stopped a bullet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Wall,
+    Ground,
+}
+
 pub struct World {
     pub props: Vec<StaticProp>,
     /// Grass patches (visual only), drawn within a short radius around the camera.
@@ -626,27 +633,38 @@ impl World {
         pos
     }
 
-    /// 2D XZ slab raycast against tall bullet-blocking obstacles along the segment grid cells.
-    /// Returns the closest hit parameter `t` in `0.0..=1.0`.
-    pub fn raycast_obstacles(&self, a: Vec2, b: Vec2) -> Option<f32> {
-        let mut closest_t: Option<f32> = None;
-
-        self.collider_grid.for_each_in_aabb(a, b, |idx| {
+    /// Distance to the wall or ground that stops a bullet, if it is closer than `range`.
+    pub fn trace(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(f32, Surface)> {
+        let end = origin + dir * range;
+        let mut best = range;
+        let mut surface = None;
+        self.collider_grid.for_each_in_aabb(Vec2::new(origin.x, origin.z), Vec2::new(end.x, end.z), |idx| {
             let prop = &self.props[idx];
             if !prop.blocks_bullets {
                 return;
             }
-            let Some(aabb) = &prop.collider else {
-                return;
-            };
-            if let Some(t) = aabb.intersect_segment_xz(a, b) {
-                if closest_t.map_or(true, |best| t < best) {
-                    closest_t = Some(t);
+            if let Some(t) = prop.collider.as_ref().and_then(|c| c.enter_ray(origin, dir)) {
+                if t < best {
+                    best = t;
+                    surface = Some(Surface::Wall);
                 }
             }
         });
-
-        closest_t
+        // Only a falling bullet, or one that starts low, can reach the ground.
+        let mut s = 0.0_f32;
+        while s < best {
+            s = (s + 1.0).min(best);
+            let p = origin + dir * s;
+            let under = terrain_height(p.x, p.z) - p.y;
+            if under > 0.0 {
+                let prev = origin + dir * (s - 1.0).max(0.0);
+                let over = (prev.y - terrain_height(prev.x, prev.z)).max(0.0);
+                best = (s - 1.0).max(0.0) + over / (over + under);
+                surface = Some(Surface::Ground);
+                break;
+            }
+        }
+        surface.map(|s| (best, s))
     }
 
     /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed

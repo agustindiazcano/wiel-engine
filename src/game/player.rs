@@ -12,13 +12,15 @@ use crate::game::weapons::{Inventory, WeaponKind};
 use crate::game::world::World;
 
 pub struct ShotFired {
-    pub muzzle_world: Vec3,
-    pub start_xz: Vec2,
-    pub end_xz: Vec2,
-    pub dir_xz: Vec2,
-    pub dir_3d: Vec3,
+    /// Where the flash and the tracer start.
+    pub muzzle: Vec3,
+    /// Where the bullet is traced from: the eye in first person, so it lands on the crosshair.
+    pub origin: Vec3,
+    pub dir: Vec3,
     pub damage: f32,
     pub shake: f32,
+    /// Yaw and pitch added to the view.
+    pub kick: Vec2,
     pub is_flame: bool,
     pub range: f32,
 }
@@ -53,6 +55,8 @@ pub struct Player {
     pub is_moving: bool,
     pub is_sprinting: bool,
     pub recoil: f32,
+    /// 0 from the hip, 1 aiming down the sights.
+    pub sights: f32,
     recoil_kick: f32,
     pub death_progress: f32,
     pub gold: u32,
@@ -107,6 +111,7 @@ impl Player {
             is_moving: false,
             is_sprinting: false,
             recoil: 0.0,
+            sights: 0.0,
             recoil_kick: 0.0,
             death_progress: 0.0,
             gold: 120,
@@ -141,6 +146,7 @@ impl Player {
         self.is_moving = false;
         self.is_sprinting = false;
         self.recoil = 0.0;
+        self.sights = 0.0;
         self.recoil_kick = 0.0;
         self.death_progress = 0.0;
         self.gold = 120;
@@ -228,18 +234,18 @@ impl Player {
         false
     }
 
+    /// `aim` is the point under the cursor in the tactical view.
     pub fn update(
         &mut self,
         dt: f32,
         input: &InputState,
         camera: &TacticalCamera,
         world: &World,
-        screen_w: f32,
-        screen_h: f32,
+        aim: Option<Vec3>,
     ) -> Option<ShotFired> {
         self.hit_flash = (self.hit_flash - dt * 4.5).max(0.0);
         self.muzzle_flash = (self.muzzle_flash - dt * 16.0).max(0.0);
-        self.recoil = (self.recoil - dt * 6.0).max(0.0);
+        self.recoil = (self.recoil - dt * 2.6).max(0.0);
         self.recoil_kick = (self.recoil_kick - dt * 11.0).max(0.0);
         self.fire_cooldown = (self.fire_cooldown - dt).max(0.0);
         self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
@@ -249,6 +255,10 @@ impl Player {
             self.death_progress = (self.death_progress + dt * 2.5).min(1.0);
             return None;
         }
+
+        // Aim down the sights while the right button is held (first person).
+        let raise = input.right_down && camera.is_fps() && self.reload_timer <= 0.0 && self.dash_timer <= 0.0;
+        self.sights = if raise { (self.sights + dt * 7.0).min(1.0) } else { (self.sights - dt * 9.0).max(0.0) };
 
         // Quick-equip weapons with Digit1..Digit5
         const WEAPON_KEYS: [KeyCode; 5] = [
@@ -335,7 +345,7 @@ impl Player {
             self.is_sprinting = false;
             self.velocity = self.dash_dir * Self::DASH_SPEED;
         } else {
-            let can_sprint = wants_sprint && self.stamina > 2.0;
+            let can_sprint = wants_sprint && self.stamina > 2.0 && self.sights < 0.5;
             self.is_sprinting = can_sprint;
             let target_speed = if can_sprint {
                 self.stamina = (self.stamina - 24.0 * dt).max(0.0);
@@ -345,7 +355,7 @@ impl Player {
                 self.stamina = (self.stamina + regen * dt).min(self.max_stamina);
                 Self::WALK_SPEED
             };
-            let target_vel = move_input * target_speed;
+            let target_vel = move_input * target_speed * (1.0 - 0.45 * self.sights);
             let accel = 1.0 - (-18.0 * dt).exp();
             self.velocity = self.velocity.lerp(target_vel, accel);
         }
@@ -365,11 +375,8 @@ impl Player {
         if camera.is_fps() {
             self.yaw = camera.fps_yaw;
         } else {
-            // Aim toward ground-plane mouse raycast
-            let aim_plane_y = terrain_height(self.position.x, self.position.y) + 1.0;
-            let ray = camera.screen_to_ray(input.mouse_pos.x, input.mouse_pos.y, screen_w, screen_h);
-            if let Some(hit) = ray.intersect_ground_y(aim_plane_y) {
-                let to_aim = Vec2::new(hit.x - self.position.x, hit.z - self.position.y);
+            if let Some(aim) = aim {
+                let to_aim = Vec2::new(aim.x - self.position.x, aim.z - self.position.y);
                 if to_aim.length_squared() > 0.04 {
                     self.yaw = to_aim.x.atan2(to_aim.y);
                 }
@@ -387,7 +394,7 @@ impl Player {
             self.ammo = self.inventory.active_ammo();
             self.fire_cooldown = stats.fire_interval;
             self.muzzle_flash = 1.0;
-            self.recoil = (self.recoil + 0.32).min(1.0);
+            self.recoil = (self.recoil + 0.24).min(1.0);
             self.recoil_kick = 1.0;
 
             if self.ammo == 0 {
@@ -402,40 +409,39 @@ impl Player {
             } else {
                 1.0
             };
-            let max_spread = stats.spread * move_mult * (1.0 + self.recoil * 0.45);
+            let max_spread = stats.spread * move_mult * (0.55 + self.recoil * 1.25) * (1.0 - 0.82 * self.sights);
             let damage = stats.damage * self.damage_multiplier();
 
-            let (muzzle_world, start_xz, end_xz, dir_xz, dir_3d) = if camera.is_fps() {
-                let base_fwd = camera.fps_forward().normalize_or(Vec3::Z);
-                let cam_r = camera.fps_right().normalize_or(Vec3::X);
-                let cam_u = cam_r.cross(base_fwd).normalize_or(Vec3::Y);
-                let spread_x = rng.gen_range(-max_spread..max_spread);
-                let spread_y = rng.gen_range(-max_spread..max_spread);
-                let dir_3d = (base_fwd + cam_r * spread_x + cam_u * spread_y).normalize_or(base_fwd);
-                let dir_xz = Vec2::new(dir_3d.x, dir_3d.z).normalize_or(Vec2::Y);
-                let muzzle_world = camera.eye_position() + base_fwd * 0.65 + cam_r * 0.14 - Vec3::Y * 0.12;
-                let start_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
-                let end_xz = start_xz + dir_xz * stats.range;
-                (muzzle_world, start_xz, end_xz, dir_xz, dir_3d)
+            let (muzzle, origin, base) = if camera.is_fps() {
+                let fwd = camera.fps_forward().normalize_or(Vec3::Z);
+                let right = camera.fps_right().normalize_or(Vec3::X);
+                let hip = 1.0 - self.sights;
+                let eye = camera.eye_position();
+                (eye + fwd * 0.65 + right * 0.14 * hip - Vec3::Y * (0.05 + 0.07 * hip), eye, fwd)
             } else {
-                let spread = rng.gen_range(-max_spread..max_spread);
-                let shot_yaw = self.yaw + spread;
-                let dir_xz = Vec2::new(shot_yaw.sin(), shot_yaw.cos()).normalize();
-                let dir_3d = Vec3::new(dir_xz.x, 0.0, dir_xz.y);
-                let muzzle_world = soldier::muzzle_world(self.world_pos(), self.yaw, self.inventory.active);
-                let muzzle_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
-                let end_xz = muzzle_xz + dir_xz * stats.range;
-                (muzzle_world, muzzle_xz, end_xz, dir_xz, dir_3d)
+                let muzzle = soldier::muzzle_world(self.world_pos(), self.yaw, self.inventory.active);
+                let forward = self.forward_xz();
+                let mut dir = Vec3::new(forward.x, 0.0, forward.y);
+                if let Some(aim) = aim {
+                    let to = aim - muzzle;
+                    // A target at arm's length must not tilt the barrel into the ground.
+                    dir.y = (to.y / Vec2::new(to.x, to.z).length().max(1.5)).clamp(-1.2, 1.2);
+                }
+                (muzzle, muzzle, dir.normalize())
             };
+            let side = base.cross(Vec3::Y).normalize_or(Vec3::X);
+            let mut off = || rng.gen_range(-max_spread..max_spread);
+            let dir = (base + side * off() + side.cross(base) * off()).normalize_or(base);
+            let grip = 1.0 - 0.45 * self.sights;
+            let kick = Vec2::new(rng.gen_range(-1.0..1.0) * stats.kick[1], rng.gen_range(0.75..1.25) * stats.kick[0]) * grip;
 
             return Some(ShotFired {
-                muzzle_world,
-                start_xz,
-                end_xz,
-                dir_xz,
-                dir_3d,
+                muzzle,
+                origin,
+                dir,
                 damage,
-                shake: stats.shake,
+                shake: stats.shake * grip,
+                kick,
                 is_flame: stats.is_flame,
                 range: stats.range,
             });
@@ -463,14 +469,18 @@ impl Player {
 
             let bob = (self.walk_phase * 2.0).sin() * 0.010 * stride;
             let sway = self.walk_phase.sin() * 0.008 * stride;
+            let hip = 1.0 - 0.85 * self.sights;
             let dip = (self.reload_progress() * std::f32::consts::PI).sin().max(0.0);
             let base = match weapon {
                 WeaponKind::Pistol => Vec3::new(-0.105, -0.155, 0.42),
                 WeaponKind::Flamethrower | WeaponKind::M249 => Vec3::new(-0.150, -0.225, 0.34),
                 _ => Vec3::new(-0.125, -0.190, 0.34),
             };
-            let local = Mat4::from_translation(base + Vec3::new(sway, -bob - dip * 0.07, -self.recoil_kick * 0.045))
-                * Mat4::from_rotation_x(-self.recoil_kick * 0.05 - dip * 0.35)
+            let sight_y = if self.outfit.weapon(weapon) == MeshId::WeaponCarbine { 0.139 } else { weapon.sight_height() };
+            let k = self.sights * self.sights * (3.0 - 2.0 * self.sights);
+            let base = base.lerp(Vec3::new(0.0, -sight_y, if weapon == WeaponKind::Pistol { 0.44 } else { 0.26 }), k);
+            let local = Mat4::from_translation(base + Vec3::new(sway * hip, -bob * hip - dip * 0.07, -self.recoil_kick * 0.045))
+                * Mat4::from_rotation_x(-self.recoil_kick * 0.05 * hip - dip * 0.35)
                 * Mat4::from_rotation_z(dip * 0.45);
             soldier::submit_viewmodel(renderer, view, local, weapon, self.reload_progress(), self.outfit, lerp_col([1.0; 4], flash_col, self.hit_flash * 0.5))
         } else {

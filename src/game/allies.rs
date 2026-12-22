@@ -7,30 +7,34 @@ use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
 use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::weapons::WeaponKind;
-use crate::game::world::World;
+use crate::game::ballistics::Zone;
+use crate::game::world::{Surface, World};
 use crate::game::zombie::ZombieManager;
 
 const ALLY_RADIUS: f32 = 0.42;
 const ALLY_MAX_HP: f32 = 90.0;
 const ALLY_SPAWN_OFFSET: f32 = 3.2;
 const ALLY_ACQUIRE_RANGE: f32 = 26.0;
-const ALLY_SHOT_RANGE: f32 = 30.0;
-const ALLY_FIRE_INTERVAL: f32 = 0.34;
-const ALLY_SHOT_DAMAGE: f32 = 22.0;
+const ALLY_SHOT_RANGE: f32 = 40.0;
+/// Share of the weapon's damage: a squad fires many bullets.
+const ALLY_DAMAGE: f32 = 0.55;
+/// Aim error in radians of the first bullet of a burst, and how much each bullet adds.
+const ALLY_AIM_ERROR: f32 = 0.020;
+const ALLY_CLIMB: f32 = 0.0045;
 const ALLY_REGEN_PER_SEC: f32 = 2.0;
 const ALLY_WALK_SPEED: f32 = 5.8;
 const ALLY_CATCHUP_SPEED: f32 = 8.4;
 const ALLY_MUZZLE_FLASH_DUR: f32 = 0.075;
 const GOLDEN_ANGLE: f32 = 2.399_963_1;
 
-/// Rifle shot emitted by an allied squad soldier for the game loop to trace and resolve.
+/// Shot emitted by an allied squad soldier for the game loop to trace and resolve.
 #[derive(Copy, Clone, Debug)]
 pub struct AllyShot {
-    pub muzzle_world: Vec3,
-    pub start_xz: Vec2,
-    pub end_xz: Vec2,
-    pub dir_xz: Vec2,
+    pub muzzle: Vec3,
+    pub dir: Vec3,
+    pub range: f32,
     pub damage: f32,
+    pub weapon: WeaponKind,
 }
 
 /// Friendly AI tactical soldier that escorts the player in formation and lays down rifle fire.
@@ -41,6 +45,9 @@ pub struct Ally {
     pub hp: f32,
     pub max_hp: f32,
     pub walk_phase: f32,
+    pub weapon: WeaponKind,
+    /// Bullets left in the current burst.
+    burst: u32,
     pub fire_cooldown: f32,
     pub muzzle_timer: f32,
     pub hit_flash: f32,
@@ -107,6 +114,8 @@ impl AllyManager {
             hp: ALLY_MAX_HP,
             max_hp: ALLY_MAX_HP,
             walk_phase: 0.0,
+            weapon: WeaponKind::AssaultRifle,
+            burst: 0,
             fire_cooldown: 0.22,
             muzzle_timer: 0.0,
             hit_flash: 0.0,
@@ -138,6 +147,8 @@ impl AllyManager {
                 hp: ALLY_MAX_HP,
                 max_hp: ALLY_MAX_HP,
                 walk_phase: idx as f32 * 0.4,
+                weapon: WeaponKind::AssaultRifle,
+                burst: 0,
                 fire_cooldown: 0.15 + idx as f32 * 0.05,
                 muzzle_timer: 0.0,
                 hit_flash: 0.0,
@@ -405,7 +416,8 @@ impl AllyManager {
 
             // Target nearest living zombie within 26m.
             let target = zombies.find_nearest_alive(ally.pos, ALLY_ACQUIRE_RANGE);
-            if let Some(target_pos) = target {
+            if let Some(target) = target {
+                let target_pos = zombies.position(target);
                 let to_target = target_pos - ally.pos;
                 let dist_sq = to_target.length_squared();
                 if dist_sq > 1e-4 {
@@ -415,31 +427,35 @@ impl AllyManager {
                     let angle_err = angle_diff(ally.yaw, target_yaw).abs();
                     if ally.fire_cooldown <= 0.0 && angle_err < 0.45 {
                         let ground = Vec3::new(ally.pos.x, terrain_height(ally.pos.x, ally.pos.y), ally.pos.y);
-                        let muzzle_world = soldier::muzzle_world(ground, ally.yaw, WeaponKind::AssaultRifle);
-                        let muzzle_xz = Vec2::new(muzzle_world.x, muzzle_world.z);
+                        let muzzle = soldier::muzzle_world(ground, ally.yaw, ally.weapon);
+                        let stats = ally.weapon.stats();
+                        let (rounds, pause) = ally.weapon.burst();
+                        let zone = if rng.gen_bool(0.1) { Zone::Head } else { Zone::Torso };
+                        let to = zombies.aim_point(target, zone) - muzzle;
+                        let dist = to.length().max(0.01);
+                        let dir = to / dist;
 
-                        // Rough line-of-sight check so allies don't fire straight into walls.
-                        let los_origin = if dist_sq < 1.8 { ally.pos } else { muzzle_xz };
-                        let has_los = match world.raycast_obstacles(los_origin, target_pos) {
-                            Some(t) if t < 0.90 => false,
-                            _ => true,
-                        };
-
-                        if has_los {
-                            let spread = rng.gen_range(-0.025..0.025);
-                            let shot_yaw = ally.yaw + spread;
-                            let dir_xz = Vec2::new(shot_yaw.sin(), shot_yaw.cos()).normalize();
-                            let end_xz = muzzle_xz + dir_xz * ALLY_SHOT_RANGE;
-
+                        // Do not fire into walls.
+                        if !matches!(world.trace(muzzle, dir, dist - 0.6), Some((_, Surface::Wall))) {
+                            if ally.burst == 0 {
+                                ally.burst = rng.gen_range(rounds.div_ceil(2)..=rounds + 1);
+                            }
+                            let fired = rounds.saturating_sub(ally.burst) as f32;
+                            let error = ALLY_AIM_ERROR + ALLY_CLIMB * fired.min(6.0);
+                            // Two uniform samples: most bullets go near the center, a few go wide.
+                            let mut off = || (rng.gen_range(-1.0..1.0_f32) + rng.gen_range(-1.0..1.0)) * error;
+                            let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                            let dir = (dir + side * off() + Vec3::Y * (off() + ALLY_CLIMB * fired.min(4.0) * 0.5)).normalize();
                             out_shots.push(AllyShot {
-                                muzzle_world,
-                                start_xz: muzzle_xz,
-                                end_xz,
-                                dir_xz,
-                                damage: ALLY_SHOT_DAMAGE,
+                                muzzle,
+                                dir,
+                                range: stats.range.min(ALLY_SHOT_RANGE),
+                                damage: stats.damage * ALLY_DAMAGE,
+                                weapon: ally.weapon,
                             });
 
-                            ally.fire_cooldown = ALLY_FIRE_INTERVAL + rng.gen_range(-0.03..0.04);
+                            ally.burst -= 1;
+                            ally.fire_cooldown = if ally.burst == 0 { pause * rng.gen_range(0.7..1.4) } else { stats.fire_interval };
                             ally.muzzle_timer = ALLY_MUZZLE_FLASH_DUR;
                         }
                     }
@@ -493,7 +509,7 @@ impl AllyManager {
                 );
             }
 
-            let weapon = WeaponKind::AssaultRifle;
+            let weapon = ally.weapon;
             let weapon_mat = soldier::submit_soldier(
                 renderer,
                 &SoldierPose {

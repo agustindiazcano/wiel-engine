@@ -5,6 +5,7 @@ use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
+use crate::game::ballistics::{self, Zone};
 use crate::game::world::World;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,11 @@ impl ZombieKind {
             Self::Walker => Some(MeshId::Walker),
             _ => None,
         }
+    }
+
+    /// Drawn as a xenomorph instead of an infected human on this map.
+    pub fn is_xeno(self, map: MapId) -> bool {
+        map == MapId::AlienHive && self.beast_mesh().is_none()
     }
 
     /// Machines spark instead of bleeding.
@@ -104,10 +110,12 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
     Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
 }
 
+#[derive(Copy, Clone, Debug)]
 pub struct BulletHit {
-    pub pos_xz: Vec2,
+    pub pos: Vec3,
     pub killed: bool,
     pub kind: ZombieKind,
+    pub zone: Zone,
 }
 
 /// Structure-of-Arrays (SoA) zombie storage for L1/L2 cache locality and SIMD auto-vectorization.
@@ -720,77 +728,69 @@ impl ZombieManager {
         total_player_damage
     }
 
-    /// O(1)-cell accelerated bullet segment raycast against alive zombies.
-    /// Respects `max_t` (e.g., from obstacle raycast) and applies damage if hit.
-    pub fn raycast_and_hit(
-        &mut self,
-        a: Vec2,
-        b: Vec2,
-        max_t: f32,
-        damage: f32,
-        knockback_dir: Vec2,
-    ) -> Option<BulletHit> {
-        let seg = b - a;
-        let seg_len = seg.length();
-        if seg_len < 1e-4 {
-            return None;
-        }
-        let seg_len_sq = seg_len * seg_len;
-        let step_dist = 2.0_f32;
-        let steps = ((seg_len * max_t) / step_dist).ceil().max(1.0) as usize;
-
-        let mut best_idx: Option<usize> = None;
-        let mut best_t = max_t;
+    /// The first living hostile that a ray reaches within `range`: index, zone and distance.
+    pub fn trace(&self, origin: Vec3, dir: Vec3, range: f32) -> Option<(usize, Zone, f32)> {
+        /// Reach of the largest body around its feet.
+        const REACH: f32 = 3.6;
+        const STEP: f32 = 3.0;
         let len = self.death_timer.len();
-
-        for s in 0..=steps {
-            let frac = (s as f32 / steps as f32) * max_t;
-            let sample = a + seg * frac;
-            self.grid.for_each_in_radius(sample, 2.35, |idx| {
-                if idx >= len || self.death_timer[idx] >= 0.0 {
-                    return;
-                }
-
-                let z_pos = Vec2::new(self.pos_x[idx], self.pos_z[idx]);
-                let t = ((z_pos - a).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
-                if t >= best_t {
-                    return;
-                }
-                let closest = a + seg * t;
-                let hit_radius = self.radius[idx] + 0.16;
-                if (z_pos - closest).length_squared() <= hit_radius * hit_radius {
-                    best_t = t;
-                    best_idx = Some(idx);
-                }
-            });
-            // Early exit once we've marched safely past the closest confirmed hit.
-            if best_idx.is_some() && frac > best_t + 0.08 {
+        let mut best: Option<(usize, Zone, f32)> = None;
+        let mut s = 0.0;
+        while s <= range + STEP {
+            if best.is_some_and(|b| b.2 < s - REACH) {
                 break;
             }
+            let p = origin + dir * s;
+            self.grid.for_each_in_radius(Vec2::new(p.x, p.z), REACH, |i| {
+                if i >= len || self.death_timer[i] >= 0.0 {
+                    return;
+                }
+                let (body, ground) = self.volumes(i);
+                if let Some((zone, t)) = ballistics::hit(&body, ground, self.yaw[i], self.scale[i], origin, dir) {
+                    if t <= range && best.map_or(true, |b| t < b.2) {
+                        best = Some((i, zone, t));
+                    }
+                }
+            });
+            s += STEP;
         }
+        best
+    }
 
-        let idx = best_idx?;
-        let kind = self.kind[idx];
-        self.hp[idx] -= damage;
-        self.hit_flash[idx] = 1.0;
+    fn volumes(&self, i: usize) -> (ballistics::Body, Vec3) {
+        let (x, z) = (self.pos_x[i], self.pos_z[i]);
+        (ballistics::body(self.map_id, self.kind[i]), Vec3::new(x, terrain_height(x, z), z))
+    }
 
+    /// Where to aim to hit a zone of hostile `i`.
+    pub fn aim_point(&self, i: usize, zone: Zone) -> Vec3 {
+        let (body, ground) = self.volumes(i);
+        ballistics::aim_point(&body, ground, self.yaw[i], self.scale[i], zone)
+    }
+
+    /// Fires a bullet along `dir`: damage depends on the zone it reaches.
+    pub fn shoot(&mut self, origin: Vec3, dir: Vec3, range: f32, damage: f32) -> Option<BulletHit> {
+        let (i, zone, t) = self.trace(origin, dir, range)?;
+        let kind = self.kind[i];
         let kb = profile(self.map_id, kind).knockback;
-        self.vel_x[idx] += knockback_dir.x * kb;
-        self.vel_z[idx] += knockback_dir.y * kb;
+        self.vel_x[i] += dir.x * kb;
+        self.vel_z[i] += dir.z * kb;
+        let killed = self.hurt(i, damage * zone.damage());
+        Some(BulletHit { pos: origin + dir * t, killed, kind, zone })
+    }
 
-        let killed = self.hp[idx] <= 0.0;
+    /// Returns true if the damage killed hostile `i`.
+    fn hurt(&mut self, i: usize, damage: f32) -> bool {
+        self.hp[i] -= damage;
+        self.hit_flash[i] = 1.0;
+        let killed = self.hp[i] <= 0.0;
         if killed {
-            self.hp[idx] = 0.0;
-            self.death_timer[idx] = 0.0;
+            self.hp[i] = 0.0;
+            self.death_timer[i] = 0.0;
             self.alive_cached = self.alive_cached.saturating_sub(1);
             self.kills += 1;
         }
-
-        Some(BulletHit {
-            pos_xz: a + seg * best_t,
-            killed,
-            kind,
-        })
+        killed
     }
 
     /// AoE cone damage (used by Flamethrower) hitting all alive zombies inside `(range, cos_half_angle)`.
@@ -837,9 +837,10 @@ impl ZombieManager {
                 self.kills += 1;
             }
             out_hits.push(BulletHit {
-                pos_xz: z_pos,
+                pos: Vec3::new(z_pos.x, terrain_height(z_pos.x, z_pos.y) + 1.05, z_pos.y),
                 killed,
                 kind,
+                zone: Zone::Torso,
             });
         });
     }
@@ -854,11 +855,19 @@ impl ZombieManager {
         })
     }
 
-    /// Finds the closest alive zombie position within `max_range` of `pos` (zero allocations).
-    pub fn find_nearest_alive(&self, pos: Vec2, max_range: f32) -> Option<Vec2> {
+    pub fn nth_alive(&self, n: usize) -> Option<usize> {
+        self.death_timer.iter().enumerate().filter(|(_, t)| **t < 0.0).nth(n).map(|(i, _)| i)
+    }
+
+    pub fn position(&self, i: usize) -> Vec2 {
+        Vec2::new(self.pos_x[i], self.pos_z[i])
+    }
+
+    /// Finds the closest living hostile within `max_range` of `pos` (zero allocations).
+    pub fn find_nearest_alive(&self, pos: Vec2, max_range: f32) -> Option<usize> {
         let len = self.death_timer.len();
         let mut best_dist_sq = max_range * max_range;
-        let mut best_pos = None;
+        let mut best = None;
         self.grid.for_each_in_radius(pos, max_range, |idx| {
             if idx >= len || self.death_timer[idx] >= 0.0 {
                 return;
@@ -867,10 +876,10 @@ impl ZombieManager {
             let d2 = (z_pos - pos).length_squared();
             if d2 < best_dist_sq {
                 best_dist_sq = d2;
-                best_pos = Some(z_pos);
+                best = Some(idx);
             }
         });
-        best_pos
+        best
     }
 
     pub fn render(&self, renderer: &mut Renderer) {

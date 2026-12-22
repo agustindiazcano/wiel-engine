@@ -12,11 +12,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 use glam::{Vec2, Vec3};
+use winit::keyboard::KeyCode;
 
 use crate::engine::audio::write_wav;
 use crate::game::sound::bank::{self, Loop, Sfx};
 use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
 use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
+use crate::game::ballistics::Zone;
 use crate::game::soldier::Outfit;
 use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
@@ -59,6 +61,10 @@ commands (one per line, '#' comments):
   tpose on|off                 show the player unarmed in T-pose
   inspect on|off               show only the active weapon, 1.4 m above the player position
   yaw RADIANS                  turn the player (use with freeze on)
+  look YAW PITCH               first-person view direction (radians)
+  aim N head|torso|legs        point the view or the cursor at live hostile N
+  sights on|off | fire on|off  hold the right / left mouse button
+  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m)
   allies N                     hire N allied soldiers next to the player
   lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
@@ -561,6 +567,27 @@ impl DebugConsole {
             },
             "tpose" => game.player.bind_pose = on(1),
             "inspect" => game.player.inspect_weapon = on(1),
+            "sights" => game.input.right_down = on(1),
+            "fire" => game.input.left_down = on(1),
+            "key" => {
+                if let Some(code) = parts.get(1).copied().and_then(key_code) {
+                    game.input.handle_key(code, on(2));
+                }
+            }
+            "look" => {
+                game.camera.fps_yaw = num(1).unwrap_or(0.0);
+                game.camera.fps_pitch = num(2).unwrap_or(0.0);
+            }
+            "aim" => {
+                let zone = match parts.get(2).copied() {
+                    Some("head") => Zone::Head,
+                    Some("legs") => Zone::Legs,
+                    _ => Zone::Torso,
+                };
+                if !game.aim_at(num(1).unwrap_or(0.0) as usize, zone) {
+                    println!("[console] no such hostile");
+                }
+            }
             "yaw" => game.player.yaw = num(1).unwrap_or(0.0),
             "allies" => {
                 for _ in 0..num(1).unwrap_or(1.0) as u32 {
@@ -589,6 +616,25 @@ impl DebugConsole {
         }
         false
     }
+}
+
+fn key_code(name: &str) -> Option<KeyCode> {
+    Some(match name {
+        "w" => KeyCode::KeyW,
+        "a" => KeyCode::KeyA,
+        "s" => KeyCode::KeyS,
+        "d" => KeyCode::KeyD,
+        "c" => KeyCode::KeyC,
+        "v" => KeyCode::KeyV,
+        "g" => KeyCode::KeyG,
+        "h" => KeyCode::KeyH,
+        "f" => KeyCode::KeyF,
+        "m" => KeyCode::KeyM,
+        "space" => KeyCode::Space,
+        "shift" => KeyCode::ShiftLeft,
+        "ctrl" => KeyCode::ControlLeft,
+        _ => return None,
+    })
 }
 
 /// Console name of a map prop (`cam prop NAME N`) to its mesh.
