@@ -523,6 +523,7 @@ impl AllyManager {
                     reload: 0.0,
                     death: 0.0,
                     weapon,
+                    unarmed: None,
                     outfit: Outfit::Marine,
                     // Blue-gray fatigues tell the squad apart from the player.
                     tint: lerp_col([0.72, 0.92, 1.18, 1.0], flash_col, ally.hit_flash),

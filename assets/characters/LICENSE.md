@@ -1,5 +1,6 @@
 The files in this directory are derived from Microsoft Rocketbox
-(https://github.com/microsoft/Microsoft-Rocketbox): officer = Police_Male_02, marine = Military_Male_03.
+(https://github.com/microsoft/Microsoft-Rocketbox): officer = Police_Male_02, marine = Military_Male_03,
+scientist_m = Medical_Male_03, scientist_f = Medical_Female_02, worker = Construction_Male_08.
 Converted by tools/characters/convert.py. Original license:
 
 MIT License

@@ -22,6 +22,10 @@ pub enum Outfit {
     Marine,
     /// Police tactical officer in navy uniform.
     Officer,
+    // Civilians of the refinery.
+    ScientistM,
+    ScientistF,
+    Worker,
 }
 
 impl Outfit {
@@ -30,13 +34,17 @@ impl Outfit {
         match self {
             Self::Marine => CharacterId::Marine,
             Self::Officer => CharacterId::Officer,
+            Self::ScientistM => CharacterId::ScientistM,
+            Self::ScientistF => CharacterId::ScientistF,
+            Self::Worker => CharacterId::Worker,
         }
     }
 
     /// Body, face and helmet.
     fn torso(self) -> [MeshId; 3] {
         match self {
-            Self::Marine => [MeshId::HumanoidBody, MeshId::HumanoidFace, MeshId::HumanoidHead],
+            // Civilians only have textured models: without BC textures they borrow the marine.
+            _ => [MeshId::HumanoidBody, MeshId::HumanoidFace, MeshId::HumanoidHead],
             Self::Officer => [MeshId::OfficerBody, MeshId::OfficerFace, MeshId::OfficerHelmet],
         }
     }
@@ -44,7 +52,7 @@ impl Outfit {
     /// Left thigh, left shin, right thigh, right shin.
     fn legs(self) -> [MeshId; 4] {
         match self {
-            Self::Marine => [MeshId::HumanoidThigh, MeshId::HumanoidShin, MeshId::HumanoidThigh, MeshId::HumanoidShin],
+            _ => [MeshId::HumanoidThigh, MeshId::HumanoidShin, MeshId::HumanoidThigh, MeshId::HumanoidShin],
             Self::Officer => [MeshId::OfficerThighL, MeshId::OfficerShin, MeshId::OfficerThighR, MeshId::OfficerShin],
         }
     }
@@ -52,7 +60,7 @@ impl Outfit {
     /// Right upper arm, right forearm, left upper arm, left forearm.
     fn arms(self) -> [MeshId; 4] {
         match self {
-            Self::Marine => [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm],
+            _ => [MeshId::HumanoidUpperArm, MeshId::HumanoidForearmR, MeshId::HumanoidUpperArm, MeshId::HumanoidForearm],
             Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmL],
         }
     }
@@ -68,7 +76,7 @@ impl Outfit {
     /// Same as `arms`, with open hands where the outfit has them.
     fn bind_arms(self) -> [MeshId; 4] {
         match self {
-            Self::Marine => self.arms(),
+            _ => self.arms(),
             Self::Officer => [MeshId::OfficerUpperArmR, MeshId::OfficerForearmOpenR, MeshId::OfficerUpperArmL, MeshId::OfficerForearmOpenL],
         }
     }
@@ -89,6 +97,8 @@ pub struct SoldierPose {
     pub reload: f32,
     pub death: f32,
     pub weapon: WeaponKind,
+    /// Empty hands: 0 relaxed at the sides, 1 raised in panic.
+    pub unarmed: Option<f32>,
     pub outfit: Outfit,
     pub tint: [f32; 4],
 }
@@ -155,6 +165,21 @@ fn arms(weapon_mat: &Mat4, weapon: WeaponKind, reload: f32, right_shoulder: Vec3
     ([ru, rf, lu, lf], [rh, lh])
 }
 
+/// Arms without a weapon, in the same order as `arms`: they swing against the legs, or cover the head.
+fn empty_arms(body: &Mat4, panic: f32, phase: f32, stride: f32, right_shoulder: Vec3, left_shoulder: Vec3) -> ([Mat4; 4], [Mat4; 2]) {
+    let side = |s: f32, shoulder: Vec3| {
+        let swing = -(phase.sin() * s) * 0.24 * stride;
+        let hang = Vec3::new(s * 0.27, -0.06 + swing.abs() * 0.25, 0.05 + swing);
+        let cover = Vec3::new(s * 0.13, 0.72 + 0.03 * (phase * 2.0 + s).sin(), 0.12);
+        let at = body.transform_point3(hang.lerp(cover, panic));
+        let palm = body.transform_vector3(Vec3::new(-s, 0.0, 0.0).lerp(Vec3::new(-s * 0.5, 0.2, -1.0), panic)).normalize_or(Vec3::X);
+        let pole = body.transform_vector3(Vec3::new(s * (0.25 + panic), -0.3, -1.0 + 1.4 * panic)).normalize_or(Vec3::NEG_Z);
+        arm(shoulder, at, palm, pole)
+    };
+    let ([ru, rf, rh], [lu, lf, lh]) = (side(-1.0, right_shoulder), side(1.0, left_shoulder));
+    ([ru, rf, lu, lf], [rh, lh])
+}
+
 /// Leg chain for one side: returns thigh and shin matrices (hip-space) and the lowest sole height.
 fn leg(side: f32, hip_yaw: f32, swing: f32, knee: f32) -> (Mat4, Mat4, f32) {
     let thigh = Mat4::from_rotation_y(hip_yaw + side * 0.10) * Mat4::from_translation(Vec3::new(side * 0.098, 0.0, 0.0)) * Mat4::from_rotation_z(side * 0.045) * Mat4::from_rotation_x(-swing);
@@ -198,7 +223,8 @@ pub fn pose(p: &SoldierPose, frame: &Frame) -> Skeleton {
         phase = -phase;
     }
     let gait = stride.min(1.0);
-    let hip_yaw = TORSO_YAW * 0.55 * (1.0 - gait) + travel.clamp(-1.1, 1.1) * gait;
+    let torso_yaw = if p.unarmed.is_some() { 0.0 } else { TORSO_YAW };
+    let hip_yaw = torso_yaw * 0.55 * (1.0 - gait) + travel.clamp(-1.1, 1.1) * gait;
 
     let swing = |ph: f32| (ph.sin() * 0.62 + 0.10) * stride;
     let knee = |ph: f32| (0.22 + 0.95 * ph.cos().max(0.0).powf(1.4)) * stride;
@@ -212,9 +238,9 @@ pub fn pose(p: &SoldierPose, frame: &Frame) -> Skeleton {
 
     let lean = p.lean + 0.07;
     let sway = phase.sin() * 0.05 * stride;
-    let body = hips * Mat4::from_rotation_y(TORSO_YAW + sway) * Mat4::from_rotation_x(lean * 0.9);
+    let body = hips * Mat4::from_rotation_y(torso_yaw + sway) * Mat4::from_rotation_x(lean * 0.9);
     let neck = body.transform_point3(frame.neck);
-    let long_gun = p.weapon != WeaponKind::Pistol;
+    let long_gun = p.weapon != WeaponKind::Pistol && p.unarmed.is_none();
     let head_rot = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(-p.death * std::f32::consts::FRAC_PI_2 + 0.06 + p.lean * 0.3) * Quat::from_rotation_z(if long_gun { 0.10 } else { 0.0 });
     let head = Mat4::from_rotation_translation(head_rot, neck);
 
@@ -223,7 +249,10 @@ pub fn pose(p: &SoldierPose, frame: &Frame) -> Skeleton {
     let grip = grip_local(p.weapon) + Vec3::new(0.0, drop * 0.85 - p.lean * 0.10 - k * 0.06 - fall, p.lean * 0.38 - p.recoil * 0.055 - fall * 0.2);
     let weapon = root * Mat4::from_translation(grip) * Mat4::from_rotation_x(-p.recoil * 0.035 - k * 0.38 + p.death * 0.7) * Mat4::from_rotation_z(k * 0.30);
     let shoulder = |s: f32| body.transform_point3(Vec3::new(s * frame.shoulder.x, frame.shoulder.y, frame.shoulder.z));
-    let (arms, hinges) = arms(&weapon, p.weapon, p.reload, shoulder(-1.0), shoulder(1.0));
+    let (arms, hinges) = match p.unarmed {
+        Some(panic) => empty_arms(&body, panic * alive, phase, stride, shoulder(-1.0), shoulder(1.0)),
+        None => arms(&weapon, p.weapon, p.reload, shoulder(-1.0), shoulder(1.0)),
+    };
     Skeleton { weapon, body, head, legs: [hips * lt, hips * ls, hips * rt, hips * rs], arms, pelvis: hips * Mat4::from_rotation_y(hip_yaw), hinges }
 }
 
@@ -265,8 +294,10 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
     let center = p.ground + Vec3::new(0.0, 0.9, 0.0);
     if textured.is_some() {
         renderer.submit_character(id, &s.palette(), p.tint, center, CULL_RADIUS);
-        let instance = InstanceRaw::new(s.weapon, p.tint);
-        renderer.submit(p.outfit.weapon(p.weapon), instance, center, CULL_RADIUS);
+        if p.unarmed.is_none() {
+            let instance = InstanceRaw::new(s.weapon, p.tint);
+            renderer.submit(p.outfit.weapon(p.weapon), instance, center, CULL_RADIUS);
+        }
         return s.weapon;
     }
     let mut part = |mesh: MeshId, model: Mat4| {
@@ -281,7 +312,9 @@ pub fn submit_soldier(renderer: &mut Renderer, p: &SoldierPose) -> Mat4 {
     for (mesh, m) in p.outfit.arms().into_iter().zip(s.arms) {
         part(mesh, m);
     }
-    part(p.outfit.weapon(p.weapon), s.weapon);
+    if p.unarmed.is_none() {
+        part(p.outfit.weapon(p.weapon), s.weapon);
+    }
     s.weapon
 }
 
@@ -316,7 +349,7 @@ mod tests {
     use super::*;
 
     fn test_pose(weapon: WeaponKind, stride: f32, phase: f32) -> SoldierPose {
-        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, outfit: Outfit::Officer, tint: [1.0; 4] }
+        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, unarmed: None, outfit: Outfit::Officer, tint: [1.0; 4] }
     }
 
     #[test]

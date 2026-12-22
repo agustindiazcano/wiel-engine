@@ -56,7 +56,7 @@ commands (one per line, '#' comments):
   fixeddt SECONDS|off          fixed simulation step (deterministic runs)
   tp X Z                       teleport the player
   gold N | weapon 1-5          economy / unlock + equip weapon
-  outfit marine|officer        player character model
+  outfit marine|officer|scientist|scientist2|worker   player character model
   models textured|procedural   soldier meshes: converted Rocketbox or built in code
   tpose on|off                 show the player unarmed in T-pose
   inspect on|off               show only the active weapon, 1.4 m above the player position
@@ -558,7 +558,10 @@ impl DebugConsole {
             "outfit" => match parts.get(1).copied() {
                 Some("marine") => game.player.outfit = Outfit::Marine,
                 Some("officer") => game.player.outfit = Outfit::Officer,
-                _ => println!("[console] usage: outfit marine|officer"),
+                Some("scientist") => game.player.outfit = Outfit::ScientistM,
+                Some("scientist2") => game.player.outfit = Outfit::ScientistF,
+                Some("worker") => game.player.outfit = Outfit::Worker,
+                _ => println!("[console] usage: outfit marine|officer|scientist|scientist2|worker"),
             },
             "models" => match parts.get(1).copied() {
                 Some("textured") => renderer.procedural_soldiers = false,

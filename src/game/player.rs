@@ -506,6 +506,7 @@ impl Player {
                     reload: self.reload_progress(),
                     death: self.death_progress,
                     weapon,
+                    unarmed: None,
                     outfit: self.outfit,
                     tint,
                 },
