@@ -39,12 +39,33 @@ clustering produced weak LODs that were chosen by distance instead of by visible
 10. **Bilinear PCF kernels** (Castaño, The Witness): 4 taps instead of 4 to 9 in TOASTER, 9 instead of 8 to 25
     in PHOTOREAL.
 11. **Fewer passes and less bandwidth.** The HUD is drawn in the last color pass, main depth is discarded,
-    HDR targets use `Rg11b10Ufloat` when the adapter can render to it, and bloom runs at quarter resolution.
+    HDR targets use `Rg11b10Ufloat` when the adapter can render to it, and bloom runs at quarter resolution
+    with a 3-fetch blur per axis.
 
 ### CPU
 12. **Compact instances.** 80 to 56 bytes: a 3x4 matrix and a half-float color.
-13. **Direct uploads.** Instances are written straight into staging memory, without an intermediate packed copy.
+13. **Direct uploads.** Instances go straight into a `StagingBelt`, which reuses its mapped chunks.
 14. **One spatial grid build per tick** instead of two, and no trigonometry in the flat center of the terrain.
+
+## Result
+
+Same fixed camera and frozen scene, TOASTER, no hostiles. Counted, not timed. FPS on a real GPU is still unmeasured.
+
+| Map | Triangles before | Triangles after | Static shadow casters per frame |
+|---|---|---|---|
+| EARTH | 335k | 148k (-56%) | 0 while the shadow box stays in its 4 m cell |
+| LV-426 | 437k | 222k (-49%) | 0 while the shadow box stays in its 4 m cell |
+
+A frame that crosses into a new cell redraws the static casters once.
+
+## Tuning
+
+| Constant | File | Effect |
+|---|---|---|
+| `LOD_ERROR_PX` (TOASTER 1.5, PHOTOREAL 0.8) | `renderer.rs` | Higher values pick coarser levels |
+| `CREATURE_LOD_DIST` | `renderer.rs` | Switch from the detailed creature mesh |
+| Normal and color weights | `mesh/optimize.rs` | Lower values simplify more and lose painted detail or baked occlusion |
+| `grass_dist` | `world.rs` | Grass radius |
 
 ## Compared with Three.js
 
@@ -70,3 +91,11 @@ fragment shading, both run on the same GPU and the gap depends on the shaders al
 - **Depth prepass.** It doubles vertex work, which is the scarce resource here.
 - **Clustered or deferred lighting.** There is one sun and two local lights.
 - **Threaded simulation.** Useful above roughly 2000 entities; thread wake-ups cost more than the work below that.
+
+## Sources
+
+- Insomniac, [CSM Scrolling](https://advances.realtimerendering.com/s2012/insomniac/Acton-CSM_Scrolling(Siggraph2012).pdf), SIGGRAPH 2012: cached static shadow maps.
+- Ignacio Castaño, [Shadow Mapping Summary](https://www.ludicon.com/castano/blog/?p=901): bilinear PCF kernels.
+- [`meshopt`](https://docs.rs/crate/meshopt/latest): Rust bindings of meshoptimizer.
+- wgpu, [`StagingBelt`](https://docs.rs/crate/wgpu/23.0.1/source/src/util/belt.rs).
+- Three.js forum, [WebGPURenderer on many-mesh scenes](https://discourse.threejs.org/t/webgpurenderer-2x-slower-cpu-and-5-10x-slower-first-frame-than-webglrenderer-on-many-mesh-scenes-r183-same-on-both-backends/91904).
