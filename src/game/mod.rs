@@ -4,6 +4,7 @@ pub mod blackstorm;
 pub mod cinematic;
 pub mod console;
 pub mod effects;
+pub mod hud;
 pub mod menu;
 pub mod nav;
 pub mod player;
@@ -57,6 +58,9 @@ pub struct Game {
     world_changed: bool,
     ally_shots_buf: Vec<AllyShot>,
     flame_hits_buf: Vec<BulletHit>,
+    /// Hostiles and friends relative to the player, for the compass and the motion tracker.
+    contacts: Vec<(Vec2, bool)>,
+    friends: Vec<Vec2>,
     screen_w: f32,
     screen_h: f32,
     pub cinematic: DropshipCinematic,
@@ -102,6 +106,8 @@ impl Game {
             last_wave,
             ally_shots_buf: Vec::with_capacity(16),
             flame_hits_buf: Vec::with_capacity(32),
+            contacts: Vec::with_capacity(512),
+            friends: Vec::with_capacity(64),
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
@@ -226,6 +232,7 @@ impl Game {
 
     pub fn update(&mut self, raw_dt: f32, screen_w: f32, screen_h: f32) {
         self.step(raw_dt, screen_w, screen_h);
+        self.collect_contacts();
         self.update_sound(raw_dt.clamp(0.0, 0.05));
     }
 
@@ -551,6 +558,14 @@ impl Game {
         self.input.end_frame();
     }
 
+    fn collect_contacts(&mut self) {
+        let at = self.player.position;
+        self.contacts.clear();
+        self.friends.clear();
+        self.zombies.for_each_alive(|p, moving| self.contacts.push((p - at, moving)));
+        self.friends.extend(self.allies.allies.iter().map(|a| a.pos - at));
+    }
+
     pub fn render(&mut self, renderer: &mut Renderer) -> RenderStats {
         let target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
         let eye = self.camera.eye_position();
@@ -611,6 +626,17 @@ impl Game {
                 self.screen_h,
                 self.menu.open || self.shop.open || self.cinematic_active(),
             );
+            if !(self.menu.open || self.shop.open || self.cinematic_active()) {
+                let contacts = hud::Contacts {
+                    heading: hud::bearing(self.camera.forward_xz()),
+                    time: self.elapsed,
+                    aspect: (self.screen_w / self.screen_h).max(0.5),
+                    hostiles: &self.contacts,
+                    friends: &self.friends,
+                };
+                hud::compass(renderer, &contacts);
+                hud::motion_tracker(renderer, &contacts);
+            }
             self.render_rts_hud(renderer);
         }
         self.shop.render(

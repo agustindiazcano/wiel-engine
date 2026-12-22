@@ -855,6 +855,16 @@ impl ZombieManager {
         })
     }
 
+    /// Position of every living hostile and whether it moves.
+    pub fn for_each_alive(&self, mut f: impl FnMut(Vec2, bool)) {
+        for i in 0..self.death_timer.len() {
+            if self.death_timer[i] < 0.0 {
+                let speed = Vec2::new(self.vel_x[i], self.vel_z[i]).length_squared();
+                f(self.position(i), speed > 0.09);
+            }
+        }
+    }
+
     pub fn nth_alive(&self, n: usize) -> Option<usize> {
         self.death_timer.iter().enumerate().filter(|(_, t)| **t < 0.0).nth(n).map(|(i, _)| i)
     }

@@ -4,47 +4,13 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::font::{draw_text, draw_text_centered};
+use crate::engine::font::{draw_text, draw_text_centered, StackText};
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
 use crate::game::allies::AllyManager;
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
-
-/// Fixed-capacity stack string buffer to avoid heap allocations in the HUD hot loop.
-struct StackText<const N: usize> {
-    buf: [u8; N],
-    len: usize,
-}
-
-impl<const N: usize> StackText<N> {
-    #[inline]
-    fn new() -> Self {
-        Self {
-            buf: [0; N],
-            len: 0,
-        }
-    }
-
-    #[inline]
-    fn as_str(&self) -> &str {
-        // SAFETY: only valid UTF-8 is appended via fmt::Write.
-        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
-    }
-}
-
-impl<const N: usize> std::fmt::Write for StackText<N> {
-    #[inline]
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let bytes = s.as_bytes();
-        let avail = N.saturating_sub(self.len);
-        let copy_len = bytes.len().min(avail);
-        self.buf[self.len..self.len + copy_len].copy_from_slice(&bytes[..copy_len]);
-        self.len += copy_len;
-        Ok(())
-    }
-}
 
 /// Upper bound of `terrain_height`: `(0.48 + 0.26 + 0.22 + 0.42) * 0.78 + 0.55`, rounded up.
 pub(crate) const TERRAIN_MAX_HEIGHT: f32 = 1.63;

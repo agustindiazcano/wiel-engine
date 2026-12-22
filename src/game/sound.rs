@@ -7,6 +7,7 @@ use glam::{Vec2, Vec3};
 use crate::engine::audio::{Audio, Play, RATE};
 use crate::engine::mesh::terrain_height;
 use crate::engine::types::MapId;
+use crate::game::hud;
 use crate::game::sound::bank::{Loop, Sfx};
 use crate::game::weapons::WeaponKind;
 use crate::game::zombie::ZombieKind;
@@ -54,6 +55,7 @@ impl Sfx {
             Self::Boom => (BIG, 0.85, 45.0, 0.05),
             Self::Thunder => (BIG, 0.80, 70.0, 0.12),
             Self::Click => (BIG, 0.25, 10.0, 0.0),
+            Self::Blip => (BIG, 0.13, 10.0, 0.0),
         }
     }
 }
@@ -113,6 +115,7 @@ pub struct Soundscape {
     idle_timer: f32,
     flame_timer: f32,
     strikes: u32,
+    sweep: u32,
     airborne: bool,
 }
 
@@ -130,6 +133,7 @@ impl Soundscape {
             idle_timer: 1.0,
             flame_timer: 0.0,
             strikes: 0,
+            sweep: 0,
             airborne: false,
         }
     }
@@ -254,6 +258,15 @@ impl Game {
         sound.set_loop_at(Loop::Flame, self.player.eye_world_pos(), flame, 10.0, 1.0);
         if paused {
             return;
+        }
+
+        // The tracker beeps once per sweep, higher as the contact gets closer.
+        let sweep = (self.elapsed / hud::SWEEP) as u32;
+        if std::mem::replace(&mut sound.sweep, sweep) != sweep && !scripted {
+            if let Some(d) = hud::closest_motion(&self.contacts) {
+                let near = 1.0 - d / hud::TRACKER_RANGE;
+                sound.play_as(Sfx::Blip, sound.listener, 0.45 + 0.55 * near, 0.8 + 0.7 * near);
+            }
         }
 
         let step = if map == MapId::NeonCity { Sfx::StepHard } else { Sfx::StepDirt };
