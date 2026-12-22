@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, Size};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+use crate::engine::frame_clock::FrameClock;
 use crate::engine::mesh::build_all_meshes;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::RenderStats;
@@ -22,6 +23,7 @@ struct AppState {
     renderer: Renderer,
     game: Game,
     last_frame: Instant,
+    clock: FrameClock,
     title_timer: f32,
     frame_count: u32,
     frame_time_acc: f32,
@@ -43,7 +45,7 @@ impl ApplicationHandler for App {
 
         let attrs = Window::default_attributes()
             .with_title("Toaster Engine 3D — Men of War Zombie Prototype")
-            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_inner_size(engine::arg_size().map_or(Size::from(LogicalSize::new(1280.0, 720.0)), Size::from))
             .with_resizable(true);
 
         let window = Arc::new(
@@ -65,6 +67,7 @@ impl ApplicationHandler for App {
             renderer,
             game,
             last_frame: Instant::now(),
+            clock: FrameClock::default(),
             title_timer: 0.0,
             frame_count: 0,
             frame_time_acc: 0.0,
@@ -141,7 +144,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-                let dt = (now - state.last_frame).as_secs_f32().clamp(0.0001, 0.1);
+                let raw = (now - state.last_frame).as_secs_f32();
+                let dt = raw.clamp(0.0001, 0.1);
+                let steady = state.clock.step(raw);
                 state.last_frame = now;
 
                 let (sw, sh) = state.renderer.size();
@@ -153,7 +158,7 @@ impl ApplicationHandler for App {
                     1.0 / dt,
                 );
                 let t_update = Instant::now();
-                if let Some(sim_dt) = state.console.sim_dt(dt) {
+                if let Some(sim_dt) = state.console.sim_dt(steady) {
                     state.game.update(sim_dt, sw as f32, sh as f32);
                 }
                 let update_ms = t_update.elapsed().as_secs_f64() * 1000.0;
@@ -180,8 +185,7 @@ impl ApplicationHandler for App {
                 let t_render = Instant::now();
                 let render_result = state.game.render(&mut state.renderer);
                 let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
-                let gpu_wait_ms = state.renderer.last_acquire_ms;
-                state.console.record_frame(dt, update_ms, render_ms, gpu_wait_ms);
+                state.console.record_frame(dt, steady, update_ms as f32, render_ms as f32, &state.renderer);
                 match render_result {
                     Ok(stats) => state.last_stats = stats,
                     Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -270,7 +274,7 @@ fn run_headless() {
         let update = start.elapsed().as_secs_f64() * 1000.0;
         let start = Instant::now();
         stats = game.render(&mut renderer).expect("offscreen frame");
-        console.record_frame(dt, update, start.elapsed().as_secs_f64() * 1000.0, 0.0);
+        console.record_frame(dt, dt, update as f32, start.elapsed().as_secs_f32() * 1000.0, &renderer);
     }
 }
 

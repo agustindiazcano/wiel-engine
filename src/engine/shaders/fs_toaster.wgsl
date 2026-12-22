@@ -18,8 +18,10 @@ fn sample_shadow_pcf(coord: vec3<f32>, n_dot_l: f32) -> f32 {
 
     let w0 = 3.0 - 2.0 * f;
     let w1 = 1.0 + 2.0 * f;
-    let p0 = base + ((2.0 - f) / w0 - 1.0) / SHADOW_SIZE;
-    let p1 = base + (f / w1 + 1.0) / SHADOW_SIZE;
+    // One reciprocal per axis: 1 / w0 = w1 * r and 1 / w1 = w0 * r.
+    let r = 1.0 / (w0 * w1);
+    let p0 = base + ((2.0 - f) * w1 * r - 1.0) / SHADOW_SIZE;
+    let p1 = base + (f * w0 * r + 1.0) / SHADOW_SIZE;
 
     var sum = w0.x * w0.y * textureSampleCompareLevel(shadow_map, shadow_sampler, p0, depth_ref);
     sum += w1.x * w0.y * textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(p1.x, p0.y), depth_ref);
@@ -32,34 +34,33 @@ const SPOT_RANGE: f32 = 28.0;
 const MUZZLE_RANGE: f32 = 14.0;
 
 fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    var extra = vec3<f32>(0.0);
-    if (scene.flash_dir.w <= 0.01 && scene.flash_pos.w <= 0.01) {
-        return extra;
-    }
     let to_frag = world_pos - scene.flash_pos.xyz;
     let d2 = dot(to_frag, to_frag);
-    if (d2 >= SPOT_RANGE * SPOT_RANGE) {
+    // cos(angle) > 0.75 without the square root: most pixels are outside the cone and stop here.
+    let along = dot(to_frag, scene.flash_dir.xyz);
+    let in_cone = scene.flash_dir.w > 0.01 && d2 < SPOT_RANGE * SPOT_RANGE && along > 0.0 && along * along > 0.5625 * d2;
+    let in_muzzle = scene.flash_pos.w > 0.01 && d2 < MUZZLE_RANGE * MUZZLE_RANGE;
+    var extra = vec3<f32>(0.0);
+    if (!in_cone && !in_muzzle) {
         return extra;
     }
-    let d = sqrt(d2);
-    let dir = to_frag / max(d, 1e-4);
+    let inv_d = inverseSqrt(max(d2, 1e-8));
+    let d = d2 * inv_d;
+    let facing = -dot(n, to_frag) * inv_d;
 
     // Tactical flashlight cone
-    if (scene.flash_dir.w > 0.01) {
-        let cos_angle = dot(dir, scene.flash_dir.xyz);
-        if (cos_angle > 0.75) {
-            let cone = smoothstep(0.75, 0.94, cos_angle);
-            let range_fade = 1.0 - d / SPOT_RANGE;
-            let atten = (range_fade * range_fade) / (1.0 + 0.045 * d + 0.010 * d2);
-            let ndotl = clamp((dot(n, -dir) + 0.22) / 1.22, 0.0, 1.0);
-            extra = vec3<f32>(1.45, 1.36, 1.15) * (scene.flash_dir.w * cone * atten * ndotl);
-        }
+    if (in_cone) {
+        let cone = smoothstep(0.75, 0.94, along * inv_d);
+        let range_fade = 1.0 - d / SPOT_RANGE;
+        let atten = (range_fade * range_fade) / (1.0 + 0.045 * d + 0.010 * d2);
+        let ndotl = clamp((facing + 0.22) / 1.22, 0.0, 1.0);
+        extra = vec3<f32>(1.45, 1.36, 1.15) * (scene.flash_dir.w * cone * atten * ndotl);
     }
     // Warm muzzle flash point light
-    if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
+    if (in_muzzle) {
         let range_fade = 1.0 - d / MUZZLE_RANGE;
         let atten = (range_fade * range_fade) / (1.0 + 0.16 * d + 0.08 * d2);
-        let ndotl = clamp((dot(n, -dir) + 0.15) / 1.15, 0.0, 1.0);
+        let ndotl = clamp((facing + 0.15) / 1.15, 0.0, 1.0);
         extra = extra + vec3<f32>(2.35, 1.42, 0.55) * (scene.flash_pos.w * atten * ndotl);
     }
     return extra;

@@ -1,0 +1,19 @@
+# Performance benchmark of a real firefight: 18 allies shooting at a steady stream of hostiles.
+# Run with --novsync (throughput) and without it (pacing at the display rate). Add --gpu-timing for pass times.
+god on
+fixeddt 0.016
+tod night
+allies 18
+spawn 60
+wait 2
+gfx toaster
+frames 20
+spawn 60
+bench 8
+stats
+gfx photoreal
+frames 20
+spawn 60
+bench 8
+stats
+quit

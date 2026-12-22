@@ -2,6 +2,10 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Ritmo de frames y costo de GPU (2026-12-22)
+- Diagnóstico en la UHD 620 a 1080p con 18 aliados: 100 % limitado por GPU. TOASTER da 59 a 60 FPS con caídas aisladas (peor frame, 21 a 50 ms); PHOTOREAL, 31 a 49 según cantidad de enemigos y temperatura. Los FPS promedio no subieron: lo que mejoró es la regularidad del movimiento. Detalle en `docs/PERFORMANCE_ARCHITECTURE.md`.
+- Siguiente paso: llevar PHOTOREAL a 60 FPS sin tocar la imagen (ver `PENDING.md`).
+
 ## Integración de todas las ramas (2026-12-21)
 - `main` reúne los PR #1 a #6, `bench/` y `comparison/`. Las bestias usan `CreatureBatch` (LOD y sombras de la Fase 4) y `MAT_GLOW` sale por el camino emisivo de `common.wgsl`.
 - Corregido al integrar: contorno invertido de la palanca de culata en `mesh/carbine.rs` y cielo demasiado claro en la tormenta de BLACKSTORM.

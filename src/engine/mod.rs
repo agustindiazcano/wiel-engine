@@ -1,7 +1,10 @@
 pub mod camera;
 pub mod characters;
 pub mod font;
+pub mod frame_clock;
 pub mod geometry;
+pub mod gpu_timer;
+pub mod shaders;
 pub mod input;
 pub mod math;
 pub mod mesh;
@@ -21,3 +24,16 @@ pub use types::{
     GraphicsMode, HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, TimeOfDay,
     Vertex, ZombieInstanceRaw,
 };
+
+/// Value following `name` on the command line.
+pub fn arg_value(name: &str) -> Option<String> {
+    let mut args = std::env::args().skip_while(|a| a != name);
+    args.next().and_then(|_| args.next())
+}
+
+/// `--size WxH`: window or offscreen size in physical pixels.
+pub fn arg_size() -> Option<winit::dpi::PhysicalSize<u32>> {
+    let value = arg_value("--size")?;
+    let (w, h) = value.split_once('x')?;
+    Some(winit::dpi::PhysicalSize::new(w.parse().ok()?, h.parse().ok()?))
+}

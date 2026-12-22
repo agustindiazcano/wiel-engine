@@ -12,6 +12,8 @@
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::wgsl;
+
 pub const BONES: usize = 13;
 const LODS: usize = 3;
 const VERTEX_SIZE: usize = 28;
@@ -225,9 +227,9 @@ impl Characters {
             ..Default::default()
         });
 
-        let module = |label, src: &'static str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
-        let toaster_module = module("character:toaster", TOASTER_WGSL);
-        let photoreal_module = module("character:photoreal", PHOTOREAL_WGSL);
+        let module = |label, src| crate::engine::shaders::module(device, label, src);
+        let toaster_module = module("character:toaster", wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"));
+        let photoreal_module = module("character:photoreal", wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"));
         let pipeline = |module: &wgpu::ShaderModule, scene: &wgpu::BindGroupLayout, color: Option<wgpu::TextureFormat>| {
             let shadow = color.is_none();
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -356,19 +358,6 @@ impl Characters {
         (calls, triangles)
     }
 }
-
-const TOASTER_WGSL: &str = concat!(
-    include_str!("shaders/common.wgsl"),
-    include_str!("shaders/character_vs.wgsl"),
-    include_str!("shaders/fs_toaster.wgsl"),
-    include_str!("shaders/fs_character_toaster.wgsl")
-);
-const PHOTOREAL_WGSL: &str = concat!(
-    include_str!("shaders/common.wgsl"),
-    include_str!("shaders/character_vs.wgsl"),
-    include_str!("shaders/fs_photoreal.wgsl"),
-    include_str!("shaders/fs_character_photoreal.wgsl")
-);
 
 fn uniform_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {

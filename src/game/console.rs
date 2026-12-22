@@ -13,7 +13,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 use glam::{Vec2, Vec3};
 
-use crate::engine::renderer::Renderer;
+use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
+use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
 use crate::game::soldier::Outfit;
 use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
@@ -37,7 +38,9 @@ commands (one per line, '#' comments):
   frames N                     let N frames run
   screenshot PATH.png          save the next presented frame
   stats                        print telemetry
-  bench SECONDS                measure frame / update / render CPU times (use --novsync)
+  bench SECONDS [FILE.csv]     frame pacing, CPU and (with --gpu-timing) GPU pass times
+  abshaders ROUNDS DIR..       GPU time of shader folders, interleaved (use --gpu-timing --novsync)
+  omit PART..                  cost tests: leave out terrain grass props characters creatures sky pixels
   god on|off                   ignore player damage
   hud on|off                   show or hide the HUD (clean captures)
   freeze on|off                pause simulation (rendering continues)
@@ -56,6 +59,54 @@ commands (one per line, '#' comments):
   select all|none | order X Z | follow   RTS squad commands
   menu open|close | restart | quit";
 
+/// One benchmarked frame, in milliseconds.
+#[derive(Copy, Clone)]
+struct FrameSample {
+    frame: f32,
+    /// Simulated time.
+    step: f32,
+    update: f32,
+    render: f32,
+    cpu: FrameTimings,
+    gpu: [f32; PASSES],
+}
+
+/// Alternates shader variants every few frames, so clock and thermal changes hit all of them alike.
+struct AbTest {
+    names: Vec<String>,
+    ms: Vec<Vec<f32>>,
+    frame: usize,
+    rounds: usize,
+}
+
+impl AbTest {
+    const FRAMES: usize = 12;
+    /// GPU results arrive late: the first frames after a switch belong to the previous variant.
+    const SETTLE: usize = 7;
+
+    /// Advances one frame. Returns true once the report is printed.
+    fn step(&mut self, renderer: &mut Renderer) -> bool {
+        let slot = self.frame / Self::FRAMES;
+        let n = self.names.len();
+        if self.frame % Self::FRAMES >= Self::SETTLE {
+            let ms = renderer.gpu_timer.as_ref().map_or(0.0, |t| t.last_ms[2]);
+            self.ms[slot % n].push(ms);
+        }
+        self.frame += 1;
+        if slot >= n * self.rounds {
+            for (name, ms) in self.names.iter().zip(&mut self.ms) {
+                ms.sort_by(f32::total_cmp);
+                let at = |q: usize| ms.get(ms.len() * q / 100).copied().unwrap_or(0.0);
+                println!("[console] ab {name} main_ms p50={:.2} p10={:.2} p90={:.2}", at(50), at(10), at(90));
+            }
+            renderer.variant = None;
+            return true;
+        }
+        renderer.variant = Some(self.frame / Self::FRAMES % n);
+        false
+    }
+}
+
 pub struct DebugConsole {
     enabled: bool,
     queue: VecDeque<String>,
@@ -68,10 +119,9 @@ pub struct DebugConsole {
     pub quit: bool,
     exit_when_done: bool,
     bench_left: f32,
-    bench_frames: Vec<f32>,
-    bench_update_ms: f64,
-    bench_render_ms: f64,
-    bench_gpu_wait_ms: f64,
+    bench_frames: Vec<FrameSample>,
+    bench_csv: Option<PathBuf>,
+    ab: Option<AbTest>,
 }
 
 impl DebugConsole {
@@ -130,37 +180,87 @@ impl DebugConsole {
             exit_when_done,
             bench_left: 0.0,
             bench_frames: Vec::new(),
-            bench_update_ms: 0.0,
-            bench_render_ms: 0.0,
-            bench_gpu_wait_ms: 0.0,
+            bench_csv: None,
+            ab: None,
         }
     }
 
     /// Records one frame's timings while a `bench` is running (allocation reserved up front).
-    pub fn record_frame(&mut self, frame_dt: f32, update_ms: f64, render_ms: f64, gpu_wait_ms: f64) {
+    /// `frame_dt` closes the previous frame, so it is stored in the previous sample.
+    pub fn record_frame(&mut self, frame_dt: f32, step: f32, update: f32, render: f32, renderer: &Renderer) {
         if self.bench_left <= 0.0 {
             return;
         }
-        self.bench_frames.push(frame_dt);
-        self.bench_update_ms += update_ms;
-        self.bench_render_ms += render_ms - gpu_wait_ms;
-        self.bench_gpu_wait_ms += gpu_wait_ms;
-        self.bench_left -= frame_dt;
+        if let Some(prev) = self.bench_frames.last_mut() {
+            prev.frame = frame_dt * 1000.0;
+            self.bench_left -= frame_dt;
+        }
         if self.bench_left <= 0.0 {
-            let n = self.bench_frames.len().max(1) as f64;
-            let total: f64 = self.bench_frames.iter().map(|&d| d as f64).sum();
-            self.bench_frames.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-            let worst = (self.bench_frames.len() / 100).max(1);
-            let low1: f64 = self.bench_frames[..worst].iter().map(|&d| d as f64).sum::<f64>() / worst as f64;
+            self.report_bench();
+            return;
+        }
+        self.bench_frames.push(FrameSample {
+            frame: 0.0,
+            step: step * 1000.0,
+            update,
+            render,
+            cpu: renderer.timings,
+            gpu: renderer.gpu_timer.as_ref().map_or([0.0; PASSES], |t| t.last_ms),
+        });
+    }
+
+    fn report_bench(&mut self) {
+        let frames = &mut self.bench_frames;
+        if let Some(path) = self.bench_csv.take() {
+            let mut out = format!("i,frame,step,update,render,acquire,encode,submit,present,{}\n", PASS_NAMES.join(","));
+            for (i, f) in frames.iter().enumerate() {
+                out += &format!("{i},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}", f.frame, f.step, f.update, f.render, f.cpu.acquire, f.cpu.encode, f.cpu.submit, f.cpu.present);
+                f.gpu.iter().for_each(|g| out += &format!(",{g:.3}"));
+                out.push('\n');
+            }
+            if let Err(e) = std::fs::write(&path, out) {
+                println!("[console] cannot write {}: {e}", path.display());
+            }
+        }
+        let n = frames.len().max(1) as f32;
+        let mean = |get: &dyn Fn(&FrameSample) -> f32| frames.iter().map(get).sum::<f32>() / n;
+        let avg = mean(&|f| f.frame).max(1e-6);
+        let (update, wait) = (mean(&|f| f.update), mean(&|f| f.cpu.acquire));
+        let submit = mean(&|f| f.render) - wait;
+        // Mean change between neighbors: what the eye reads as judder.
+        let jitter = |get: fn(&FrameSample) -> f32| {
+            frames.windows(2).map(|w| (get(&w[1]) - get(&w[0])).abs()).sum::<f32>() / n
+        };
+        let (frame_jitter, step_jitter) = (jitter(|f| f.frame), jitter(|f| f.step));
+        let gpu: [f32; PASSES] = std::array::from_fn(|p| mean(&|f| f.gpu[p]));
+        frames.sort_by(|a, b| b.frame.total_cmp(&a.frame));
+        let worst = (frames.len() / 100).max(1).min(frames.len());
+        let low1 = frames[..worst].iter().map(|f| f.frame).sum::<f32>() / worst.max(1) as f32;
+        let at = |q: f32| frames.get(((1.0 - q) * n) as usize).map_or(0.0, |f| f.frame);
+        let p50 = at(0.5);
+        println!(
+            "[console] bench frames={} avg_fps={:.1} avg_frame_ms={avg:.3} p1_low_fps={:.1} cpu_update_ms={update:.3} cpu_render_submit_ms={submit:.3} swapchain_wait_ms={wait:.3}",
+            frames.len(),
+            1000.0 / avg,
+            1000.0 / low1.max(1e-6),
+        );
+        println!(
+            "[console] pacing p50_ms={p50:.2} p99_ms={:.2} p999_ms={:.2} max_ms={:.2} hitches={} frame_jitter_ms={frame_jitter:.2} step_jitter_ms={step_jitter:.2}",
+            at(0.99),
+            at(0.999),
+            frames.first().map_or(0.0, |f| f.frame),
+            frames.iter().filter(|f| f.frame > p50 * 2.0).count(),
+        );
+        if gpu.iter().any(|&g| g > 0.0) {
+            print!("[console] gpu_ms total={:.2}", gpu.iter().sum::<f32>());
+            PASS_NAMES.iter().zip(gpu).filter(|(_, g)| *g > 0.0).for_each(|(name, g)| print!(" {name}={g:.2}"));
+            println!();
+        }
+        for f in frames.iter().take(5) {
+            let c = f.cpu;
             println!(
-                "[console] bench frames={} avg_fps={:.1} avg_frame_ms={:.3} p1_low_fps={:.1} cpu_update_ms={:.3} cpu_render_submit_ms={:.3} swapchain_wait_ms={:.3}",
-                self.bench_frames.len(),
-                n / total.max(1e-9),
-                total / n * 1000.0,
-                1.0 / low1.max(1e-9),
-                self.bench_update_ms / n,
-                self.bench_render_ms / n,
-                self.bench_gpu_wait_ms / n
+                "[console] worst frame={:.1} update={:.1} render={:.1} (acquire={:.1} encode={:.1} submit={:.1} present={:.1}) outside={:.1}",
+                f.frame, f.update, f.render, c.acquire, c.encode, c.submit, c.present, f.frame - f.update - f.render
             );
         }
     }
@@ -196,6 +296,12 @@ impl DebugConsole {
         }
 
         if self.bench_left > 0.0 {
+            return;
+        }
+        if let Some(ab) = &mut self.ab {
+            if ab.step(renderer) {
+                self.ab = None;
+            }
             return;
         }
         if self.wait_frames > 0 {
@@ -322,6 +428,25 @@ impl DebugConsole {
                 _ => println!("[console] usage: cam tactical|fps|pose|lens|orbit|free"),
             },
             "skip" => game.skip_cinematic(),
+            "abshaders" => {
+                let Some(rounds) = num(1) else {
+                    println!("[console] usage: abshaders ROUNDS DIR DIR..");
+                    return false;
+                };
+                renderer.variants.clear();
+                parts[2..].iter().for_each(|dir| renderer.add_shader_variant(dir));
+                self.ab = Some(AbTest {
+                    names: parts[2..].iter().map(|s| s.to_string()).collect(),
+                    ms: vec![Vec::new(); parts.len() - 2],
+                    frame: 0,
+                    rounds: rounds as usize,
+                });
+                return true;
+            }
+            "omit" => {
+                let bit = |name: &&str| SKIP_NAMES.iter().position(|n| n == name).map_or(0, |i| 1 << i);
+                renderer.skip = parts[1..].iter().map(bit).fold(0, |a, b| a | b);
+            }
             "wait" => {
                 self.wait_time = num(1).unwrap_or(1.0);
                 return true;
@@ -364,9 +489,7 @@ impl DebugConsole {
                 self.bench_left = num(1).unwrap_or(5.0).max(0.1);
                 self.bench_frames.clear();
                 self.bench_frames.reserve(20_000);
-                self.bench_update_ms = 0.0;
-                self.bench_render_ms = 0.0;
-                self.bench_gpu_wait_ms = 0.0;
+                self.bench_csv = parts.get(2).map(PathBuf::from);
                 return true;
             }
             "god" => game.god_mode = on(1),

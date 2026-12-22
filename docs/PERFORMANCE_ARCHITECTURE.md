@@ -67,6 +67,26 @@ A frame that crosses into a new cell redraws the static casters once.
 | Normal and color weights | `mesh/optimize.rs` | Lower values simplify more and lose painted detail or baked occlusion |
 | `grass_dist` | `world.rs` | Grass radius |
 
+## Frame pacing (2026-12-22)
+
+Measured on an Intel UHD 620 at 1920x1009: EARTH at night, 18 allies firing, 60 to 120 hostiles.
+
+- **The game is GPU bound.** Update plus submit take under 2 ms. The main pass takes 8 ms in TOASTER and about
+  17 ms in PHOTOREAL, which does not fit the 16.7 ms of a 60 Hz refresh. Terrain pixels are about 60% of it.
+- **The clock moves more than any shader change.** The same frame costs 8 or 13 ms depending on the power state,
+  so timings of separate runs are not comparable. Use `abshaders`, which alternates variants inside one process,
+  and compare the p10 values.
+- **Steady simulation step** (`frame_clock.rs`). The driver releases queued frames in bursts, so the raw frame time
+  jumps between 1 and 40 ms while the display is even. The simulation now steps by the recent average and pays
+  drift back slowly. Mean change between neighboring steps: 4.8 to 0.45 ms (TOASTER), 15.8 to 0.8 ms (PHOTOREAL).
+- **One BRDF evaluation for flashlight and muzzle flash**, and the GGX terms simplified algebraically. Captures
+  differ by at most 2/255. PHOTOREAL main pass: 0.3 to 1.3 ms less.
+- **Isolated 200 ms GPU stalls** showed up in bursts in some runs, in every mode and even with nothing moving, and
+  were absent from 100 s of later runs. They do not follow scene content. The cause was not identified.
+
+Tried without a measurable gain, so not kept: DX12 instead of Vulkan, a present queue of 1, and shader modules
+without wgpu's runtime checks.
+
 ## Compared with Three.js
 
 This is an argument from architecture. Nothing here was benchmarked against Three.js.

@@ -29,10 +29,12 @@
 - [x] **Mapa BLACKSTORM FRONT** (`map blackstorm`): cinemática de 22 s de la Operación Blackstorm (bombarderos siembran la nube, apagón solar, rayos), tormenta permanente y oleadas de máquinas que evolucionan: androides, war frames, centinelas, caminantes de asedio. Recorrido en `sandbox/blackstorm_tour.txt`.
 - [x] **Integración de todas las ramas** (PR #1 a #6 y benchmarks): base glTF/texturada; de `art/industrial-horror` entraron mapas, bestias, luces y modo headless, no sus modelos de patrulla, armas y enemigos.
 - [x] **Medición en la UHD 620** de los cuatro mapas con 300 hostiles (`sandbox/bench.txt`, `sandbox/bench_new_maps.txt`); tabla en `LASTCONTEXT.md`.
+- [x] **Ritmo de frames**: paso de simulación estable (`frame_clock.rs`), BRDF única para linterna y fogonazo, e instrumentación de GPU por pase.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
-- [ ] 🔴 **1% lows** (22 a 49 FPS con 300 hostiles en la UHD 620, contra 58 a 145 de promedio): perfilar picos.
+- [ ] 🔴 **PHOTOREAL a 60 FPS en 1080p**: necesita ~20 ms de GPU y hay 16,7 (UHD 620, 18 aliados). Candidatos sin pérdida visual: vértices de props (~2 ms), copia del mapa de sombras, `f16` en shaders (requiere actualizar `wgpu`).
+- [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron después; si vuelven, correr `bench` con `--gpu-timing` y mirar qué otro programa usa la GPU.
 - [ ] 🔴 **Measure the glTF models on the UHD 620**: run `sandbox/bench.txt` with and without `--procedural-models`. If TOASTER drops below 60 FPS, lower `TRI_SCALE` in `tools/models/wiel_models/creatures.py`.
 - [ ] 🟡 **Medir los personajes texturados en la UHD 620** (`models textured` contra `models procedural`, con `allies 30`); solo se midió con lavapipe.
 - [ ] 🟢 **Decidir los parches** de los texturados: bandera de EE.UU. en el marine y `S.W.A.T.` en el oficial.

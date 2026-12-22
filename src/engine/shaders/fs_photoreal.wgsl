@@ -67,23 +67,6 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
 const SPOT_RANGE: f32 = 30.0;
 const MUZZLE_RANGE: f32 = 16.0;
 
-fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
-    let a = roughness * roughness;
-    let a2 = a * a;
-    let denom = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * denom * denom, 1e-5);
-}
-
-fn geometry_schlick_ggx(n_dot_v: f32, roughness: f32) -> f32 {
-    let r = roughness + 1.0;
-    let k = (r * r) * 0.125;
-    return n_dot_v / max(n_dot_v * (1.0 - k) + k, 1e-5);
-}
-
-fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
-    return geometry_schlick_ggx(n_dot_v, roughness) * geometry_schlick_ggx(n_dot_l, roughness);
-}
-
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     let m = clamp(1.0 - cos_theta, 0.0, 1.0);
     let m2 = m * m;
@@ -108,11 +91,15 @@ fn eval_ggx_light(
     let n_dot_h = max(dot(n, h), 0.0);
     let h_dot_v = max(dot(h, v), 0.0);
 
-    let ndf = distribution_ggx(n_dot_h, roughness);
-    let geom = geometry_smith(n_dot_v, n_dot_l, roughness);
+    // GGX * Smith (Schlick) * Fresnel / (4 n.v n.l). The n.v n.l of the geometry term cancels the
+    // denominator, which leaves a single division.
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let dn = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    let smith = (n_dot_v * (1.0 - k) + k) * (n_dot_l * (1.0 - k) + k);
     let fres = fresnel_schlick(h_dot_v, f0);
-
-    let spec = (ndf * geom * fres) / max(4.0 * n_dot_v * n_dot_l, 0.001);
+    let spec = fres * (a2 / max(4.0 * PI * dn * dn * smith, 1e-6));
     let kd = vec3<f32>(1.0) - fres;
     let diffuse = kd * albedo * (1.0 / PI);
 
@@ -168,27 +155,31 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
     color = color + (albedo * irrad + env * (f0 * ab.x + ab.y) * min(ambient_strength * 1.8, 1.0)) * ao;
 
     // Tactical flashlight + warm muzzle flash share the same origin.
-    if (scene.flash_dir.w > 0.01 || scene.flash_pos.w > 0.01) {
-        let to_frag = in.world_pos.xyz - scene.flash_pos.xyz;
-        let d2 = dot(to_frag, to_frag);
-        if (d2 < SPOT_RANGE * SPOT_RANGE) {
-            let d = sqrt(d2);
-            let dir = to_frag / max(d, 1e-4);
-            let cos_angle = dot(dir, scene.flash_dir.xyz);
-            if (scene.flash_dir.w > 0.01 && cos_angle > 0.75) {
-                let cone = smoothstep(0.75, 0.94, cos_angle);
-                let range_fade = 1.0 - d / SPOT_RANGE;
-                let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
-                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(3.8, 3.5, 2.95) * atten, albedo, roughness, f0, n_dot_v);
-                // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
-                color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
-            }
-            if (scene.flash_pos.w > 0.01 && d < MUZZLE_RANGE) {
-                let range_fade = 1.0 - d / MUZZLE_RANGE;
-                let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d2);
-                color = color + eval_ggx_light(n, v, -dir, vec3<f32>(6.5, 3.6, 1.25) * atten, albedo, roughness, f0, n_dot_v);
-            }
+    // Both shine along the same direction, so one BRDF evaluation serves the sum.
+    let to_frag = in.world_pos.xyz - scene.flash_pos.xyz;
+    let d2 = dot(to_frag, to_frag);
+    // cos(angle) > 0.75 without the square root: most pixels are outside the cone.
+    let along = dot(to_frag, scene.flash_dir.xyz);
+    let in_cone = scene.flash_dir.w > 0.01 && d2 < SPOT_RANGE * SPOT_RANGE && along > 0.0 && along * along > 0.5625 * d2;
+    let in_muzzle = scene.flash_pos.w > 0.01 && d2 < MUZZLE_RANGE * MUZZLE_RANGE;
+    if (in_cone || in_muzzle) {
+        let inv_d = inverseSqrt(max(d2, 1e-8));
+        let d = d2 * inv_d;
+        var radiance = vec3<f32>(0.0);
+        if (in_cone) {
+            let cone = smoothstep(0.75, 0.94, along * inv_d);
+            let range_fade = 1.0 - d / SPOT_RANGE;
+            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
+            radiance = vec3<f32>(3.8, 3.5, 2.95) * atten;
+            // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
+            color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
         }
+        if (in_muzzle) {
+            let range_fade = 1.0 - d / MUZZLE_RANGE;
+            let atten = scene.flash_pos.w * (range_fade * range_fade) / (1.0 + 0.14 * d + 0.07 * d2);
+            radiance = radiance + vec3<f32>(6.5, 3.6, 1.25) * atten;
+        }
+        color = color + eval_ggx_light(n, v, to_frag * -inv_d, radiance, albedo, roughness, f0, n_dot_v);
     }
 
     // Sirens, neon spill and fires, scaled to the photoreal radiance range.
