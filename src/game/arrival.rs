@@ -353,6 +353,7 @@ impl Arrival {
                 death: 0.0,
                 weapon: KIT[(n + (side > 0.0) as usize) % KIT.len()],
                 unarmed: None,
+                seated: false,
                 outfit: Outfit::Marine,
                 tint: [0.86, 0.96, 1.08, 1.0],
             },

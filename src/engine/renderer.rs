@@ -236,8 +236,8 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 sky_color: [0.52, 0.66, 0.86],
                 ground_color: [0.16, 0.22, 0.26],
                 fog_color: [0.62, 0.72, 0.82],
-                fog_start: 160.0,
-                fog_end: 760.0,
+                fog_start: 260.0,
+                fog_end: 1150.0,
                 flashlight: 0.0,
             },
             TimeOfDay::Sunset => LightingPreset {
@@ -247,8 +247,8 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 sky_color: [0.52, 0.40, 0.52],
                 ground_color: [0.16, 0.12, 0.14],
                 fog_color: [0.72, 0.42, 0.30],
-                fog_start: 140.0,
-                fog_end: 700.0,
+                fog_start: 220.0,
+                fog_end: 1050.0,
                 flashlight: 0.3,
             },
             TimeOfDay::Night => LightingPreset {
@@ -258,8 +258,8 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 sky_color: [0.10, 0.16, 0.28],
                 ground_color: [0.03, 0.05, 0.08],
                 fog_color: [0.035, 0.055, 0.10],
-                fog_start: 90.0,
-                fog_end: 480.0,
+                fog_start: 140.0,
+                fog_end: 760.0,
                 flashlight: 1.0,
             },
         },
@@ -435,6 +435,8 @@ pub struct ScenePipelines {
     xeno: wgpu::RenderPipeline,
     beast: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
+    /// Blends over the opaque scene, without writing depth.
+    water: wgpu::RenderPipeline,
 }
 
 /// Writes per-frame data through the staging belt, which reuses its mapped chunks.
@@ -1267,7 +1269,7 @@ impl Renderer {
                 self.space.is_some() as u32 as f32,
                 self.space.unwrap_or(0.0),
             ],
-            light_count: [0.0; 4],
+            light_count: [0.0, (map_id == MapId::Carrier) as u32 as f32, 0.0, 0.0],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
         self.light_len = 0;
@@ -1732,7 +1734,7 @@ impl Renderer {
                 for terrain_pass in [false, true] {
                     for batch in &self.draw_batches {
                         let mesh = &self.arena.meshes[batch.mesh_idx];
-                        if mesh.chunks.is_empty() == terrain_pass {
+                        if mesh.chunks.is_empty() == terrain_pass || is_water(batch.mesh_idx) {
                             continue;
                         }
                         let kind = match batch.mesh_idx {
@@ -1763,6 +1765,17 @@ impl Renderer {
             if !skips(5) {
                 main_pass.set_pipeline(&pipes.sky);
                 main_pass.draw(0..3, 0..1);
+                draw_calls += 1;
+            }
+
+            // Water lets everything already drawn show through.
+            for batch in self.draw_batches.iter().filter(|b| is_water(b.mesh_idx) && !skips(0)) {
+                let mesh = &self.arena.meshes[batch.mesh_idx];
+                let range = mesh.lods[batch.lod].range.clone();
+                main_pass.set_pipeline(&pipes.water);
+                main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                triangles += range.len() as u32 / 3 * (batch.end - batch.start);
+                self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
                 draw_calls += 1;
             }
 
@@ -2018,6 +2031,10 @@ fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl
     }
 }
 
+fn is_water(mesh_idx: usize) -> bool {
+    mesh_idx == MeshId::Sea as usize || mesh_idx == MeshId::RiverWater as usize
+}
+
 fn casts_shadow(mesh_idx: usize) -> bool {
     mesh_idx != MeshId::Terrain as usize
         && mesh_idx != MeshId::TerrainAlien as usize
@@ -2029,6 +2046,8 @@ fn casts_shadow(mesh_idx: usize) -> bool {
         && mesh_idx != MeshId::TerrainJungle as usize
         && mesh_idx != MeshId::TerrainIce as usize
         && mesh_idx != MeshId::Sea as usize
+        && mesh_idx != MeshId::Seabed as usize
+        && mesh_idx != MeshId::SelectRing as usize
         && mesh_idx != MeshId::RiverWater as usize
         && mesh_idx != MeshId::Fern as usize
         && mesh_idx != MeshId::StormCloud as usize
@@ -2416,6 +2435,7 @@ fn scene_pipelines(
         xeno: geo(&modules[2], ZombieInstanceRaw::desc()),
         beast: geo(&modules[3], ZombieInstanceRaw::desc()),
         sky: create_sky_pipeline(device, layout, sky, format),
+        water: geometry_pipeline(device, layout, &modules[0], InstanceRaw::desc(), Some(format), true),
     }
 }
 
@@ -2458,9 +2478,21 @@ fn create_geometry_pipeline(
     instances: wgpu::VertexBufferLayout<'static>,
     color: Option<wgpu::TextureFormat>,
 ) -> wgpu::RenderPipeline {
+    geometry_pipeline(device, layout, module, instances, color, false)
+}
+
+/// `water` selects the blended surface stage.
+fn geometry_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    instances: wgpu::VertexBufferLayout<'static>,
+    color: Option<wgpu::TextureFormat>,
+    water: bool,
+) -> wgpu::RenderPipeline {
     let targets = [color.map(|format| wgpu::ColorTargetState {
         format,
-        blend: None,
+        blend: water.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         write_mask: wgpu::ColorWrites::ALL,
     })];
     let is_shadow = color.is_none();
@@ -2475,7 +2507,7 @@ fn create_geometry_pipeline(
         },
         fragment: color.map(|_| wgpu::FragmentState {
             module,
-            entry_point: Some("fs_main"),
+            entry_point: Some(if water { "fs_water" } else { "fs_main" }),
             targets: &targets,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
@@ -2485,7 +2517,7 @@ fn create_geometry_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: if is_shadow { SHADOW_FORMAT } else { DEPTH_FORMAT },
-            depth_write_enabled: true,
+            depth_write_enabled: !water,
             depth_compare: if is_shadow { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
             stencil: wgpu::StencilState::default(),
             bias: if is_shadow {

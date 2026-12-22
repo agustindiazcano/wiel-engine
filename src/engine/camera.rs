@@ -6,7 +6,7 @@ const MAX_PITCH: f32 = 1.35;
 const MIN_DISTANCE: f32 = 10.0;
 const MAX_DISTANCE: f32 = 42.0;
 /// Zoom and reach of the command view.
-const COMMAND_MAX_DISTANCE: f32 = 62.0;
+const COMMAND_MAX_DISTANCE: f32 = 62.0; // default
 const FPS_FOV_DEG: f32 = 70.0;
 const FPS_NEAR: f32 = 0.08;
 const FPS_MAX_PITCH: f32 = 1.15;
@@ -36,6 +36,8 @@ pub struct TacticalCamera {
     pub far: f32,
     /// How far from the origin the command view can slide.
     pub reach: f32,
+    /// Longest zoom of the command view.
+    pub command_reach: f32,
     pub shake_time: f32,
     pub shake_intensity: f32,
     pub mode: CameraMode,
@@ -64,6 +66,7 @@ impl TacticalCamera {
             near: 0.5,
             far: 220.0,
             reach: 54.0,
+            command_reach: COMMAND_MAX_DISTANCE,
             shake_time: 0.0,
             shake_intensity: 0.0,
             mode: CameraMode::Tactical3rd,
@@ -263,7 +266,7 @@ impl TacticalCamera {
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        let far = if self.is_command() { COMMAND_MAX_DISTANCE } else { MAX_DISTANCE };
+        let far = if self.is_command() { self.command_reach } else { MAX_DISTANCE };
         self.distance = (self.distance + delta).clamp(MIN_DISTANCE, far);
     }
 

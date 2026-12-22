@@ -51,6 +51,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_TWILL => (twill, 0.5),
         MAT_MOLDED => (molded, 0.22),
         MAT_ANODIZED => (anodized, 0.10),
+        MAT_RIPPLE => (ripple, 3.2),
         _ => (chitin, 3.0),
     }
 }
@@ -198,6 +199,23 @@ impl ProceduralTextures {
             sampler,
         }
     }
+}
+
+/// Wind waves: many tileable wave trains around one direction, with sharp crests and flat troughs.
+fn ripple(u: f32, v: f32) -> Texel {
+    let mut h = 0.0;
+    let mut total = 0.0;
+    for k in 0..26 {
+        let a = k as f32 * 2.399;
+        let size = 2.0 + 21.0 * ((k as f32 + 0.5) / 26.0).powf(1.5);
+        let dir = 0.7 + 1.25 * a.sin();
+        // Whole numbers of waves per tile, so the edges match.
+        let (kx, ky) = ((dir.cos() * size).round(), (dir.sin() * size).round());
+        let amp = 1.0 / (kx * kx + ky * ky).max(1.0).sqrt().powf(1.05);
+        h += amp * (1.5 * ((TAU * (kx * u + ky * v) + a * 5.1).sin() - 1.0)).exp();
+        total += amp;
+    }
+    Texel { h: (h / total * 1.7).min(1.0), rgb: [1.0; 3], rough: 0.1 }
 }
 
 #[inline]

@@ -1,18 +1,34 @@
-# OPEN SEA: carrier, helicopters, boarding, a flight to the island and the boat.
+# OPEN SEA: carrier, aircraft, clear water, boarding, flights, the boat and orders from the command view.
 fixeddt 0.016
 map carrier
 hud off
 wait 1
 screenshot sandbox/out/carrier_01_deck.png
-cam pose -95 40 -120 0 6 0
+cam pose -170 70 -210 0 6 0
 frames 3
 screenshot sandbox/out/carrier_02_ship.png
-cam pose 30 5 -58 18 1 -66
+cam pose 24 19 62 3 14 20
 frames 3
-screenshot sandbox/out/carrier_03_boat.png
+screenshot sandbox/out/carrier_03_aircraft.png
+cam pose 28 21 -36 4 15 -14
+frames 3
+screenshot sandbox/out/carrier_04_osprey.png
+cam pose 46 9 -128 24 -1 -108
+frames 3
+screenshot sandbox/out/carrier_05_boat.png
+cam pose 100 12 62 135 -1 88
+frames 3
+screenshot sandbox/out/carrier_06_beach.png
+gfx photoreal
+frames 3
+screenshot sandbox/out/carrier_07_beach_photo.png
+cam pose 26 6 158 2 -3 132
+frames 3
+screenshot sandbox/out/carrier_08_bow_photo.png
+gfx toaster
 cam free
 hud on
-tp 5.5 14
+tp 5 45.5
 wait 0.3
 key z on
 frames 2
@@ -23,28 +39,28 @@ frames 2
 key x off
 wait 3
 key space on
-wait 3
+wait 2
 key space off
 key w on
 wait 3
-screenshot sandbox/out/carrier_04_flight.png
+screenshot sandbox/out/carrier_09_flight.png
 key w off
-key c on
-frames 2
-key c off
+tod sunset
 wait 1
-screenshot sandbox/out/carrier_05_cockpit.png
+screenshot sandbox/out/carrier_0a_sunset.png
+tod day
 map carrier
-tp 16.5 -66
-wait 0.3
-key x on
+cam command
+wait 0.5
+mouse 0.655 0.06 left
 frames 2
-key x off
-key w on
-key a on
-wait 1.5
-key a off
-wait 4
-screenshot sandbox/out/carrier_06_sailing.png
+mouse 0.655 0.06
+frames 2
+screenshot sandbox/out/carrier_0b_command.png
+mouse 0.15 0.45 right
+frames 2
+mouse 0.15 0.45
+wait 5
+screenshot sandbox/out/carrier_0c_ordered.png
 stats
 quit

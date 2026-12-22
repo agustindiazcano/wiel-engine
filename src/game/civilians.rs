@@ -215,6 +215,7 @@ impl Civilians {
                     death: c.fall,
                     weapon: WeaponKind::Pistol,
                     unarmed: Some(c.fear),
+                    seated: false,
                     outfit: c.outfit,
                     tint: c.tint,
                 },

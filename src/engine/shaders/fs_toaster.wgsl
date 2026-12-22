@@ -116,7 +116,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     let flash_col = select(vec3<f32>(1.0, 0.42, 0.28), vec3<f32>(0.22, 0.95, 0.18), in.mat_id == MAT_CHITIN);
     lit = lit + flash_col * (flash * (0.12 + 0.40 * fres));
 
-    lit = mix(lit, scene.fog_color.rgb, in.world_normal.w);
+    lit = mix(submerge(lit, world_pos, max(shadow, step(n_dot_l, 0.001))), scene.fog_color.rgb, in.world_normal.w);
     return vec4<f32>(tonemap_aces(lit), 1.0);
 }
 
@@ -134,13 +134,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
     }
 
-    if (in.mat_id == MAT_WATER) {
-        let shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0);
-        return vec4<f32>(tonemap_aces(water_color(in.world_pos.xyz, in.tint.rgb, shadow)), 1.0);
+    if (in.mat_id == MAT_SEABED) {
+        let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
+        return vec4<f32>(tonemap_aces(seabed_color(in.world_pos.xyz, shadow)), 1.0);
     }
 
     let mp = in.mat_params;
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv, i32(in.mat_id), round(suv.lod));
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(in.mat_id), round(suv.lod));
     return shade(in, ar, mp);
+}
+
+// Water, blended over the finished opaque scene.
+@fragment
+fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
+    let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
+    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
+    return vec4<f32>(tonemap_aces(w.rgb / max(w.a, 1e-3)) * w.a, w.a);
 }

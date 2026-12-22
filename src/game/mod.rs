@@ -17,6 +17,7 @@ pub mod soldier;
 pub mod sound;
 #[cfg(test)]
 mod terrain_tests;
+pub mod sea_route;
 pub mod vehicles;
 pub mod weapons;
 pub mod world;
@@ -46,7 +47,7 @@ use crate::game::player::{Drive, Player};
 use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
-use crate::game::vehicles::{Controls, VehicleKind, Vehicles};
+use crate::game::vehicles::{Controls, Vehicles};
 use crate::game::world::{refinery, Surface, World};
 
 use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
@@ -217,7 +218,8 @@ impl Game {
         self.nav.rebuild(&self.world);
         self.zombies.set_map(&self.world);
         self.camera.reach = self.world.arena_half_size + 2.0;
-        self.camera.far = if map == MapId::Carrier { 900.0 } else { 220.0 };
+        self.camera.far = if map == MapId::Carrier { 1400.0 } else { 220.0 };
+        self.camera.command_reach = if map == MapId::Carrier { 170.0 } else { 62.0 };
         self.menu.map_id = map;
         self.restart();
         if map == MapId::AlienHive {
@@ -312,11 +314,14 @@ impl Game {
             self.deploy_marines();
         }
         if self.world.map_id == MapId::Carrier {
-            // Nobody attacks: the squad waits next to the first helicopter.
+            // Nobody attacks: the squad waits between the aircraft.
             self.zombies.hold = true;
-            self.player.position = Vec2::new(9.0, 2.0);
+            self.player.position = Vec2::new(12.0, 30.0);
             self.player.yaw = -0.5;
-            self.allies.spawn_platoon(Vec2::new(9.5, 3.5));
+            self.allies.spawn_platoon(Vec2::new(14.0, 31.0));
+            for k in 0..8 {
+                self.allies.enlist(k, Vec2::new(6.5 + (k % 4) as f32 * 1.5, -29.0 - (k / 4) as f32 * 1.6), 0.0);
+            }
         }
         if !self.allies.allies.is_empty() {
             for ally in &mut self.allies.allies {
@@ -804,7 +809,7 @@ impl Game {
         self.allies.render(renderer);
         self.drones.render(renderer);
         self.civilians.render(renderer);
-        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() && self.vehicles.driving.map_or(true, |v| self.vehicles.list[v].kind == VehicleKind::Boat && !self.camera.is_fps()) {
+        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() && self.vehicles.driving.map_or(true, |v| !self.vehicles.list[v].kind.flies() && !self.camera.is_fps()) {
             self.player.render(renderer, &self.camera);
         }
         if self.camera.is_command() && self.player_selected && self.player.alive {
@@ -872,14 +877,10 @@ impl Game {
             self.board_or_leave();
         }
         if self.input.is_key_just_pressed(KeyCode::KeyZ) {
-            if let Some(v) = self.vehicles.driving.or_else(|| self.vehicles.near(self.player.position, &self.world)) {
-                // Aboard already: they get off. Units selected on the ground get on.
-                let waiting = self.allies.allies.iter().any(|a| a.selected && a.seat.is_none());
-                if self.vehicles.aboard(v, &self.allies) > 0 && !waiting {
-                    self.vehicles.unload(v, &mut self.allies, &self.world);
-                } else {
-                    self.vehicles.call(v, &mut self.allies);
-                }
+            if self.camera.is_command() {
+                self.vehicles.load_or_unload_selected(&mut self.allies, &self.world);
+            } else if let Some(v) = self.vehicles.driving.or_else(|| self.vehicles.near(self.player.position, &self.world)) {
+                self.vehicles.load_or_unload(v, &mut self.allies, &self.world);
             }
         }
         let axis = |plus: &[KeyCode], minus: &[KeyCode]| {
@@ -946,21 +947,33 @@ impl Game {
     fn render_vehicle_hud(&self, renderer: &mut Renderer) {
         use std::fmt::Write;
         let mut text = crate::engine::font::StackText::<96>::new();
+        if self.camera.is_command() {
+            for (k, v) in self.vehicles.selected().take(3).enumerate() {
+                let car = &self.vehicles.list[v];
+                let state = if car.ordered() { "EN CAMINO" } else if car.docked(&self.world) { "EN TIERRA" } else { "ESPERANDO" };
+                let _ = write!(text, "{}{} {}/{} {}", if k > 0 { "   " } else { "" }, car.spec().name, self.vehicles.aboard(v, &self.allies), car.seats().len(), if car.kind.flies() || car.ordered() { state } else { "LISTA" });
+            }
+            if !text.as_str().is_empty() {
+                renderer.submit_hud_rect(0.14, 0.112, 0.72, 0.036, [0.03, 0.05, 0.07, 0.55]);
+                draw_text_centered(renderer, text.as_str(), 0.5, 0.121, 0.0068, 0.018, [0.62, 1.0, 0.70, 0.95]);
+            }
+            return;
+        }
         if let Some(v) = self.vehicles.driving {
             let car = &self.vehicles.list[v];
             let (on, seats) = (self.vehicles.aboard(v, &self.allies), car.seats().len());
             let knots = car.speed() * 1.944;
-            let _ = match car.kind {
-                VehicleKind::Helicopter => write!(text, "ALTURA {:.0} M   VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}", (car.pos.y - terrain_height(car.pos.x, car.pos.z)).max(0.0)),
-                VehicleKind::Boat => write!(text, "VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}"),
+            let _ = match car.kind.flies() {
+                true => write!(text, "ALTURA {:.0} M   VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}", (car.pos.y - terrain_height(car.pos.x, car.pos.z)).max(0.0)),
+                false => write!(text, "VELOCIDAD {knots:.0} KT   A BORDO {on}/{seats}"),
             };
             renderer.submit_hud_rect(0.28, 0.105, 0.44, 0.040, [0.03, 0.05, 0.07, 0.55]);
             draw_text_centered(renderer, text.as_str(), 0.5, 0.115, 0.0080, 0.020, [0.62, 0.92, 1.0, 0.95]);
             renderer.submit_hud_rect(0.16, 0.922, 0.68, 0.028, [0.03, 0.05, 0.07, 0.55]);
-            let keys = if car.kind == VehicleKind::Helicopter { "W/S VOLAR   A/D GIRAR   Q/E LADEAR   SPACE SUBIR   SHIFT BAJAR   Z ESCUADRA   X SALIR" } else { "W/S MOTOR   A/D TIMON   Z ESCUADRA   X SALIR" };
+            let keys = if car.kind.flies() { "W/S VOLAR   A/D GIRAR   Q/E LADEAR   SPACE SUBIR   SHIFT BAJAR   Z ESCUADRA   X SALIR" } else { "W/S MOTOR   A/D TIMON   Z ESCUADRA   X SALIR" };
             draw_text_centered(renderer, keys, 0.5, 0.928, 0.0062, 0.016, [0.92, 0.92, 0.84, 0.9]);
         } else if let Some(v) = self.vehicles.near(self.player.position, &self.world) {
-            let name = if self.vehicles.list[v].kind == VehicleKind::Helicopter { "HELICOPTERO" } else { "LANCHA" };
+            let name = self.vehicles.list[v].spec().name;
             renderer.submit_hud_rect(0.24, 0.105, 0.52, 0.040, [0.03, 0.05, 0.07, 0.55]);
             let _ = write!(text, "X: PILOTAR {name}   Z: SUBIR / BAJAR ESCUADRA ({})", self.vehicles.aboard(v, &self.allies));
             draw_text_centered(renderer, text.as_str(), 0.5, 0.115, 0.0080, 0.020, [0.62, 0.92, 1.0, 0.95]);
@@ -1068,7 +1081,8 @@ impl Game {
     pub fn toggle_command(&mut self) {
         self.camera.toggle_command(self.player.world_pos() + Vec3::Y * 0.9);
         self.player_order = None;
-        self.player_selected = self.camera.is_command();
+        self.player_selected = self.camera.is_command() && self.vehicles.driving.is_none();
+        self.vehicles.select(self.vehicles.driving.filter(|_| self.camera.is_command()), false);
         self.select_drag_start = None;
     }
 
@@ -1151,7 +1165,15 @@ impl Game {
                 self.screen_h,
             )
         };
-        raycast_ground(&ray, 600.0).map(|p| Vec2::new(p.x, p.z))
+        raycast_ground(&ray, 900.0).map(|p| Vec2::new(p.x, p.z))
+    }
+
+    fn vehicle_at_cursor(&self) -> Option<usize> {
+        if !self.camera.is_command() {
+            return None;
+        }
+        let m = self.input.mouse_pos;
+        self.vehicles.pick(&self.camera.screen_to_ray(m.x, m.y, self.screen_w, self.screen_h))
     }
 
     /// Where an order at the cursor sends the units: the ground, or firing distance of a hostile.
@@ -1191,6 +1213,7 @@ impl Game {
         }
         if self.input.is_key_just_pressed(KeyCode::F2) {
             self.allies.deselect_all();
+            self.vehicles.select(None, false);
             self.player_selected = false;
         }
         if self.input.is_key_just_pressed(KeyCode::KeyG) {
@@ -1199,6 +1222,7 @@ impl Game {
         let command = self.camera.is_command();
         if command && self.input.is_key_just_pressed(KeyCode::KeyH) {
             self.allies.command_hold_selected();
+            self.vehicles.halt_selected();
             if self.player_selected {
                 self.player_order = None;
             }
@@ -1213,9 +1237,13 @@ impl Game {
                 consumed = true;
                 if !left {
                     if (mouse - start).length() < CLICK_SLOP_PX {
+                        let car = self.vehicle_at_cursor();
+                        // A soldier next to a vehicle only answers to a click right on it.
+                        let near: f32 = if car.is_some() { 0.7 } else { 1.6 };
                         if let Some(g) = self.pick_ground() {
-                            let me = command && g.distance(self.player.position) < 1.2;
-                            let found = !me && self.allies.select_near_world(g, 1.6, shift);
+                            let me = command && self.player.aboard.is_none() && g.distance(self.player.position) < near.min(1.2);
+                            let found = !me && self.allies.select_near_world(g, near, shift);
+                            self.vehicles.select(car.filter(|_| !me && !found), shift);
                             if !found && !shift {
                                 self.allies.deselect_all();
                             }
@@ -1227,7 +1255,10 @@ impl Game {
                             .select_in_screen_rect(start * inv, mouse * inv, &self.camera, shift);
                         let (lo, hi) = ((start * inv).min(mouse * inv), (start * inv).max(mouse * inv));
                         let inside = self.camera.world_to_screen01(self.player.world_pos() + Vec3::Y * 0.9).is_some_and(|p| p.cmpge(lo).all() && p.cmple(hi).all());
-                        self.player_selected = inside || shift && self.player_selected;
+                        self.player_selected = inside && self.player.aboard.is_none() || shift && self.player_selected;
+                        if command {
+                            self.vehicles.select_in_rect(lo, hi, &self.camera, shift);
+                        }
                     }
                     self.select_drag_start = None;
                 }
@@ -1245,7 +1276,21 @@ impl Game {
             right_released && (mouse - self.right_press_pos).length() < CLICK_SLOP_PX
         };
         let lead = command && self.player_selected;
-        if ordered && (lead || self.allies.selected_count() > 0) {
+        let troops = self.allies.selected_count() > 0;
+        let fleet = command && self.vehicles.selected().next().is_some();
+        // Soldiers sent to a vehicle get on it; the leader alone sends whoever is near.
+        let boarded = ordered && (lead || troops) && self.vehicle_at_cursor().is_some_and(|v| {
+            let v_docked = self.vehicles.list[v].docked(&self.world);
+            v_docked && self.vehicles.call(v, &mut self.allies) > 0
+        });
+        if ordered && fleet && !boarded {
+            if let Some(g) = self.pick_ground() {
+                self.vehicles.send_selected(g, &self.world);
+                self.order_marker = Vec3::new(g.x, terrain_height(g.x, g.y), g.y);
+                self.order_marker_timer = 1.0;
+            }
+        }
+        if ordered && !boarded && (lead || troops) {
             if let Some(g) = self.order_target() {
                 let g = self.world.resolve_circle(g, 0.5);
                 self.allies.command_move_selected(g);
@@ -1355,7 +1400,11 @@ impl Game {
             draw_text_centered(renderer, "COMMAND VIEW", 0.5, 0.085, 0.0080, 0.020, [0.45, 0.85, 1.0, 0.9]);
             draw_text_centered(
                 renderer,
-                "DRAG SELECT   RMB MOVE/ATTACK   H HOLD   G FOLLOW   F1 ALL   SPACE CENTER   V EXIT",
+                if self.vehicles.list.is_empty() {
+                    "DRAG SELECT   RMB MOVE/ATTACK   H HOLD   G FOLLOW   F1 ALL   SPACE CENTER   V EXIT"
+                } else {
+                    "CLICK ELEGIR   CLICK DER. ENVIAR/ABORDAR   Z CARGAR/DESCARGAR   H ALTO   V SALIR"
+                },
                 0.5,
                 0.928,
                 0.0062,

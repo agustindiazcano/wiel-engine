@@ -192,6 +192,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
     let flash_col = select(vec3<f32>(2.0, 0.85, 0.55), vec3<f32>(0.35, 2.0, 0.25), in.mat_id == MAT_CHITIN);
     color = color + flash_col * (max(-in.world_pos.w, 0.0) * (0.08 + 0.30 * rim));
 
+    color = submerge(color, in.world_pos.xyz, max(shadow, step(n_dot_l, 0.001)));
     return vec4<f32>(mix(color, fog_col, in.world_normal.w), 1.0);
 }
 
@@ -217,9 +218,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
     }
 
-    if (in.mat_id == MAT_WATER) {
-        let shadow = sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0);
-        return vec4<f32>(water_color(world_pos, in.tint.rgb, shadow), 1.0);
+    if (in.mat_id == MAT_SEABED) {
+        let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
+        return vec4<f32>(seabed_color(world_pos, shadow), 1.0);
     }
 
     let geo_n = normalize(in.world_normal.xyz);
@@ -240,13 +241,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // POM only on materials with depth, faded with distance, minification and grazing angles,
     // and skipped when the shift is under half a texel of the sampled mip.
-    var uv = suv.uv;
+    var uv = suv.uv + refraction(world_pos) * mp.x;
     let facing = dot(v, geo_n);
     let pom_fade = (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
         if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod)) {
-            uv = parallax_occlusion_uv(suv.uv, shift, layer, suv.lod);
+            uv = parallax_occlusion_uv(uv, shift, layer, suv.lod);
         }
     }
 
@@ -260,4 +261,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
 
     return shade(in, ar, nh.b, geo_n, n, mp, v, fog_col);
+}
+
+// Water, blended over the finished opaque scene.
+@fragment
+fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
+    let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
+    return water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
 }

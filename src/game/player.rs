@@ -529,6 +529,7 @@ impl Player {
                     death: self.death_progress,
                     weapon,
                     unarmed: None,
+                    seated: false,
                     outfit: self.outfit,
                     tint,
                 },

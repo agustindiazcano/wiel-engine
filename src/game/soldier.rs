@@ -99,6 +99,8 @@ pub struct SoldierPose {
     pub weapon: WeaponKind,
     /// Empty hands: 0 relaxed at the sides, 1 raised in panic.
     pub unarmed: Option<f32>,
+    /// On a bench at `ground`, legs hanging.
+    pub seated: bool,
     pub outfit: Outfit,
     pub tint: [f32; 4],
 }
@@ -232,7 +234,13 @@ pub fn pose(p: &SoldierPose, frame: &Frame) -> Skeleton {
     let idle = 1.0 - gait;
     let (lt, ls, l_low) = leg(1.0, hip_yaw, swing(phase) + 0.30 * idle, knee(phase) + 0.26 * idle);
     let (rt, rs, r_low) = leg(-1.0, hip_yaw, swing(phase + std::f32::consts::PI) - 0.14 * idle, knee(phase + std::f32::consts::PI) + 0.12 * idle);
-    let hip_y = (-l_low.min(r_low)).clamp(0.60, HIP_HEIGHT + 0.06);
+    let (mut lt, mut ls, mut rt, mut rs) = (lt, ls, rt, rs);
+    let mut hip_y = (-l_low.min(r_low)).clamp(0.60, HIP_HEIGHT + 0.06);
+    if p.seated {
+        (lt, ls, _) = leg(1.0, 0.0, 1.42, 1.25);
+        (rt, rs, _) = leg(-1.0, 0.0, 1.50, 1.38);
+        hip_y = 0.13;
+    }
     let hips = root * Mat4::from_translation(Vec3::new(0.0, hip_y, 0.0));
     let drop = hip_y - HIP_HEIGHT;
 
@@ -349,7 +357,7 @@ mod tests {
     use super::*;
 
     fn test_pose(weapon: WeaponKind, stride: f32, phase: f32) -> SoldierPose {
-        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, unarmed: None, outfit: Outfit::Officer, tint: [1.0; 4] }
+        SoldierPose { ground: Vec3::ZERO, yaw: 0.0, stride, phase, move_angle: 0.0, lean: 0.0, recoil: 0.0, reload: 0.0, death: 0.0, weapon, unarmed: None, seated: false, outfit: Outfit::Officer, tint: [1.0; 4] }
     }
 
     #[test]
