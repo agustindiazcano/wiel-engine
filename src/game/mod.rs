@@ -209,6 +209,9 @@ impl Game {
         if map == MapId::NeonCity {
             // The square is built for the night: neon, sirens and lit windows.
             self.menu.time_of_day = TimeOfDay::Night;
+        } else if self.world.map_id == MapId::NeonCity {
+            // That night belongs to the square, not to the next map.
+            self.menu.time_of_day = TimeOfDay::Day;
         }
         self.world = World::generate(map);
         self.nav.rebuild(&self.world);
