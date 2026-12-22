@@ -1,0 +1,26 @@
+# NEON SQUARE regression: signs, sirens, point lights and the beast line-up.
+fixeddt 0.0166
+god on
+map city
+frames 5
+screenshot sandbox/out/city_01_tactical.png
+freeze on
+cam pose 0 3 -20 0 6 20
+frames 2
+screenshot sandbox/out/city_02_street.png
+cam pose 5 7 -40 0 1 -24
+frames 2
+screenshot sandbox/out/city_03_roadblock.png
+lineup
+frames 2
+cam pose 3 4 16 0 1.5 5
+frames 2
+screenshot sandbox/out/city_04_lineup.png
+gfx photoreal
+frames 3
+screenshot sandbox/out/city_05_lineup_photoreal.png
+cam pose 0 3 -20 0 6 20
+frames 3
+screenshot sandbox/out/city_06_street_photoreal.png
+stats
+quit

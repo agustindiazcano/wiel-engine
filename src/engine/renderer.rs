@@ -11,7 +11,7 @@ use crate::engine::textures::ProceduralTextures;
 use crate::engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
 use crate::engine::types::{
     GraphicsMode, HudVertex, InstanceRaw, MapId, MeshId, RenderStats, SceneUniform,
-    TimeOfDay, Vertex, ZombieInstanceRaw,
+    TimeOfDay, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -47,6 +47,9 @@ const MIN_CASTER_RADIUS: f32 = 0.60;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 /// Holds a typical frame of instances, HUD vertices and the scene uniform.
 const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
+/// Beast rigs in draw order, starting at `MeshId::Raptor`.
+const BEASTS: [MeshId; 7] =
+    [MeshId::Raptor, MeshId::Rex, MeshId::Squid, MeshId::Android, MeshId::Juggernaut, MeshId::Sentinel, MeshId::Walker];
 
 struct LightingPreset {
     sun_dir: Vec3,
@@ -97,6 +100,53 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
                 flashlight: 1.0,
             },
         },
+        MapId::NeonCity => match time_of_day {
+            TimeOfDay::Day => LightingPreset {
+                sun_dir: Vec3::new(0.35, 0.82, 0.45).normalize(),
+                sun_color: [0.92, 0.90, 0.86],
+                ambient: 0.50,
+                sky_color: [0.55, 0.60, 0.70],
+                ground_color: [0.20, 0.20, 0.22],
+                fog_color: [0.58, 0.61, 0.67],
+                fog_start: 50.0,
+                fog_end: 170.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => LightingPreset {
+                sun_dir: Vec3::new(0.82, 0.30, -0.48).normalize(),
+                sun_color: [1.30, 0.55, 0.35],
+                ambient: 0.32,
+                sky_color: [0.50, 0.28, 0.45],
+                ground_color: [0.16, 0.10, 0.12],
+                fog_color: [0.42, 0.22, 0.32],
+                fog_start: 40.0,
+                fog_end: 150.0,
+                flashlight: 0.5,
+            },
+            TimeOfDay::Night => LightingPreset {
+                sun_dir: Vec3::new(-0.30, 0.80, -0.52).normalize(),
+                sun_color: [0.26, 0.27, 0.44],
+                ambient: 0.36,
+                sky_color: [0.26, 0.17, 0.38],
+                ground_color: [0.15, 0.08, 0.15],
+                fog_color: [0.07, 0.04, 0.11],
+                fog_start: 36.0,
+                fog_end: 140.0,
+                flashlight: 1.0,
+            },
+        },
+        // Clear pre-strike sky; `Renderer::storm` blends toward `storm_preset()`.
+        MapId::Blackstorm => LightingPreset {
+            sun_dir: Vec3::new(0.30, 0.80, 0.52).normalize(),
+            sun_color: [1.12, 1.04, 0.92],
+            ambient: 0.46,
+            sky_color: [0.62, 0.68, 0.78],
+            ground_color: [0.25, 0.22, 0.18],
+            fog_color: [0.60, 0.67, 0.78],
+            fog_start: 70.0,
+            fog_end: 215.0,
+            flashlight: 0.0,
+        },
         MapId::AlienHive => match time_of_day {
             TimeOfDay::Day => LightingPreset {
                 sun_dir: Vec3::new(0.45, 0.72, 0.38).normalize(),
@@ -135,6 +185,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
     }
 }
 
+/// Sky scorched by the nanite cloud: almost no sun, fires bounce red light off the ground.
+fn storm_preset() -> LightingPreset {
+    LightingPreset {
+        sun_dir: Vec3::new(0.20, 0.90, 0.36).normalize(),
+        sun_color: [0.12, 0.12, 0.15],
+        ambient: 0.40,
+        sky_color: [0.16, 0.15, 0.19],
+        ground_color: [0.16, 0.06, 0.04],
+        fog_color: [0.035, 0.034, 0.042],
+        fog_start: 24.0,
+        fog_end: 125.0,
+        flashlight: 1.0,
+    }
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// Blends `a` toward `b` by `t`, then adds a lightning flash to the sky terms.
+fn blend_preset(a: LightingPreset, b: LightingPreset, t: f32, flash: f32) -> LightingPreset {
+    let bolt = [0.85 * flash, 0.90 * flash, 1.15 * flash];
+    let add = |c: [f32; 3]| [c[0] + bolt[0], c[1] + bolt[1], c[2] + bolt[2]];
+    LightingPreset {
+        sun_dir: a.sun_dir.lerp(b.sun_dir, t).normalize(),
+        sun_color: add(mix3(a.sun_color, b.sun_color, t)),
+        ambient: a.ambient + (b.ambient - a.ambient) * t + 0.25 * flash,
+        sky_color: add(mix3(a.sky_color, b.sky_color, t)),
+        ground_color: mix3(a.ground_color, b.ground_color, t),
+        fog_color: { let f = mix3(a.fog_color, b.fog_color, t); [f[0] + 0.25 * bolt[0], f[1] + 0.25 * bolt[1], f[2] + 0.25 * bolt[2]] },
+        fog_start: a.fog_start + (b.fog_start - a.fog_start) * t,
+        fog_end: a.fog_end + (b.fog_end - a.fog_end) * t,
+        flashlight: a.flashlight + (b.flashlight - a.flashlight) * t,
+    }
+}
+
 struct BloomResources {
     hdr_view: wgpu::TextureView,
     bloom_a_view: wgpu::TextureView,
@@ -163,6 +249,7 @@ struct ScenePipelines {
     statics: wgpu::RenderPipeline,
     zombie: wgpu::RenderPipeline,
     xeno: wgpu::RenderPipeline,
+    beast: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
 }
 
@@ -284,7 +371,8 @@ impl CreatureBatch {
 }
 
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    offscreen: Option<wgpu::Texture>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -321,6 +409,7 @@ pub struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     zombie_shadow_pipeline: wgpu::RenderPipeline,
     xeno_shadow_pipeline: wgpu::RenderPipeline,
+    beast_shadow_pipeline: wgpu::RenderPipeline,
     toaster: ScenePipelines,
     photoreal: ScenePipelines,
     bloom_bright_pipeline: wgpu::RenderPipeline,
@@ -354,6 +443,9 @@ pub struct Renderer {
     /// Console switch that forces the procedural soldiers.
     pub procedural_soldiers: bool,
 
+    /// Dinosaurs, squids and machines, one batch per species in `BEASTS` order.
+    beasts: [CreatureBatch; BEASTS.len()],
+
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
     hud_buffer: wgpu::Buffer,
@@ -369,11 +461,18 @@ pub struct Renderer {
     culled_count: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
+    /// BLACKSTORM sky darkening (0 = clear, 1 = scorched) and lightning flash (0..1).
+    pub storm: f32,
+    pub lightning: f32,
+    // Point lights of the frame: [pos, radius, color, intensity] and squared distance to the target.
+    lights: [[f32; 8]; MAX_POINT_LIGHTS],
+    light_dist2: [f32; MAX_POINT_LIGHTS],
+    light_len: usize,
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, meshes: &[OptimizedMesh]) -> Self {
-        let win_size = window.inner_size();
+    pub async fn new(window: Option<Arc<Window>>, meshes: &[OptimizedMesh]) -> Self {
+        let win_size = window.as_ref().map_or(winit::dpi::PhysicalSize::new(1280, 720), |w| w.inner_size());
         let width = win_size.width.max(1);
         let height = win_size.height.max(1);
 
@@ -382,11 +481,12 @@ impl Renderer {
             ..Default::default()
         });
 
-        let surface = instance
+        let surface = window.map(|window| instance
             .create_surface(window)
-            .expect("Failed to create wgpu surface");
+            .expect("Failed to create wgpu surface"));
 
-        let adapter = request_adapter_with_fallback(&instance, &surface).await;
+        let adapter = request_adapter_with_fallback(&instance, surface.as_ref()).await;
+        println!("[renderer] {}", adapter.get_info().name);
 
         let rg11b10 = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         let hdr_format = if rg11b10.is_empty() {
@@ -410,7 +510,13 @@ impl Renderer {
             .await
             .expect("Failed to request wgpu device");
 
-        let surface_caps = surface.get_capabilities(&adapter);
+        let surface_caps = surface.as_ref().map(|s| s.get_capabilities(&adapter))
+            .unwrap_or_else(|| wgpu::SurfaceCapabilities {
+                formats: vec![wgpu::TextureFormat::Rgba8UnormSrgb],
+                present_modes: vec![wgpu::PresentMode::Fifo],
+                alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+                usages: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            });
         let surface_format = surface_caps
             .formats
             .iter()
@@ -448,7 +554,7 @@ impl Renderer {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
-        surface.configure(&device, &config);
+        let offscreen = configure_target(surface.as_ref(), &device, &config);
 
         let depth_view = create_depth_view(&device, width, height);
         let copy_depth = adapter.get_info().backend != wgpu::Backend::Gl;
@@ -678,6 +784,15 @@ impl Renderer {
                             include_str!($fs)
                         ),
                     ),
+                    shader(
+                        concat!("beast:", $fs),
+                        concat!(
+                            include_str!("shaders/common.wgsl"),
+                            include_str!("shaders/anim_beast.wgsl"),
+                            include_str!("shaders/creature_vs.wgsl"),
+                            include_str!($fs)
+                        ),
+                    ),
                 ]
             };
         }
@@ -701,8 +816,9 @@ impl Renderer {
         let shadow_pipeline = shadow_pipe(&toaster_shaders[0], InstanceRaw::desc());
         let zombie_shadow_pipeline = shadow_pipe(&toaster_shaders[1], ZombieInstanceRaw::desc());
         let xeno_shadow_pipeline = shadow_pipe(&toaster_shaders[2], ZombieInstanceRaw::desc());
+        let beast_shadow_pipeline = shadow_pipe(&toaster_shaders[3], ZombieInstanceRaw::desc());
 
-        let scene_set = |modules: &[wgpu::ShaderModule; 3], format: wgpu::TextureFormat| {
+        let scene_set = |modules: &[wgpu::ShaderModule; 4], format: wgpu::TextureFormat| {
             let geo = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
                 create_geometry_pipeline(&device, &scene_pipeline_layout, module, instances, Some(format))
             };
@@ -710,6 +826,7 @@ impl Renderer {
                 statics: geo(&modules[0], InstanceRaw::desc()),
                 zombie: geo(&modules[1], ZombieInstanceRaw::desc()),
                 xeno: geo(&modules[2], ZombieInstanceRaw::desc()),
+                beast: geo(&modules[3], ZombieInstanceRaw::desc()),
                 sky: create_sky_pipeline(&device, &scene_pipeline_layout, &sky_shader, format),
             }
         };
@@ -780,6 +897,7 @@ impl Renderer {
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
         let zombies = CreatureBatch::new(&device, "zombie_instances", MeshId::ZombieUnified, MeshId::ZombieLod);
         let xenos = CreatureBatch::new(&device, "xeno_instances", MeshId::XenomorphUnified, MeshId::XenomorphLod);
+        let beasts = BEASTS.map(|m| CreatureBatch::new(&device, "beast_instances", m, m));
         let characters = Characters::new(
             &device,
             &queue,
@@ -792,6 +910,7 @@ impl Renderer {
             last_acquire_ms: 0.0,
             can_capture,
             surface,
+            offscreen,
             device,
             queue,
             config,
@@ -813,6 +932,7 @@ impl Renderer {
             shadow_pipeline,
             zombie_shadow_pipeline,
             xeno_shadow_pipeline,
+            beast_shadow_pipeline,
             toaster,
             photoreal,
             bloom_bright_pipeline,
@@ -832,6 +952,7 @@ impl Renderer {
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             zombies,
             xenos,
+            beasts,
             characters,
             procedural_soldiers: false,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
@@ -845,6 +966,11 @@ impl Renderer {
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
             clear_color: default_preset.fog_color,
+            storm: 0.0,
+            lightning: 0.0,
+            lights: [[0.0; 8]; MAX_POINT_LIGHTS],
+            light_dist2: [0.0; MAX_POINT_LIGHTS],
+            light_len: 0,
         }
     }
 
@@ -859,7 +985,7 @@ impl Renderer {
         self.size = (width, height);
         self.config.width = width;
         self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+        self.offscreen = configure_target(self.surface.as_ref(), &self.device, &self.config);
         self.depth_view = create_depth_view(&self.device, width, height);
         self.bloom = create_bloom_resources(
             &self.device,
@@ -894,6 +1020,7 @@ impl Renderer {
         }
         self.zombies.clear();
         self.xenos.clear();
+        self.beasts.iter_mut().for_each(CreatureBatch::clear);
         if let Some(c) = &mut self.characters {
             c.clear();
         }
@@ -908,7 +1035,10 @@ impl Renderer {
         let pixels_per_radian = cot * self.size.1 as f32 * 0.5;
         self.lod_slope = self.by_mode(LOD_ERROR_PX) / pixels_per_radian.max(1.0);
 
-        let preset = lighting_preset(time_of_day, map_id);
+        let mut preset = lighting_preset(time_of_day, map_id);
+        if map_id == MapId::Blackstorm {
+            preset = blend_preset(preset, storm_preset(), self.storm.clamp(0.0, 1.0), self.lightning.clamp(0.0, 1.5));
+        }
         self.clear_color = preset.fog_color;
         self.sun_dir = preset.sun_dir;
 
@@ -962,8 +1092,42 @@ impl Renderer {
                 preset.flashlight,
             ],
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
-            map_params: [map_id as u32 as f32, 0.0, 0.0, 0.0],
+            map_params: [
+                (map_id == MapId::AlienHive) as u32 as f32,
+                if map_id == MapId::Blackstorm { self.storm.clamp(0.0, 1.0) } else { 0.0 },
+                0.0,
+                0.0,
+            ],
+            light_count: [0.0; 4],
+            point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
+        self.light_len = 0;
+    }
+
+    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
+    /// the budget is full the light farthest from the camera target is replaced.
+    pub fn push_point_light(&mut self, pos: Vec3, radius: f32, color: [f32; 3], intensity: f32) {
+        if intensity <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
+            return;
+        }
+        let d2 = pos.distance_squared(self.shadow_center);
+        let slot = if self.light_len < MAX_POINT_LIGHTS {
+            self.light_len += 1;
+            self.light_len - 1
+        } else {
+            let (far, far_d2) = self
+                .light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 >= far_d2 {
+                return;
+            }
+            far
+        };
+        self.light_dist2[slot] = d2;
+        self.lights[slot] = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
     }
 
     /// Forgets the cached static shadows. Call before `begin_frame` when world props change.
@@ -1104,6 +1268,16 @@ impl Renderer {
         (visible, level, shadow)
     }
 
+    /// Queues a GPU-animated beast rig (one of `BEASTS`).
+    pub fn submit_beast(&mut self, mesh: MeshId, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
+        let Some(k) = BEASTS.iter().position(|&m| m == mesh) else {
+            debug_assert!(false, "not a beast mesh: {mesh:?}");
+            return;
+        };
+        let (visible, level, shadow) = self.classify_creature(mesh as usize, inst.pos_scale[3], center, radius);
+        push_creature(&mut self.beasts[k], inst, visible, level, shadow);
+    }
+
     /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
     pub fn submit_hud_rect(&mut self, x01: f32, y01: f32, w01: f32, h01: f32, color: [f32; 4]) {
         let x0 = x01 * 2.0 - 1.0;
@@ -1161,11 +1335,17 @@ impl Renderer {
             self.ensure_hud_capacity(self.hud_vertices.len());
         }
 
+        self.uniform.light_count[0] = self.light_len as f32;
+        for (i, l) in self.lights[..self.light_len].iter().enumerate() {
+            self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
+            self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+        }
         let t_acquire = std::time::Instant::now();
-        let output = self.surface.get_current_texture()?;
+        let output = self.surface.as_ref().map(|s| s.get_current_texture()).transpose()?;
         self.last_acquire_ms = t_acquire.elapsed().as_secs_f64() * 1000.0;
-        let color_view = output
-            .texture
+        let target = output.as_ref().map(|o| &o.texture)
+            .or(self.offscreen.as_ref()).expect("configured render target");
+        let color_view = target
             .create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut encoder = self
@@ -1188,6 +1368,7 @@ impl Renderer {
         uploader.write(&self.hud_buffer, self.hud_vertices.len(), [self.hud_vertices.as_slice()]);
         self.zombies.upload(&mut uploader);
         self.xenos.upload(&mut uploader);
+        self.beasts.iter_mut().for_each(|b| b.upload(&mut uploader));
         self.belt.finish();
         if let Some(c) = &mut self.characters {
             c.upload(&self.device, &self.queue);
@@ -1195,6 +1376,7 @@ impl Renderer {
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let zombie_main_count = self.zombies.visible();
         let xeno_main_count = self.xenos.visible();
+        let beast_main_count: u32 = self.beasts.iter().map(CreatureBatch::visible).sum();
 
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
@@ -1206,6 +1388,7 @@ impl Renderer {
             let has_dynamic = !dynamic.is_empty()
                 || !self.zombies.shadow.is_empty()
                 || !self.xenos.shadow.is_empty()
+                || self.beasts.iter().any(|b| !b.shadow.is_empty())
                 || self.characters.as_ref().is_some_and(|c| c.casts_shadows());
             if let Some((cache, cache_view)) = &self.static_shadow {
                 if self.draws_static_casters() {
@@ -1226,6 +1409,11 @@ impl Renderer {
                     None => (wgpu::LoadOp::Clear(1.0), statics),
                 };
                 let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, load);
+                for beast in &self.beasts {
+                    let (calls, tris) = beast.draw_shadow(&mut pass, &self.arena, &self.beast_shadow_pipeline);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
                 for (calls, tris) in [
                     self.draw_casters(&mut pass, statics),
                     self.draw_casters(&mut pass, dynamic),
@@ -1282,6 +1470,11 @@ impl Renderer {
                 triangles += tris;
             }
             self.arena.bind(&mut main_pass);
+            for beast in &self.beasts {
+                let (calls, tris) = beast.draw(&mut main_pass, &self.arena, &pipes.beast);
+                draw_calls += calls;
+                triangles += tris;
+            }
             for (calls, tris) in [
                 self.zombies.draw(&mut main_pass, &self.arena, &pipes.zombie),
                 self.xenos.draw(&mut main_pass, &self.arena, &pipes.xeno),
@@ -1363,8 +1556,8 @@ impl Renderer {
 
         let capture = match self.screenshot_request.take() {
             Some(path) if self.can_capture => {
-                let w = output.texture.width();
-                let h = output.texture.height();
+                let w = target.width();
+                let h = target.height();
                 let padded = (w * 4 + 255) & !255;
                 let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("screenshot_readback"),
@@ -1373,7 +1566,7 @@ impl Renderer {
                     mapped_at_creation: false,
                 });
                 encoder.copy_texture_to_buffer(
-                    output.texture.as_image_copy(),
+                    target.as_image_copy(),
                     wgpu::TexelCopyBufferInfo {
                         buffer: &buf,
                         layout: wgpu::TexelCopyBufferLayout {
@@ -1429,11 +1622,13 @@ impl Renderer {
             }
         }
 
-        output.present();
+        if let Some(frame) = output {
+            frame.present();
+        }
 
         Ok(RenderStats {
             draw_calls,
-            total_instances: main_instances + zombie_main_count + xeno_main_count + character_count,
+            total_instances: main_instances + zombie_main_count + xeno_main_count + beast_main_count + character_count,
             culled_instances: self.culled_count,
             triangles,
         })
@@ -1551,6 +1746,9 @@ fn draw_terrain_chunks(
 fn casts_shadow(mesh_idx: usize) -> bool {
     mesh_idx != MeshId::Terrain as usize
         && mesh_idx != MeshId::TerrainAlien as usize
+        && mesh_idx != MeshId::TerrainCity as usize
+        && mesh_idx != MeshId::TerrainWaste as usize
+        && mesh_idx != MeshId::StormCloud as usize
         && mesh_idx != MeshId::Tracer as usize
         && mesh_idx != MeshId::Particle as usize
         && mesh_idx != MeshId::GrassPatch as usize
@@ -1615,7 +1813,7 @@ fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
 
 async fn request_adapter_with_fallback(
     instance: &wgpu::Instance,
-    surface: &wgpu::Surface<'_>,
+    surface: Option<&wgpu::Surface<'_>>,
 ) -> wgpu::Adapter {
     let attempts = [
         (wgpu::PowerPreference::HighPerformance, false),
@@ -1627,7 +1825,7 @@ async fn request_adapter_with_fallback(
         if let Some(adapter) = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference,
-                compatible_surface: Some(surface),
+                compatible_surface: surface,
                 force_fallback_adapter,
             })
             .await
@@ -2030,6 +2228,31 @@ fn create_hud_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     })
 }
 
+fn configure_target(
+    surface: Option<&wgpu::Surface<'_>>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Option<wgpu::Texture> {
+    if let Some(surface) = surface {
+        surface.configure(device, config);
+        return None;
+    }
+    Some(device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sandbox_capture"),
+        size: wgpu::Extent3d {
+            width: config.width,
+            height: config.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: config.usage,
+        view_formats: &[],
+    }))
+}
+
 #[cfg(test)]
 mod shader_tests {
     use wgpu::naga;
@@ -2052,9 +2275,11 @@ mod shader_tests {
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
+            wgsl!("common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),

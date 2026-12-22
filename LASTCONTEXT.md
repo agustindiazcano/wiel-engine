@@ -2,6 +2,13 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Mapas NEON SQUARE y BLACKSTORM (rama claude/wizardly-newton-4x5vlr, base art/industrial-horror)
+- Motor: `MAT_GLOW` (vértices autoiluminados), `common.wgsl` con 12 luces puntuales con culling por frustum, bestias animadas en GPU (`anim_beast.wgsl`) (rango de `part_id` selecciona especie), perfil de suelo `City`.
+- NEON SQUARE: cruce de avenidas con plaza y gradas, torres con ventanas encendidas, carteles animados, 7 patrulleros y 3 ambulancias con sirenas (luz puntual + lámparas emisivas), barricadas y tráfico abandonado. Hostiles: zombies, raptores, rex y calamares terrestres que entran por las avenidas.
+- BLACKSTORM FRONT: trinchera, tanques ardiendo, cráteres y la ciudad de las máquinas al norte. `StormDirector` (`src/game/blackstorm.rs`) maneja la cinemática, el cielo (mezcla de preset despejado a tormenta + destello de rayo) y los carteles de estadio. Oleadas: androides (I), war frames (II), centinelas (III), caminantes (IV).
+- Validación: `cargo check`, `cargo test`, build release, capturas headless en llvmpipe (`sandbox/blackstorm_tour.txt`). Sin medición en GPU real.
+- Siguiente paso: `bench` de ambos mapas en hardware físico y revisión visual en ventana interactiva.
+
 ## Estado Actual
 - **Fase 4 de optimización** en `claude/youthful-franklin-dl61ap`, sobre el remodelado del PR #4 (sin PR propio). Diseño, resultados y constantes de ajuste en `docs/PERFORMANCE_ARCHITECTURE.md`. Triángulos por frame en TOASTER: EARTH 335k → 148k, LV-426 437k → 222k. **Falta medir FPS en la UHD 620.**
 - Dependencia nueva: `meshopt` compila C++, así que el build necesita un compilador de C++ (en Windows, las Build Tools de Visual Studio).
@@ -16,7 +23,7 @@
 - glTF vs `--procedural-models`, lavapipe, 1280x720, 60 extra hostiles, one run each: EARTH TOASTER 15.3 vs 17.9 FPS (379k vs 294k tris), LV-426 TOASTER 14.8 vs 18.1 FPS (468k vs 358k tris). PHOTOREAL render submit: 122 vs 109 ms and 120 vs 107 ms. **No real GPU measurement yet.**
 - Rendimiento previo al remodelado (Intel UHD 620, `--novsync`, 300 hostiles extra): EARTH TOASTER 148.9 FPS, EARTH PHOTOREAL 68.0, LV-426 TOASTER 137.8, LV-426 PHOTOREAL 65.9. Limitado por GPU; CPU ≈1.7–3.4 ms/frame.
 
-## Commits de esta sesión
+## Commits anteriores
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato

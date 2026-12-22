@@ -13,7 +13,9 @@ struct SceneUniform {
     flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
-    map_params: vec4<f32>,   // x = map id (0 Earth, 1 LV-426)
+    map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched)
+    light_count: vec4<f32>,  // x = active point lights
+    point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
 
 @group(0) @binding(0)
@@ -52,7 +54,11 @@ const MAT_ROCK: u32 = 12u;
 const MAT_CAMO: u32 = 13u;
 const MAT_CHITIN: u32 = 14u;
 const MAT_TWILL: u32 = 15u;
-const MAT_LAST: f32 = 17.0;
+// Self-lit: no texture layer, drawn through the emissive path.
+const MAT_GLOW: u32 = 18u;
+const MAT_LAST: f32 = 18.0;
+const GLOW_STRENGTH: f32 = 1.7;
+const MAX_POINT_LIGHTS: u32 = 12u;
 
 struct VertexInput {
     @location(0) pos: vec3<f32>,
@@ -182,7 +188,7 @@ fn surface_output(world: vec3<f32>, n: vec3<f32>, obj_pos: vec3<f32>, vert: Vert
 
     var out: VertexOutput;
     out.clip_pos = scene.view_proj * world4;
-    out.world_pos = vec4<f32>(world, fx);
+    out.world_pos = vec4<f32>(world, select(fx, GLOW_STRENGTH + abs(fx), mat_id == MAT_GLOW));
     out.world_normal = vec4<f32>(n, fog_factor(length(scene.camera_pos.xyz - world)));
     out.tint = vec4<f32>(vert.color.rgb * inst_tint, shadow.x);
     out.obj_pos = vec4<f32>(obj_pos, shadow.y);
@@ -202,4 +208,28 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}
+
+// Diffuse-only wrapped point lights with a smooth window falloff (zero contribution at radius).
+// The loop bound is uniform, so maps without lights (count = 0) pay a single compare.
+fn eval_point_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var acc = vec3<f32>(0.0);
+    let count = min(u32(scene.light_count.x), MAX_POINT_LIGHTS);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let pr = scene.point_lights[i * 2u];
+        let ci = scene.point_lights[i * 2u + 1u];
+        let to_l = pr.xyz - world_pos;
+        let d2 = dot(to_l, to_l);
+        let r2 = pr.w * pr.w;
+        if (d2 >= r2) {
+            continue;
+        }
+        let d = sqrt(d2);
+        let l = to_l / max(d, 1e-4);
+        let win = 1.0 - d2 / r2;
+        let atten = win * win / (1.0 + 10.0 * d2 / r2);
+        let wrap = clamp((dot(n, l) + 0.25) / 1.25, 0.0, 1.0);
+        acc = acc + ci.rgb * (ci.w * atten * wrap);
+    }
+    return acc;
 }

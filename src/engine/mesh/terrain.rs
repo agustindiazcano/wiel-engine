@@ -1,14 +1,46 @@
 //! Battlefield terrain: height function shared with gameplay, and the two painted ground meshes.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use glam::Vec3;
 
 use super::builder::*;
+use super::city;
 use crate::engine::types::*;
+
+/// Ground profile selected by the active map (read by every `terrain_height` caller).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GroundProfile {
+    Rolling = 0,
+    City = 1,
+}
+
+static GROUND_PROFILE: AtomicU8 = AtomicU8::new(GroundProfile::Rolling as u8);
+
+pub fn set_ground_profile(p: GroundProfile) {
+    GROUND_PROFILE.store(p as u8, Ordering::Relaxed);
+}
+
+/// City ground: streets at 0, raised sidewalks / lots and the plaza island at curb height.
+fn city_height(x: f32, z: f32) -> f32 {
+    let on_block = x.abs() > city::AVE_HALF && z.abs() > city::STREET_HALF;
+    let on_plaza = x.abs() < city::PLAZA_HALF_X && z > city::PLAZA_Z.0 && z < city::PLAZA_Z.1;
+    if on_block || on_plaza { city::CURB_H } else { 0.0 }
+}
+
+/// Ground height of the active map.
+pub fn terrain_height(x: f32, z: f32) -> f32 {
+    if GROUND_PROFILE.load(Ordering::Relaxed) == GroundProfile::City as u8 {
+        return city_height(x, z);
+    }
+    rolling_height(x, z)
+}
 
 /// Deterministic, smooth low-amplitude battlefield terrain height function.
 /// Nearly flat (`~0.0`) inside radius 16m around the origin so the central combat
 /// area feels crisp and clean, with gentle rolling berms/hills (up to ~1.6m) further out.
-pub fn terrain_height(x: f32, z: f32) -> f32 {
+fn rolling_height(x: f32, z: f32) -> f32 {
     let r2 = x * x + z * z;
     // The blend mask below is zero up to 15 m.
     if r2 <= 15.0 * 15.0 {
@@ -62,11 +94,11 @@ fn grid(mat: u8, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
         let z = -size * 0.5 + gz as f32 * step;
         for gx in 0..=n {
             let x = -size * 0.5 + gx as f32 * step;
-            let y = terrain_height(x, z);
+            let y = rolling_height(x, z);
             let normal = Vec3::new(
-                terrain_height(x - eps, z) - terrain_height(x + eps, z),
+                rolling_height(x - eps, z) - rolling_height(x + eps, z),
                 2.0 * eps,
-                terrain_height(x, z - eps) - terrain_height(x, z + eps),
+                rolling_height(x, z - eps) - rolling_height(x, z + eps),
             )
             .normalize();
             vertices.push(Vertex::pack_full([x, y, z], normal.to_array(), color(x, y, z, normal), 0, mat));
@@ -142,5 +174,25 @@ pub fn alien() -> MeshData {
         let pad = ((x.abs() - 5.1).powi(2) + (z + 17.0).powi(2)).sqrt();
         c = lerp_rgb(c, srgb(0.13, 0.12, 0.12), smooth(3.6, 0.8, pad + (n2 - 0.5) * 2.0) * 0.85);
         mul_rgb(c, (0.78 + 0.44 * n2) * (1.0 + y * 0.04))
+    })
+}
+
+/// BLACKSTORM: churned grey plain, burnt patches and tracks frozen in the mud.
+pub fn waste() -> MeshData {
+    let dust = srgb(0.40, 0.375, 0.34);
+    let clay = srgb(0.48, 0.44, 0.39);
+    let mud = srgb(0.27, 0.245, 0.22);
+    let burnt = srgb(0.13, 0.125, 0.12);
+    grid(MAT_TERRAIN, |x, y, z, _| {
+        let p = Vec3::new(x, 0.0, z);
+        let (a, b) = road_distance(x, z);
+        let n1 = fbm3(p * 0.13 + Vec3::splat(21.0), 4);
+        let n2 = fbm3(p * 0.7, 3);
+        let mut c = lerp_rgb(dust, clay, smooth(0.40, 0.65, n1));
+        c = lerp_rgb(c, burnt, smooth(0.50, 0.34, n1) * 0.8);
+        let edge = (n2 - 0.5) * 1.6;
+        c = lerp_rgb(c, mud, smooth(3.6, 2.0, a + edge).max(smooth(3.1, 1.8, b + edge)) * 0.7);
+        c = lerp_rgb(c, mud, smooth(0.02, -0.12, y) * 0.5);
+        mul_rgb(c, 0.78 + 0.44 * n2)
     })
 }

@@ -228,6 +228,15 @@ impl Effects {
         }
     }
 
+    /// Impact feedback: oil-and-sparks for machines, blood for organics.
+    pub fn spawn_hit(&mut self, pos: Vec3, dir_xz: Vec2, is_kill: bool, machine: bool) {
+        if machine {
+            self.spawn_sparks(pos, -dir_xz, if is_kill { 18 } else { 8 });
+        } else {
+            self.spawn_blood(pos, dir_xz, is_kill);
+        }
+    }
+
     pub fn spawn_sparks(&mut self, pos: Vec3, out_dir_xz: Vec2, count: usize) {
         let mut rng = rand::thread_rng();
         let base = Vec3::new(out_dir_xz.x, 0.45, out_dir_xz.y);

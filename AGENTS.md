@@ -23,7 +23,8 @@ src/
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # assets (glTF embebidos de assets/models), builder (loft, biseles, blobs, AO horneado), optimize (LOD por error y sombra, meshopt),
-│   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain
+│   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain,
+│   │                        #   city (NEON SQUARE y BLACKSTORM), beasts (dinosaurios, calamar, máquinas), flat (builder facetado)
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 │   ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── characters.rs        # Personajes texturados con skinning (assets/characters, BC1/BC3, 3 LODs)
@@ -33,7 +34,7 @@ src/
 │       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
 │       ├── vs_static.wgsl   # Vértices estáticos instanciados + sombra (viento en follaje)
 │       ├── character_vs.wgsl / fs_character_*.wgsl # Skinning y texturas de personajes; la luz es `shade` de fs_*.wgsl
-│       ├── creature_vs.wgsl # Vértices de criaturas; usa animate() de anim_zombie.wgsl / anim_xeno.wgsl
+│       ├── creature_vs.wgsl # Vértices de criaturas; usa animate() de anim_zombie / anim_xeno / anim_beast
 │       ├── fs_toaster.wgsl  # 1 fetch de textura + PCF 3x3 (early-out) + hemisférica + niebla + ACES
 │       ├── fs_photoreal.wgsl# PBR GGX + POM + PCF Poisson 25 (early-out)
 │       ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
@@ -41,8 +42,9 @@ src/
 │       └── hud.wgsl         # Overlays 2D en 1 draw call
 └── game/
     ├── mod.rs               # Orquestación de juego, controles y loop
-    ├── world.rs             # Mapas: EARTH OUTPOST y LV-426 ALIEN HIVE (props, colliders CSR)
+    ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE y BLACKSTORM (world/city.rs, world/blackstorm.rs)
     ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
+    ├── blackstorm.rs        # Operación Blackstorm: cinemática, tormenta, rayos y estadios de máquinas
     ├── console.rs           # Consola sandbox para agentes (scripts / stdin / capturas / bench)
     ├── allies.rs            # Escuadrón aliado IA + selección y órdenes RTS
     ├── weapons.rs / shop.rs / menu.rs
@@ -60,11 +62,13 @@ docs/
 El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con prefijo `[console]`.
 - `toaster_engine.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
 - `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
-- Órdenes clave: `map earth|lv426`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
+- Órdenes clave: `map earth|lv426|city|blackstorm`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
 - `models textured|procedural` alterna los soldados; `sandbox/characters_tour.txt` captura los texturados.
+- `--headless --script X` captura sin ventana; `lineup`, `cam hostile N` y `cam prop crate|spire|egg|tree N` encuadran modelos.
+- `sandbox/city_tour.txt` y `sandbox/blackstorm_tour.txt` recorren NEON SQUARE y BLACKSTORM.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
   (soldados, armas y puntos de interés), `sandbox/bench.txt` (rendimiento con 300 hostiles extra).
 - `stats` informa también `tris` (triángulos de los pases principal y de sombra).
@@ -73,7 +77,8 @@ El ejecutable acepta comandos entre frames. Toda respuesta sale por stdout con p
 
 ## Reglas para Modelos y Materiales
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
-- Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl`; `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
+- Pivotes: `mesh/zombie.rs` y `mesh/xeno.rs` deben coincidir con `anim_*.wgsl` (`mesh/beasts.rs` con `anim_beast.wgsl`); `mesh/soldier.rs` exporta las medidas que usa el IK de `game/soldier.rs`; las bocas de fuego coinciden con `WeaponKind::muzzle_local`.
+- `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por frame.
 - Una malla nueva recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambian los props del mundo, llamar a `invalidate_static_shadows`.
 - Marine, infected, stalker, barrel, crate, sandbags, brood pod and rock come from `assets/models/*.glb`. Edit them in

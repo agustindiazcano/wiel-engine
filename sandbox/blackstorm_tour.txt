@@ -1,0 +1,41 @@
+# OPERATION BLACKSTORM regression: cinematic beats, storm gameplay, machine evolution stages.
+fixeddt 0.0166
+god on
+map blackstorm
+wait 2
+screenshot sandbox/out/bs_01_clear_sky.png
+wait 5
+screenshot sandbox/out/bs_02_bombers.png
+wait 4.6
+screenshot sandbox/out/bs_03_strike.png
+wait 2.3
+screenshot sandbox/out/bs_04_severed.png
+wait 4
+screenshot sandbox/out/bs_05_column.png
+skip
+wait 1
+screenshot sandbox/out/bs_06_tactical.png
+cam pose 0 18 -26 0 0 18
+frames 2
+screenshot sandbox/out/bs_07_front.png
+freeze on
+lineup
+frames 2
+cam hostile 2
+frames 2
+screenshot sandbox/out/bs_08_android.png
+cam hostile 3
+frames 2
+screenshot sandbox/out/bs_09_juggernaut.png
+cam hostile 4
+frames 2
+screenshot sandbox/out/bs_10_sentinel.png
+cam hostile 5
+frames 2
+screenshot sandbox/out/bs_11_walker.png
+gfx photoreal
+cam pose 0 18 -26 0 0 18
+frames 3
+screenshot sandbox/out/bs_12_photoreal.png
+stats
+quit

@@ -82,7 +82,7 @@ impl PauseMenu {
                 MenuAction::None
             }
             3 => {
-                self.map_id = self.map_id.toggle();
+                self.map_id = self.map_id.next();
                 self.open = false;
                 MenuAction::ChangeMap(self.map_id)
             }
@@ -108,8 +108,10 @@ impl PauseMenu {
                 TimeOfDay::Night => "TIME OF DAY: NIGHT",
             },
             3 => match self.map_id {
-                MapId::EarthOutpost => "MAP: EARTH OUTPOST  (DEPLOY LV-426)",
-                MapId::AlienHive => "MAP: LV-426 ALIEN HIVE  (DEPLOY EARTH)",
+                MapId::EarthOutpost => "MAP: EARTH OUTPOST  (NEXT: LV-426)",
+                MapId::AlienHive => "MAP: LV-426 ALIEN HIVE  (NEXT: NEON SQUARE)",
+                MapId::NeonCity => "MAP: NEON SQUARE  (NEXT: BLACKSTORM)",
+                MapId::Blackstorm => "MAP: BLACKSTORM FRONT  (NEXT: EARTH)",
             },
             4 => "RESTART BATTLE",
             5 => "EXIT GAME",

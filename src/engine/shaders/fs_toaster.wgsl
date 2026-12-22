@@ -88,7 +88,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
 
     let ambient_strength = scene.sun_dir.w;
     let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, n.y * 0.5 + 0.5) * ambient_strength;
-    let dyn_light = eval_tactical_lights(world_pos, n);
+    let dyn_light = eval_tactical_lights(world_pos, n) + eval_point_lights(world_pos, n);
 
     let n_dot_v = max(dot(n, v), 0.0);
     let f2 = (1.0 - n_dot_v) * (1.0 - n_dot_v);

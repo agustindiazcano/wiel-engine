@@ -8,6 +8,11 @@ use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
 use crate::engine::types::{InstanceRaw, MapId, MeshId};
 
+mod blackstorm;
+mod city;
+
+pub use blackstorm::MACHINE_CITY_Z;
+
 #[derive(Clone, Debug)]
 pub struct StaticProp {
     pub mesh: MeshId,
@@ -18,6 +23,41 @@ pub struct StaticProp {
     pub radius: f32,
     pub collider: Option<Aabb>,
     pub blocks_bullets: bool,
+    /// Re-submitted every frame with an animated colour (neon signs); skipped by the static loop.
+    pub dynamic: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SirenKind {
+    Police,
+    Ambulance,
+}
+
+/// Flashing light bar on an emergency vehicle: two emissive lamps plus one point light.
+#[derive(Copy, Clone, Debug)]
+pub struct Siren {
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub kind: SirenKind,
+    pub phase: f32,
+}
+
+/// Animated neon sign: the prop colour blends between two hues.
+#[derive(Copy, Clone, Debug)]
+pub struct NeonSign {
+    pub prop: usize,
+    pub colors: [[f32; 3]; 2],
+    pub rate: f32,
+    pub phase: f32,
+}
+
+/// Static coloured point light (neon spill on the street).
+#[derive(Copy, Clone, Debug)]
+pub struct SpillLight {
+    pub pos: Vec3,
+    pub color: [f32; 3],
+    pub radius: f32,
+    pub intensity: f32,
 }
 
 pub struct World {
@@ -28,6 +68,11 @@ pub struct World {
     pub map_id: MapId,
     /// Per-map terrain albedo multiplier (keeps a single shared terrain mesh / VBO).
     pub terrain_tint: [f32; 4],
+    /// Map-specific hostile entry points (empty = ring around the arena).
+    pub spawn_points: Vec<Vec2>,
+    pub sirens: Vec<Siren>,
+    pub signs: Vec<NeonSign>,
+    pub spill_lights: Vec<SpillLight>,
     collider_grid: SpatialGrid,
 }
 
@@ -44,6 +89,8 @@ impl World {
         match map {
             MapId::EarthOutpost => Self::generate_earth(),
             MapId::AlienHive => Self::generate_alien_hive(),
+            MapId::NeonCity => city::generate(),
+            MapId::Blackstorm => blackstorm::generate(),
         }
     }
 
@@ -375,6 +422,7 @@ impl World {
                 radius: 9.5,
                 collider: Some(collider),
                 blocks_bullets: true,
+                dynamic: false,
             });
         }
 
@@ -552,6 +600,10 @@ impl World {
             arena_half_size,
             map_id,
             terrain_tint,
+            spawn_points: Vec::new(),
+            sirens: Vec::new(),
+            signs: Vec::new(),
+            spill_lights: Vec::new(),
             collider_grid,
         }
     }
@@ -597,12 +649,15 @@ impl World {
         closest_t
     }
 
-    /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed matrices.
-    pub fn render(&self, renderer: &mut Renderer) {
+    /// Submits terrain and all frustum-culled props to the instanced renderer using precomputed
+    /// matrices, then the animated neon signs, siren lamps and their point lights.
+    pub fn render(&self, renderer: &mut Renderer, time: f32) {
         let identity = InstanceRaw::new(glam::Mat4::IDENTITY, self.terrain_tint);
         let terrain = match self.map_id {
             MapId::EarthOutpost => MeshId::Terrain,
             MapId::AlienHive => MeshId::TerrainAlien,
+            MapId::NeonCity => MeshId::TerrainCity,
+            MapId::Blackstorm => MeshId::TerrainWaste,
         };
         renderer.submit_uncullable(terrain, identity);
 
@@ -611,7 +666,7 @@ impl World {
         let grass_dist = renderer.by_mode([34.0, 52.0]);
         for prop in &self.props {
             // The dropship is drawn by the landing cinematic (it may still be airborne).
-            if prop.mesh == MeshId::Dropship || prop.transform.scale == Vec3::ZERO {
+            if prop.dynamic || prop.mesh == MeshId::Dropship || prop.transform.scale == Vec3::ZERO {
                 continue;
             }
             let far = |d: f32| prop.center.distance_squared(eye) > d * d;
@@ -633,6 +688,46 @@ impl World {
             let mut inst = *g;
             inst.scale_local_y(k);
             renderer.submit_static(MeshId::GrassPatch, inst, c, 1.9);
+        }
+
+        for sign in &self.signs {
+            let prop = &self.props[sign.prop];
+            let w = ((time * sign.rate + sign.phase) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+            let k = w * w * (3.0 - 2.0 * w);
+            let [a, b] = sign.colors;
+            let inst = prop.instance.with_color([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, prop.color[3]]);
+            renderer.submit(prop.mesh, inst, prop.center, prop.radius);
+        }
+
+        for light in &self.spill_lights {
+            renderer.push_point_light(light.pos, light.radius, light.color, light.intensity);
+        }
+
+        for siren in &self.sirens {
+            let cycle = (time * 1.6 + siren.phase).fract();
+            // Double strobe per half cycle: left lamp in the first half, right lamp in the second.
+            let strobe = ((cycle * 2.0).fract() * 4.0).fract() < 0.55;
+            let left_on = cycle < 0.5 && strobe;
+            let right_on = cycle >= 0.5 && strobe;
+            let (lc, rc) = match siren.kind {
+                SirenKind::Police => ([1.0, 0.05, 0.04], [0.08, 0.25, 1.0]),
+                SirenKind::Ambulance => ([1.0, 0.06, 0.04], [1.0, 0.92, 0.85]),
+            };
+            for (side, on, c) in [(-1.0_f32, left_on, lc), (1.0, right_on, rc)] {
+                let p = siren.pos + siren.rot * Vec3::new(side * 0.38, 0.0, 0.0);
+                let m = glam::Mat4::from_scale_rotation_translation(Vec3::new(0.42, 0.16, 0.30), siren.rot, p);
+                let (k, a) = if on { (1.0, 3.6) } else { (0.25, 1.02) };
+                renderer.submit(
+                    MeshId::Box,
+                    InstanceRaw::new(m, [c[0] * k, c[1] * k, c[2] * k, a]),
+                    p,
+                    0.5,
+                );
+            }
+            if left_on || right_on {
+                let c = if left_on { lc } else { rc };
+                renderer.push_point_light(siren.pos + Vec3::Y * 0.6, 11.0, c, 3.2);
+            }
         }
     }
 }
@@ -698,6 +793,7 @@ fn push_prop(
         radius,
         collider,
         blocks_bullets,
+        dynamic: false,
     });
 }
 
@@ -717,6 +813,7 @@ fn push_visual(props: &mut Vec<StaticProp>, mesh: MeshId, pos: Vec3, rotation: Q
         radius: scale.max_element() * 0.9 + 0.3,
         collider: None,
         blocks_bullets: false,
+        dynamic: false,
     });
 }
 

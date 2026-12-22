@@ -4,7 +4,7 @@ use rand::Rng;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{MapId, ZombieInstanceRaw};
+use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
 use crate::game::world::World;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -14,6 +14,94 @@ pub enum ZombieKind {
     Runner,
     Brute,
     Warrior,
+    Raptor,
+    Rex,
+    Squid,
+    Android,
+    Juggernaut,
+    Sentinel,
+    Walker,
+}
+
+impl ZombieKind {
+    /// Rig drawn by the beast pipeline, if this kind is not a classic zombie / xenomorph.
+    pub fn beast_mesh(self) -> Option<MeshId> {
+        match self {
+            Self::Raptor => Some(MeshId::Raptor),
+            Self::Rex => Some(MeshId::Rex),
+            Self::Squid => Some(MeshId::Squid),
+            Self::Android => Some(MeshId::Android),
+            Self::Juggernaut => Some(MeshId::Juggernaut),
+            Self::Sentinel => Some(MeshId::Sentinel),
+            Self::Walker => Some(MeshId::Walker),
+            _ => None,
+        }
+    }
+
+    /// Machines spark instead of bleeding.
+    pub fn is_machine(self) -> bool {
+        matches!(self, Self::Android | Self::Juggernaut | Self::Sentinel | Self::Walker)
+    }
+
+    /// Large hostiles that shake the camera on death.
+    pub fn is_heavy(self) -> bool {
+        matches!(self, Self::Brute | Self::Rex | Self::Squid | Self::Juggernaut | Self::Walker)
+    }
+}
+
+/// Static per-kind tuning. The same kind can be a different species per map.
+struct Profile {
+    hp: f32,
+    speed: (f32, f32),
+    radius: f32,
+    damage: f32,
+    scale: (f32, f32),
+    /// Gait phase advance per metre travelled.
+    anim_rate: f32,
+    /// Seconds between melee hits.
+    cooldown: f32,
+    knockback: f32,
+    /// Health-bar anchor height above the ground (unscaled).
+    head_h: f32,
+}
+
+#[rustfmt::skip]
+fn profile(map: MapId, kind: ZombieKind) -> Profile {
+    use ZombieKind::*;
+    let (hp, speed, radius, damage, scale, head_h) = match (map, kind) {
+        // LV-426: drone, bipedal warrior, quadruped runner, praetorian
+        (MapId::AlienHive, Shambler) => (55.0, (2.60, 3.20), 0.48, 11.0, (0.96, 1.08), 1.92),
+        (MapId::AlienHive, Warrior) => (92.0, (3.10, 3.70), 0.56, 15.0, (1.14, 1.22), 2.15),
+        (MapId::AlienHive, Runner) => (44.0, (5.05, 5.75), 0.46, 10.0, (0.92, 1.04), 1.18),
+        (MapId::AlienHive, Brute) => (245.0, (2.10, 2.65), 0.85, 28.0, (1.58, 1.72), 2.75),
+        (_, Shambler) => (55.0, (2.25, 2.85), 0.48, 11.0, (0.96, 1.08), 1.88),
+        (_, Warrior) => (85.0, (2.85, 3.35), 0.54, 14.0, (1.12, 1.20), 2.08),
+        (_, Runner) => (36.0, (4.35, 5.15), 0.42, 8.5, (0.88, 0.98), 1.72),
+        (_, Brute) => (175.0, (1.75, 2.20), 0.76, 22.0, (1.38, 1.52), 2.45),
+        // NEON SQUARE beasts
+        (_, Raptor) => (48.0, (5.6, 6.4), 0.50, 12.0, (0.95, 1.10), 1.65),
+        (_, Rex) => (420.0, (2.6, 3.1), 1.25, 34.0, (2.20, 2.45), 3.70),
+        (_, Squid) => (140.0, (2.0, 2.5), 1.00, 18.0, (1.20, 1.40), 3.10),
+        // BLACKSTORM machine evolution
+        (_, Android) => (60.0, (2.6, 3.0), 0.46, 12.0, (1.00, 1.06), 1.95),
+        (_, Juggernaut) => (230.0, (1.9, 2.3), 0.80, 26.0, (1.32, 1.42), 2.60),
+        (_, Sentinel) => (70.0, (5.0, 5.8), 0.60, 14.0, (1.00, 1.10), 2.40),
+        (_, Walker) => (900.0, (1.7, 2.0), 2.40, 45.0, (1.00, 1.10), 4.20),
+    };
+    let (anim_rate, cooldown, knockback) = match kind {
+        Runner => (3.0, 0.65, 5.2),
+        Warrior => (2.45, 0.78, 3.0),
+        Brute => (1.55, 1.15, 1.8),
+        Shambler => (2.15, 0.90, 3.8),
+        Raptor => (2.6, 0.60, 4.0),
+        Rex => (1.1, 1.40, 0.6),
+        Squid => (1.8, 0.95, 1.5),
+        Android => (2.3, 0.85, 3.0),
+        Juggernaut => (1.7, 1.20, 1.0),
+        Sentinel => (1.6, 0.70, 4.5),
+        Walker => (0.75, 1.60, 0.2),
+    };
+    Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
 }
 
 pub struct BulletHit {
@@ -199,16 +287,7 @@ impl ZombieManager {
             }
             let x = self.pos_x[i];
             let z = self.pos_z[i];
-            let h = match (self.map_id, self.kind[i]) {
-                (MapId::AlienHive, ZombieKind::Brute) => 2.75,
-                (MapId::AlienHive, ZombieKind::Warrior) => 2.15,
-                (MapId::AlienHive, ZombieKind::Runner) => 1.18,
-                (MapId::AlienHive, ZombieKind::Shambler) => 1.92,
-                (MapId::EarthOutpost, ZombieKind::Brute) => 2.45,
-                (MapId::EarthOutpost, ZombieKind::Warrior) => 2.08,
-                (MapId::EarthOutpost, ZombieKind::Runner) => 1.72,
-                (MapId::EarthOutpost, ZombieKind::Shambler) => 1.88,
-            };
+            let h = profile(self.map_id, self.kind[i]).head_h;
             let head_pos = Vec3::new(x, terrain_height(x, z) + h, z);
             let hp_ratio = (hp / max_hp.max(0.001)).clamp(0.0, 1.0);
             f(head_pos, hp_ratio);
@@ -244,14 +323,45 @@ impl ZombieManager {
         }
     }
 
+    /// Frame a live hostile in its own forward/right basis, even on sloping terrain.
+    pub fn portrait(&self, index: usize) -> Option<(Vec3, Vec3)> {
+        let i = self.death_timer.iter().enumerate().filter(|(_, t)| **t < 0.0).nth(index)?.0;
+        let (x, z) = (self.pos_x[i], self.pos_z[i]);
+        let (sin, cos) = self.yaw[i].sin_cos();
+        let fwd = Vec3::new(sin, 0.0, cos);
+        let right = Vec3::new(cos, 0.0, -sin);
+        let scale = self.scale[i];
+        let runner = self.map_id == MapId::AlienHive && self.kind[i] == ZombieKind::Runner;
+        let beast = self.kind[i].beast_mesh().is_some();
+        let head = profile(self.map_id, self.kind[i]).head_h;
+        let height = if runner { 0.61 } else if beast { head * 0.55 } else { 1.04 };
+        let reach = if beast { (head / 1.9).max(1.0) } else { 1.0 };
+        let target = Vec3::new(x, terrain_height(x, z) + height * scale, z);
+        Some((target + (fwd * 2.05 + right * 1.16 + Vec3::Y * 0.38) * scale * reach, target))
+    }
+
     fn spawn_one(&mut self, world: &World, player_pos: Vec2) {
         let mut rng = rand::thread_rng();
-        let angle = rng.gen_range(0.0..std::f32::consts::TAU);
-        let dist = rng.gen_range(40.0..48.5);
-        let mut pos = Vec2::new(angle.cos() * dist, angle.sin() * dist);
+        let mut pos = if world.spawn_points.is_empty() {
+            let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+            let dist = rng.gen_range(40.0..48.5);
+            Vec2::new(angle.cos() * dist, angle.sin() * dist)
+        } else {
+            // Prefer entry points away from the player, jittered across the street width.
+            let n = world.spawn_points.len();
+            let mut best = world.spawn_points[rng.gen_range(0..n)];
+            for _ in 0..2 {
+                let cand = world.spawn_points[rng.gen_range(0..n)];
+                if (cand - player_pos).length_squared() > (best - player_pos).length_squared() {
+                    best = cand;
+                }
+            }
+            let lateral = Vec2::new(best.y, best.x).normalize_or(Vec2::X);
+            best + lateral * rng.gen_range(-6.0..6.0) - best.normalize_or(Vec2::Y) * rng.gen_range(0.0..4.0)
+        };
 
         // Make sure we never pop directly on top of the player if they camp the edge.
-        if (pos - player_pos).length() < 20.0 {
+        if world.spawn_points.is_empty() && (pos - player_pos).length() < 20.0 {
             let away = (pos - player_pos).normalize_or(Vec2::X);
             pos = player_pos + away * 32.0;
         }
@@ -299,6 +409,47 @@ impl ZombieManager {
                     }
                 }
             },
+            MapId::Blackstorm => {
+                // The machines evolve: humanoids, war frames, hunter-seekers, siege walkers.
+                let w = self.wave as f32;
+                let (walker, sentinel, jugg) = match self.wave {
+                    1 => (0.0, 0.0, 0.0),
+                    2 => (0.0, 0.0, 0.25),
+                    3 => (0.0, 0.45, 0.25),
+                    4 => (0.08, 0.55, 0.25),
+                    _ => ((0.12 + (w - 5.0) * 0.02).min(0.18), 0.58, 0.22),
+                };
+                let roll: f32 = rng.gen();
+                if roll < walker {
+                    ZombieKind::Walker
+                } else if roll < walker + sentinel {
+                    ZombieKind::Sentinel
+                } else if roll < walker + sentinel + jugg {
+                    ZombieKind::Juggernaut
+                } else {
+                    ZombieKind::Android
+                }
+            }
+            MapId::NeonCity => {
+                // Zombies first, then raptor packs, land squids and finally the rex.
+                let w = self.wave as f32;
+                let rex = if self.wave >= 4 { (0.06 + (w - 4.0) * 0.02).min(0.14) } else { 0.0 };
+                let squid = if self.wave >= 3 { (0.12 + (w - 3.0) * 0.02).min(0.2) } else { 0.0 };
+                let raptor = if self.wave >= 2 { (0.22 + (w - 2.0) * 0.02).min(0.3) } else { 0.0 };
+                let runner = 0.28;
+                let roll: f32 = rng.gen();
+                if roll < rex {
+                    ZombieKind::Rex
+                } else if roll < rex + squid {
+                    ZombieKind::Squid
+                } else if roll < rex + squid + raptor {
+                    ZombieKind::Raptor
+                } else if roll < rex + squid + raptor + runner {
+                    ZombieKind::Runner
+                } else {
+                    ZombieKind::Shambler
+                }
+            }
             MapId::EarthOutpost => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
@@ -333,69 +484,39 @@ impl ZombieManager {
             },
         };
 
-        let hp_scale = 1.0 + (self.wave.saturating_sub(1) as f32) * 0.08;
-        let (hp, speed, radius, damage, scale) = match (self.map_id, kind) {
-            (MapId::AlienHive, ZombieKind::Shambler) => (
-                // Drone (normal black)
-                55.0 * hp_scale,
-                rng.gen_range(2.60..3.20),
-                0.48,
-                11.0,
-                rng.gen_range(0.96..1.08),
-            ),
-            (MapId::AlienHive, ZombieKind::Warrior) => (
-                // Bipedal Black Warrior
-                92.0 * hp_scale,
-                rng.gen_range(3.10..3.70),
-                0.56,
-                15.0,
-                rng.gen_range(1.14..1.22),
-            ),
-            (MapId::AlienHive, ZombieKind::Runner) => (
-                // 4-legged Quadruped Runner (~5.4 m/s)
-                44.0 * hp_scale,
-                rng.gen_range(5.05..5.75),
-                0.46,
-                10.0,
-                rng.gen_range(0.92..1.04),
-            ),
-            (MapId::AlienHive, ZombieKind::Brute) => (
-                // Praetorian royal guard (giant, huge HP)
-                245.0 * hp_scale,
-                rng.gen_range(2.10..2.65),
-                0.85,
-                28.0,
-                rng.gen_range(1.58..1.72),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Shambler) => (
-                55.0 * hp_scale,
-                rng.gen_range(2.25..2.85),
-                0.48,
-                11.0,
-                rng.gen_range(0.96..1.08),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Warrior) => (
-                85.0 * hp_scale,
-                rng.gen_range(2.85..3.35),
-                0.54,
-                14.0,
-                rng.gen_range(1.12..1.20),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Runner) => (
-                36.0 * hp_scale,
-                rng.gen_range(4.35..5.15),
-                0.42,
-                8.5,
-                rng.gen_range(0.88..0.98),
-            ),
-            (MapId::EarthOutpost, ZombieKind::Brute) => (
-                175.0 * hp_scale,
-                rng.gen_range(1.75..2.20),
-                0.76,
-                22.0,
-                rng.gen_range(1.38..1.52),
-            ),
+        self.spawn_kind(pos, player_pos, kind, &mut rng);
+    }
+
+    /// Sandbox lineup on the open approach to the player. Use the normal instance path.
+    pub fn lineup(&mut self, player: Vec2) {
+        use rand::{SeedableRng, rngs::StdRng};
+        let mut rng = StdRng::seed_from_u64(426);
+        let kinds: &[ZombieKind] = match self.map_id {
+            MapId::NeonCity => &[ZombieKind::Shambler, ZombieKind::Raptor, ZombieKind::Squid, ZombieKind::Rex],
+            MapId::Blackstorm => &[ZombieKind::Android, ZombieKind::Juggernaut, ZombieKind::Sentinel, ZombieKind::Walker],
+            _ => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior],
         };
+        let spacing = match self.map_id {
+            MapId::NeonCity => 5.0,
+            MapId::Blackstorm => 6.0,
+            _ => 3.0,
+        };
+        for (i, &kind) in kinds.iter().enumerate() {
+            let pos = player + Vec2::new((i as f32 - 1.5) * spacing, 6.0);
+            self.spawn_kind(pos, player, kind, &mut rng);
+        }
+    }
+
+    fn spawn_kind(&mut self, pos: Vec2, player_pos: Vec2, kind: ZombieKind, rng: &mut impl Rng) {
+        let hp_scale = 1.0 + (self.wave.saturating_sub(1) as f32) * 0.08;
+        let pr = profile(self.map_id, kind);
+        let (hp, speed, radius, damage, scale) = (
+            pr.hp * hp_scale,
+            rng.gen_range(pr.speed.0..pr.speed.1),
+            pr.radius,
+            pr.damage,
+            rng.gen_range(pr.scale.0..pr.scale.1),
+        );
 
         let to_player = (player_pos - pos).normalize_or(Vec2::Y);
         self.pos_x.push(pos.x);
@@ -554,12 +675,8 @@ impl ZombieManager {
             self.pos_z[i] = new_pos.y;
 
             let move_speed = clamped_vel.length();
-            let anim_rate = match kind {
-                ZombieKind::Runner => 3.0,
-                ZombieKind::Warrior => 2.45,
-                ZombieKind::Brute => 1.55,
-                ZombieKind::Shambler => 2.15,
-            };
+            let pr = profile(self.map_id, kind);
+            let anim_rate = pr.anim_rate;
             self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
             let face_dir = if player_alive && dist_to_player < 5.0 {
@@ -578,12 +695,7 @@ impl ZombieManager {
                 && self.attack_cooldown[i] <= 0.0
             {
                 total_player_damage += damage;
-                self.attack_cooldown[i] = match kind {
-                    ZombieKind::Runner => 0.65,
-                    ZombieKind::Warrior => 0.78,
-                    ZombieKind::Brute => 1.15,
-                    ZombieKind::Shambler => 0.90,
-                };
+                self.attack_cooldown[i] = pr.cooldown;
             }
         }
 
@@ -657,12 +769,7 @@ impl ZombieManager {
         self.hp[idx] -= damage;
         self.hit_flash[idx] = 1.0;
 
-        let kb = match kind {
-            ZombieKind::Brute => 1.8,
-            ZombieKind::Warrior => 3.0,
-            ZombieKind::Runner => 5.2,
-            ZombieKind::Shambler => 3.8,
-        };
+        let kb = profile(self.map_id, kind).knockback;
         self.vel_x[idx] += knockback_dir.x * kb;
         self.vel_z[idx] += knockback_dir.y * kb;
 
@@ -771,13 +878,37 @@ impl ZombieManager {
             let cull_center = Vec3::new(px, base_y + 0.9 * scale, pz);
             let cull_radius = 1.45 * scale;
 
-            if is_alien {
+            if let Some(mesh) = self.kind[i].beast_mesh() {
+                let mul = self.tint_var[i] * fade * 255.0;
+                let tint = |c: f32| (c * mul).clamp(0.0, 255.0).round() as u8;
+                let (r, g, b) = match self.kind[i] {
+                    ZombieKind::Raptor => (0.98, 0.94, 0.86),
+                    ZombieKind::Rex => (0.92, 0.94, 0.88),
+                    ZombieKind::Android | ZombieKind::Juggernaut => (0.95, 0.96, 1.0),
+                    ZombieKind::Sentinel | ZombieKind::Walker => (0.90, 0.92, 0.96),
+                    _ => (0.96, 0.90, 0.94),
+                };
+                let reach = match self.kind[i] {
+                    ZombieKind::Walker => 3.6,
+                    ZombieKind::Sentinel => 2.6,
+                    ZombieKind::Rex => 2.8,
+                    ZombieKind::Squid => 2.2,
+                    _ => 2.0,
+                };
+                let inst = ZombieInstanceRaw {
+                    pos_scale: [px, base_y, pz, scale],
+                    anim_params: [self.yaw[i], self.walk_phase[i], death_t],
+                    color: [tint(r), tint(g), tint(b), flash],
+                };
+                renderer.submit_beast(mesh, inst, cull_center, cull_radius * reach);
+            } else if is_alien {
                 let kind = self.kind[i];
                 let (base_r, base_g, base_b) = match kind {
                     ZombieKind::Shambler => (18.0_f32, 22.0_f32, 26.0_f32), // Drone: glossy pitch-black
                     ZombieKind::Warrior => (24.0_f32, 28.0_f32, 36.0_f32),  // Bipedal Black Warrior
                     ZombieKind::Runner => (38.0_f32, 30.0_f32, 26.0_f32),   // 4-legged Quadruped Runner
                     ZombieKind::Brute => (28.0_f32, 20.0_f32, 42.0_f32),    // Praetorian royal guard
+                    _ => (24.0_f32, 24.0_f32, 24.0_f32),
                 };
                 let mul = self.tint_var[i] * fade;
                 let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;
@@ -802,6 +933,7 @@ impl ZombieManager {
                     ZombieKind::Warrior => (0.62_f32, 0.70_f32, 0.80_f32),
                     ZombieKind::Runner => (0.95_f32, 0.66_f32, 0.58_f32),
                     ZombieKind::Brute => (0.66_f32, 0.54_f32, 0.66_f32),
+                    _ => (0.80_f32, 0.80_f32, 0.80_f32),
                 };
                 let mul = self.tint_var[i] * fade * 255.0;
                 let r = (base_r * mul).clamp(0.0, 255.0).round() as u8;

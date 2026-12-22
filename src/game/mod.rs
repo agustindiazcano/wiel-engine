@@ -1,4 +1,5 @@
 pub mod allies;
+pub mod blackstorm;
 pub mod cinematic;
 pub mod console;
 pub mod effects;
@@ -21,6 +22,7 @@ use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::font::{draw_text_centered};
 use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
+use crate::game::blackstorm::StormDirector;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
 use crate::game::allies::{AllyManager, AllyShot};
 use crate::game::effects::Effects;
@@ -51,6 +53,8 @@ pub struct Game {
     screen_w: f32,
     screen_h: f32,
     pub cinematic: DropshipCinematic,
+    /// OPERATION BLACKSTORM opening, storm ceiling and lightning.
+    pub storm: StormDirector,
     /// Debug console: player ignores incoming damage.
     pub god_mode: bool,
     /// Sandbox captures without HUD.
@@ -93,6 +97,7 @@ impl Game {
             screen_w: width.max(1.0),
             screen_h: height.max(1.0),
             cinematic: DropshipCinematic::new(),
+            storm: StormDirector::new(),
             god_mode: false,
             hide_hud: false,
             pending_skip: false,
@@ -113,7 +118,12 @@ impl Game {
 
     /// Requests the active cinematic to jump to its end on the next update.
     pub fn skip_cinematic(&mut self) {
-        self.pending_skip = self.cinematic.active;
+        self.pending_skip = self.cinematic_active();
+    }
+
+    /// Any scripted sequence (dropship insertion or Operation Blackstorm) is playing.
+    pub fn cinematic_active(&self) -> bool {
+        self.cinematic.active || self.storm.active
     }
 
     pub fn map_id(&self) -> MapId {
@@ -122,6 +132,14 @@ impl Game {
 
     /// Rebuilds the battlefield for `map` and (on LV-426) plays the dropship insertion.
     pub fn switch_map(&mut self, map: MapId) {
+        crate::engine::mesh::set_ground_profile(match map {
+            MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
+            _ => crate::engine::mesh::GroundProfile::Rolling,
+        });
+        if map == MapId::NeonCity {
+            // The square is built for the night: neon, sirens and lit windows.
+            self.menu.time_of_day = TimeOfDay::Night;
+        }
         self.world = World::generate(map);
         self.zombies.set_map(map);
         self.menu.map_id = map;
@@ -131,6 +149,9 @@ impl Game {
             self.allies.reset();
             self.player.position = DropshipCinematic::ramp_foot() + Vec2::new(0.0, 1.5);
             self.cinematic.start();
+        }
+        if map == MapId::Blackstorm {
+            self.storm.start();
         }
     }
 
@@ -157,6 +178,7 @@ impl Game {
         self.effects.reset();
         self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
         self.cinematic.settle();
+        self.storm.settle(self.world.map_id == MapId::Blackstorm);
         self.camera.cinematic = None;
         self.select_drag_start = None;
         self.order_marker_timer = 0.0;
@@ -183,6 +205,13 @@ impl Game {
             ZombieKind::Runner => (22, 18),
             ZombieKind::Warrior => (32, 26),
             ZombieKind::Brute => (65, 55),
+            ZombieKind::Raptor => (28, 22),
+            ZombieKind::Squid => (60, 48),
+            ZombieKind::Rex => (140, 110),
+            ZombieKind::Android => (18, 14),
+            ZombieKind::Juggernaut => (70, 55),
+            ZombieKind::Sentinel => (30, 24),
+            ZombieKind::Walker => (260, 200),
         }
     }
 
@@ -273,6 +302,21 @@ impl Game {
                 }
                 ShopAction::None => {}
             }
+            self.input.end_frame();
+            return;
+        }
+
+        // Operation Blackstorm opening (SPACE / ENTER skips)
+        if self.storm.active {
+            let skip = self.input.is_key_just_pressed(KeyCode::Space)
+                || self.input.is_key_just_pressed(KeyCode::Enter)
+                || std::mem::take(&mut self.pending_skip);
+            self.elapsed += dt;
+            if self.storm.update(dt, skip, self.player.position, &mut self.camera) {
+                self.camera.target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
+            }
+            self.effects.update(dt);
+            self.camera.update(dt);
             self.input.end_frame();
             return;
         }
@@ -411,7 +455,7 @@ impl Game {
                     any_hit = true;
                     let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
                     let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
-                    self.effects.spawn_blood(hit_world, shot.dir_xz, hit.killed);
+                    self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
                     if hit.killed {
                         any_kill = true;
                         let (g, xp) = Self::kill_reward(hit.kind);
@@ -436,13 +480,13 @@ impl Game {
                     let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
                     let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
                     self.effects.spawn_tracer(shot.muzzle_world, hit_world, true);
-                    self.effects.spawn_blood(hit_world, shot.dir_xz, hit.killed);
+                    self.effects.spawn_hit(hit_world, shot.dir_xz, hit.killed, hit.kind.is_machine());
                     self.effects.trigger_hit_marker(hit.killed);
 
                     if hit.killed {
                         let (g, xp) = Self::kill_reward(hit.kind);
                         self.player.add_reward(g, xp);
-                        let shake = if hit.kind == ZombieKind::Brute {
+                        let shake = if hit.kind.is_heavy() {
                             0.42
                         } else {
                             0.16
@@ -489,7 +533,7 @@ impl Game {
                 let hit_y = terrain_height(hit.pos_xz.x, hit.pos_xz.y) + 1.05;
                 let hit_world = Vec3::new(hit.pos_xz.x, hit_y, hit.pos_xz.y);
                 self.effects.spawn_tracer(ashot.muzzle_world, hit_world, true);
-                self.effects.spawn_blood(hit_world, ashot.dir_xz, hit.killed);
+                self.effects.spawn_hit(hit_world, ashot.dir_xz, hit.killed, hit.kind.is_machine());
                 if hit.killed {
                     let (g, xp) = Self::kill_reward(hit.kind);
                     self.player.add_reward(g, xp);
@@ -528,6 +572,8 @@ impl Game {
             self.last_wave = self.zombies.wave;
             self.player.add_reward(100, 50);
         }
+        self.storm.on_wave(self.zombies.wave);
+        self.storm.update(dt, false, self.player.position, &mut self.camera);
 
         // Particles & tracers physics
         self.effects.update(dt);
@@ -562,6 +608,8 @@ impl Game {
         if std::mem::take(&mut self.world_changed) {
             renderer.invalidate_static_shadows();
         }
+        renderer.storm = self.storm.storm;
+        renderer.lightning = self.storm.flash;
         renderer.begin_frame(
             eye,
             target,
@@ -575,10 +623,11 @@ impl Game {
             flash_dir,
             muzzle_intensity,
         );
-        self.world.render(renderer);
+        self.world.render(renderer, self.elapsed);
         if self.world.map_id == MapId::AlienHive {
             self.cinematic.render(renderer);
         }
+        self.storm.render(renderer);
         self.zombies.render(renderer);
         self.allies.render(renderer);
         if self.cinematic.marines_visible() {
@@ -596,7 +645,7 @@ impl Game {
                 self.input.mouse_pos,
                 self.screen_w,
                 self.screen_h,
-                self.menu.open || self.shop.open || self.cinematic.active,
+                self.menu.open || self.shop.open || self.cinematic_active(),
             );
             self.render_rts_hud(renderer);
         }
@@ -737,8 +786,22 @@ impl Game {
             draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * a]);
             return;
         }
+        let lb = self.storm.letterbox();
+        if lb > 0.0 {
+            let h = 0.11 * lb;
+            renderer.submit_hud_rect(0.0, 0.0, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            renderer.submit_hud_rect(0.0, 1.0 - h, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            let a = lb.min(1.0);
+            draw_text_centered(renderer, self.storm.caption(), 0.5, 1.0 - h + 0.03, 0.0105, 0.026, [0.95, 0.42, 0.30, a]);
+            draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * a]);
+            return;
+        }
         if self.menu.open || self.shop.open {
             return;
+        }
+        if let Some((text, a)) = self.storm.banner() {
+            draw_text_centered(renderer, "THE MACHINES ADAPT", 0.5, 0.16, 0.0075, 0.019, [0.90, 0.88, 0.84, 0.85 * a]);
+            draw_text_centered(renderer, text, 0.5, 0.20, 0.012, 0.03, [1.0, 0.30, 0.18, a]);
         }
 
         // Box selection rectangle

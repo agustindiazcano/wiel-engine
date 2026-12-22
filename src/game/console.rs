@@ -14,18 +14,20 @@ use std::sync::mpsc::{channel, Receiver};
 use glam::{Vec2, Vec3};
 
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, MapId, RenderStats, TimeOfDay};
 use crate::game::soldier::Outfit;
+use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
 use crate::game::weapons::WeaponKind;
 use crate::game::Game;
 
 pub const HELP: &str = "\
 commands (one per line, '#' comments):
   help                         this list
-  map earth|lv426              switch map (lv426 plays the dropship cinematic)
+  map earth|lv426|city|blackstorm  switch map (lv426/blackstorm play a cinematic)
   gfx toaster|photoreal        graphics mode
   tod day|sunset|night         time of day
   cam tactical|fps             camera mode
+  cam prop crate|spire|egg|tree N   frame map prop N (zero-based)
+  cam hostile N                frame live hostile N (zero-based)
   cam pose EX EY EZ TX TY TZ   lock camera at eye E looking at T
   cam lens FOV_DEG NEAR        field of view and near plane (default 45 0.5)
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
@@ -49,6 +51,7 @@ commands (one per line, '#' comments):
   inspect on|off               show only the active weapon, 1.4 m above the player position
   yaw RADIANS                  turn the player (use with freeze on)
   allies N                     hire N allied soldiers next to the player
+  lineup                       spawn four seeded hostile variants near player
   spawn N                      spawn N hostiles at the arena edge
   select all|none | order X Z | follow   RTS squad commands
   menu open|close | restart | quit";
@@ -78,7 +81,7 @@ impl DebugConsole {
         let mut queue = VecDeque::new();
         let mut enabled = false;
         let mut stdin_rx = None;
-        let mut exit_when_done = false;
+        let mut exit_when_done = args.iter().any(|a| a == "--headless");
 
         let mut i = 1;
         while i < args.len() {
@@ -218,6 +221,7 @@ impl DebugConsole {
         if self.queue.is_empty()
             && self.wait_time <= 0.0
             && self.wait_frames == 0
+            && renderer.screenshot_request.is_none()
             && self.exit_when_done
             && self.stdin_rx.is_none()
         {
@@ -243,7 +247,9 @@ impl DebugConsole {
             "map" => match parts.get(1).copied() {
                 Some("earth") => game.switch_map(MapId::EarthOutpost),
                 Some("lv426" | "alien" | "hive") => game.switch_map(MapId::AlienHive),
-                _ => println!("[console] usage: map earth|lv426"),
+                Some("city" | "neon") => game.switch_map(MapId::NeonCity),
+                Some("blackstorm" | "storm" | "matrix") => game.switch_map(MapId::Blackstorm),
+                _ => println!("[console] usage: map earth|lv426|city|blackstorm"),
             },
             "gfx" => match parts.get(1).copied() {
                 Some("toaster") => game.menu.graphics_mode = GraphicsMode::Toaster,
@@ -265,6 +271,31 @@ impl DebugConsole {
                 Some("fps") => {
                     if !game.camera.is_fps() {
                         game.camera.toggle_mode(game.player.eye_world_pos(), game.player.yaw);
+                    }
+                }
+                Some("prop") => {
+                    let kind = match parts.get(2).copied() {
+                        Some("crate") => MeshId::Crate,
+                        Some("spire") => MeshId::AlienHiveSpire,
+                        Some("egg") => MeshId::AlienEgg,
+                        Some("tree") => MeshId::Tree,
+                        _ => {
+                            println!("[console] unknown prop");
+                            return false;
+                        }
+                    };
+                    let index = parts.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if let Some(p) = game.world.props.iter().filter(|p| p.mesh == kind).nth(index) {
+                        let eye = p.center + Vec3::new(0.87, 0.40, 1.43) * p.radius;
+                        game.camera.cinematic = Some((eye, p.center));
+                    } else {
+                        println!("[console] no such prop");
+                    }
+                }
+                Some("hostile") => {
+                    match parts.get(2).and_then(|v| v.parse().ok()).and_then(|i| game.zombies.portrait(i)) {
+                        Some(pose) => game.camera.cinematic = Some(pose),
+                        None => println!("[console] no such hostile"),
                     }
                 }
                 Some("pose") => match (num(2), num(3), num(4), num(5), num(6), num(7)) {
@@ -328,7 +359,7 @@ impl DebugConsole {
                     p.y,
                     game.player.hp,
                     game.player.gold,
-                    game.cinematic.active,
+                    game.cinematic_active(),
                     self.frozen
                 );
             }
@@ -377,6 +408,7 @@ impl DebugConsole {
                     game.allies.spawn_near(game.player.position, &game.world);
                 }
             }
+            "lineup" => game.zombies.lineup(game.player.position),
             "spawn" => {
                 let n = num(1).unwrap_or(5.0) as u32;
                 game.zombies.debug_spawn(n, &game.world, game.player.position);

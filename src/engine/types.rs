@@ -70,13 +70,18 @@ pub enum MapId {
     #[default]
     EarthOutpost = 0,
     AlienHive = 1,
+    NeonCity = 2,
+    Blackstorm = 3,
 }
 
 impl MapId {
-    pub fn toggle(self) -> Self {
+    /// Cycles through all maps (Escape menu MAP entry).
+    pub fn next(self) -> Self {
         match self {
             Self::EarthOutpost => Self::AlienHive,
-            Self::AlienHive => Self::EarthOutpost,
+            Self::AlienHive => Self::NeonCity,
+            Self::NeonCity => Self::Blackstorm,
+            Self::Blackstorm => Self::EarthOutpost,
         }
     }
 
@@ -84,6 +89,8 @@ impl MapId {
         match self {
             Self::EarthOutpost => "EARTH OUTPOST",
             Self::AlienHive => "LV-426 ALIEN HIVE",
+            Self::NeonCity => "NEON SQUARE",
+            Self::Blackstorm => "BLACKSTORM FRONT",
         }
     }
 }
@@ -112,12 +119,18 @@ pub const MAT_CAMO: u8 = 13;
 pub const MAT_CHITIN: u8 = 14;
 /// Fine uniform twill: one thread per millimeter.
 pub const MAT_TWILL: u8 = 15;
-/// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
 /// Weapon polymer: fine molded grain with handling sheen.
 pub const MAT_MOLDED: u8 = 16;
 /// Black anodized metal: matte micro-blast finish.
 pub const MAT_ANODIZED: u8 = 17;
+/// Texture array layers (material id == layer index). Keep in sync with `common.wgsl`.
 pub const MAT_COUNT: usize = 18;
+/// Self-lit surface (neon, lit windows, lamp heads, machine eyes): takes the emissive path and
+/// blooms in PHOTOREAL. It has no texture layer.
+pub const MAT_GLOW: u8 = MAT_COUNT as u8;
+
+/// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
+pub const MAX_POINT_LIGHTS: usize = 12;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -212,6 +225,13 @@ impl InstanceRaw {
         }
     }
 
+    /// The same placement with another tint.
+    #[inline]
+    pub fn with_color(mut self, color: [f32; 4]) -> Self {
+        self.color = color.map(f32_to_f16);
+        self
+    }
+
     #[inline]
     pub fn translation(&self) -> glam::Vec3 {
         glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
@@ -303,7 +323,10 @@ pub struct SceneUniform {
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
-    pub map_params: [f32; 4],     // x = map id
+    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched)
+    pub light_count: [f32; 4],    // x = active point lights, yzw = reserved
+    /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
+    pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
@@ -395,7 +418,33 @@ pub enum MeshId {
     OfficerForearmOpenR = 54,
     /// The officer's version of the assault rifle.
     WeaponCarbine = 55,
-    COUNT = 56,
+    // NEON SQUARE and BLACKSTORM.
+    TerrainCity = 56,
+    TowerTall = 57,
+    TowerBlock = 58,
+    Billboard = 59,
+    BillboardTall = 60,
+    Sedan = 61,
+    Taxi = 62,
+    PoliceCar = 63,
+    Ambulance = 64,
+    StreetLamp = 65,
+    TrafficLight = 66,
+    CityStairs = 67,
+    Barrier = 68,
+    TerrainWaste = 69,
+    TankWreck = 70,
+    Bomber = 71,
+    MachineSpire = 72,
+    StormCloud = 73,
+    Raptor = 74,
+    Rex = 75,
+    Squid = 76,
+    Android = 77,
+    Juggernaut = 78,
+    Sentinel = 79,
+    Walker = 80,
+    COUNT = 81,
 }
 
 impl MeshId {

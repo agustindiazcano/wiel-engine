@@ -90,11 +90,11 @@ enum Kind {
 
 fn kind(id: usize) -> Kind {
     let is = |m: MeshId| m as usize == id;
-    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) {
+    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) {
         Kind::Terrain
-    } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) {
+    } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) || (MeshId::Raptor as usize..=MeshId::Walker as usize).contains(&id) {
         Kind::Creature
-    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) {
+    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) {
         Kind::Full
     } else if is(MeshId::GrassPatch) {
         Kind::Grass
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn creature_triangles_stay_within_one_part() {
         let meshes = build_all_meshes();
-        for id in [MeshId::ZombieLod, MeshId::XenomorphLod, MeshId::ZombieUnified, MeshId::XenomorphUnified] {
+        for id in [MeshId::ZombieLod, MeshId::XenomorphLod, MeshId::ZombieUnified, MeshId::XenomorphUnified, MeshId::Raptor, MeshId::Rex, MeshId::Squid, MeshId::Android, MeshId::Juggernaut, MeshId::Sentinel, MeshId::Walker] {
             let m = &meshes[id as usize];
             for lod in all_lods(m) {
                 for t in triangles(m, lod) {
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn terrain_chunk_borders_survive_every_level() {
         let meshes = build_all_meshes();
-        for id in [MeshId::Terrain, MeshId::TerrainAlien] {
+        for id in [MeshId::Terrain, MeshId::TerrainAlien, MeshId::TerrainWaste] {
             let m = &meshes[id as usize];
             assert_eq!(m.chunks.len(), CHUNKS * CHUNKS);
             for chunk in &m.chunks {

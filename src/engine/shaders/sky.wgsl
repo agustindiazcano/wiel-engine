@@ -64,7 +64,7 @@ fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32) -> vec3<f32> {
     if (night > 0.5) {
         let g = dir.xz / (abs(dir.y) + 0.35) * 90.0;
         let star = step(0.9965, hash21(floor(g))) * smoothstep(0.5, 0.1, length(fract(g) - 0.5));
-        col = col + vec3<f32>(0.75, 0.82, 1.0) * star * up;
+        col = col + vec3<f32>(0.75, 0.82, 1.0) * star * up * (1.0 - scene.map_params.y);
     }
     col = col + scene.sun_color.rgb * (pow(sun, 10.0) * 0.16 + pow(sun, 900.0) * 5.0);
 
@@ -131,6 +131,8 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
             col = earth_sky(dir, base, up);
         }
     }
+    // The nanite storm swallows the sky, leaving a hint of cloud structure.
+    col = mix(col, scene.fog_color.rgb, scene.map_params.y * 0.85);
     if (is_toaster()) {
         col = tonemap_aces(col);
     }

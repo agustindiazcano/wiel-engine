@@ -191,6 +191,10 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
         }
     }
 
+    // Sirens, neon spill and fires, scaled to the photoreal radiance range.
+    let spill = eval_point_lights(in.world_pos.xyz, n) * 2.4;
+    color = color + (albedo * ao + f0 * 0.5) * spill;
+
     // Subtle rim silhouette separation + hit flash (acid green on LV-426 creatures).
     let rim = pow(max(1.0 - n_dot_v, 0.0), 3.2) * (0.28 + 0.72 * n_dot_l);
     color = color + mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45) * (rim * 0.12 * ao);

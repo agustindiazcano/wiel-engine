@@ -43,3 +43,11 @@ La barra de título muestra telemetría en vivo: **FPS, frametime (ms), Draw Cal
 - [tools/models/README.md](tools/models/README.md): model generator (glTF and STL). References in [assets/models/REFERENCES.md](assets/models/REFERENCES.md).
 - [AGENTS.md](AGENTS.md) — Contexto del proyecto, estándares de ingeniería y reglas de commits atómicos.
 - [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) — Plan maestro de optimización a nivel máquina (GPU, CPU/SoA, SIMD, compilador).
+
+## Recorridos sin ventana
+
+```sh
+cargo run --release -- --headless --script sandbox/patrol.txt
+```
+
+El recorrido ejecuta el juego sin ventana a 1280×720 y guarda los PNG en `sandbox/out/`. Sin `--headless` abre la ventana normal. El comando de consola `lineup` agrega cuatro hostiles con semilla fija delante del punto inicial; `cam hostile 0` encuadra el primero. `cam prop crate|tree|spire|egg N` inspecciona el escenario y `cam free` devuelve el control.

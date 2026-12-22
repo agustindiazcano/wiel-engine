@@ -2,9 +2,12 @@
 //! at startup by the procedural builders.
 
 mod assets;
+mod beasts;
 mod builder;
 mod carbine;
+pub mod city;
 mod dropship;
+mod flat;
 pub mod optimize;
 mod officer;
 mod plate;
@@ -16,9 +19,10 @@ mod xeno;
 mod zombie;
 
 pub use optimize::{optimize, Chunk, Lod, OptimizedMesh, MAX_LODS};
-pub use terrain::{grass_cover, terrain_height};
+pub use terrain::{grass_cover, set_ground_profile, terrain_height, GroundProfile};
 
-use crate::engine::types::{MeshData, MeshId};
+use crate::engine::types::{MeshData, MeshId, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
+use flat::tag_material;
 
 fn build(id: usize) -> MeshData {
     match id {
@@ -78,6 +82,31 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::OfficerForearmOpenL as usize => officer::forearm(false, true),
         i if i == MeshId::OfficerForearmOpenR as usize => officer::forearm(true, true),
         i if i == MeshId::WeaponCarbine as usize => carbine::build(),
+        i if i == MeshId::TerrainWaste as usize => terrain::waste(),
+        i if i == MeshId::TerrainCity as usize => tag_material(city::terrain_city(), MAT_CONCRETE),
+        i if i == MeshId::TowerTall as usize => tag_material(city::tower_tall(), MAT_CONCRETE),
+        i if i == MeshId::TowerBlock as usize => tag_material(city::tower_block(), MAT_CONCRETE),
+        i if i == MeshId::Billboard as usize => tag_material(city::billboard(), MAT_PLAIN),
+        i if i == MeshId::BillboardTall as usize => tag_material(city::billboard_tall(), MAT_PLAIN),
+        i if i == MeshId::Sedan as usize => tag_material(city::sedan_civilian(), MAT_PAINT),
+        i if i == MeshId::Taxi as usize => tag_material(city::sedan_taxi(), MAT_PAINT),
+        i if i == MeshId::PoliceCar as usize => tag_material(city::sedan_police(), MAT_PAINT),
+        i if i == MeshId::Ambulance as usize => tag_material(city::ambulance(), MAT_PAINT),
+        i if i == MeshId::StreetLamp as usize => tag_material(city::street_lamp(), MAT_PAINT),
+        i if i == MeshId::TrafficLight as usize => tag_material(city::traffic_light(), MAT_PAINT),
+        i if i == MeshId::CityStairs as usize => tag_material(city::city_stairs(), MAT_PLAIN),
+        i if i == MeshId::Barrier as usize => tag_material(city::barrier(), MAT_PAINT),
+        i if i == MeshId::TankWreck as usize => tag_material(city::tank_wreck(), MAT_PAINT),
+        i if i == MeshId::Bomber as usize => tag_material(city::bomber(), MAT_PAINT),
+        i if i == MeshId::MachineSpire as usize => tag_material(city::machine_spire(), MAT_GUNMETAL),
+        i if i == MeshId::StormCloud as usize => tag_material(city::storm_cloud(), MAT_PLAIN),
+        i if i == MeshId::Raptor as usize => tag_material(beasts::raptor(), MAT_SKIN),
+        i if i == MeshId::Rex as usize => tag_material(beasts::rex(), MAT_SKIN),
+        i if i == MeshId::Squid as usize => tag_material(beasts::squid(), MAT_SKIN),
+        i if i == MeshId::Android as usize => tag_material(beasts::android(), MAT_GUNMETAL),
+        i if i == MeshId::Juggernaut as usize => tag_material(beasts::juggernaut(), MAT_GUNMETAL),
+        i if i == MeshId::Sentinel as usize => tag_material(beasts::sentinel(), MAT_GUNMETAL),
+        i if i == MeshId::Walker as usize => tag_material(beasts::walker(), MAT_GUNMETAL),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }
@@ -126,6 +155,22 @@ mod tests {
         assert!(tris(MeshId::XenomorphLod) <= 1_800);
         assert!(tris(MeshId::TreeLod) <= 200);
         assert!(tris(MeshId::GrassPatch) <= 600);
+        // Beast rigs: the part id range selects the species animation in anim_beast.wgsl.
+        for (id, lo, hi) in [
+            (MeshId::Raptor, 0, 6),
+            (MeshId::Rex, 0, 6),
+            (MeshId::Squid, 16, 27),
+            (MeshId::Android, 32, 37),
+            (MeshId::Juggernaut, 32, 37),
+            (MeshId::Sentinel, 48, 57),
+            (MeshId::Walker, 64, 70),
+        ] {
+            let verts = &meshes[id as usize].vertices;
+            assert!(verts.iter().all(|v| (lo..=hi).contains(&v.normal[3])), "{id:?} part out of range");
+            assert!(verts.iter().any(|v| v.color[3] == crate::engine::types::MAT_GLOW), "{id:?} has no glow");
+        }
+        // Ground meshes stay at y >= 0 on the flat city.
+        assert!(meshes[MeshId::TerrainCity as usize].vertices.iter().all(|v| v.position[1] >= 0.0));
     }
 
     /// Triangle winding must agree with the shading normals (area weighted).
