@@ -1,5 +1,7 @@
-//! Procedural meshes, one module per family. Everything is generated at startup (no asset files).
+//! Meshes by family. Embedded glTF models (`assets`) take precedence; everything else is generated
+//! at startup by the procedural builders.
 
+mod assets;
 mod builder;
 mod dropship;
 pub mod optimize;
@@ -66,7 +68,8 @@ fn build(id: usize) -> MeshData {
 
 /// Builds every mesh in `MeshId` order and prepares it for the GPU.
 pub fn build_all_meshes() -> Vec<OptimizedMesh> {
-    for_each_mesh(|id| optimize(id, build(id)))
+    let imported = assets::load();
+    for_each_mesh(|id| optimize(id, imported[id].clone().unwrap_or_else(|| build(id))))
 }
 
 /// Runs `f` for every mesh id, spread over all cores (AO baking dominates).

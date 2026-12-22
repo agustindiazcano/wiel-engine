@@ -11,6 +11,8 @@ bytemuck = { version = "1.21", features = ["derive"] }
 pollster = "0.4"
 rand = "0.8"
 meshopt = "0.7"
+# Embedded .glb models. Default features (image decoding, URI import) stay off.
+gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
 
 [profile.release]
 opt-level = 3

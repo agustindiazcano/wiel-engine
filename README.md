@@ -8,7 +8,7 @@ Incluye un prototipo jugable de supervivencia táctica 3D con un campo de batall
 - **Forward Rendering liviano en `wgpu`**: soporte nativo para DirectX 12, Vulkan y fallback OpenGL sin la sobrecarga de pipelines deferred ni raytracing.
 - **GPU Instancing masivo**: cientos de entidades, props y partículas renderizados en una fracción mínima de *draw calls*.
 - **Estética *Men of War* económica**: luz direccional cálida + sombra *shadow map* 1024×1024 con PCF 3×3 y *texel snapping* + iluminación hemisférica (cielo frío / tierra cálida) + niebla atmosférica + *tone mapping* ACES.
-- **Geometría 100% procedural**: sin assets externos pesados, arranque instantáneo y binario nativo de ~5 MB.
+- **Geometría generada por código**: los personajes y props principales salen de `tools/models` como glTF y van embebidos en el ejecutable; el resto se genera al arrancar. Sin mallas ni texturas de terceros.
 - **Optimización orientada a hardware**: diseño orientado a datos (cache-friendly), *frustum culling* en CPU, grilla espacial $O(1)$ y hoja de ruta hacia optimización a nivel máquina (ver [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md)).
 
 ## Requisitos
@@ -40,5 +40,6 @@ cargo build --release
 La barra de título muestra telemetría en vivo: **FPS, frametime (ms), Draw Calls, Instancias totales, Instancias culled, Oleada, Zombies, Kills, HP y Munición**.
 
 ## Documentación
+- [tools/models/README.md](tools/models/README.md): model generator (glTF and STL). References in [assets/models/REFERENCES.md](assets/models/REFERENCES.md).
 - [AGENTS.md](AGENTS.md) — Contexto del proyecto, estándares de ingeniería y reglas de commits atómicos.
 - [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) — Plan maestro de optimización a nivel máquina (GPU, CPU/SoA, SIMD, compilador).
