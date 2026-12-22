@@ -20,7 +20,7 @@
 - [x] **Remodelado visual completo**: marines con codos y rodillas (IK), 5 armas, zombies, xenomorfos, props de ambos mapas, dropship, 15 materiales PBR 512x512, cielo procedural, pasto con viento, AO horneado y LOD.
 
 - [x] **Oficial táctico policial** (`mesh/officer.rs`): 83k triángulos, atuendo por defecto del jugador (`Outfit::Officer`); la escuadra sigue como marines.
-- [x] **Carabina negra del oficial** (`mesh/carbine.rs`): reemplaza al fusil solo con `Outfit::Officer`; mismos anclajes que `weapons::rifle`.
+- [x] **Carabina negra del oficial** (`mesh/carbine.rs`): reemplaza al fusil solo con `Outfit::Officer`; mismos anclajes que `weapons::rifle`. Empuñadura, guardamonte y culata rehechos con `mesh/plate.rs`; acabados `MAT_MOLDED` y `MAT_ANODIZED`.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🟡 **Medir al oficial en la UHD 620** (`outfit marine` contra `outfit officer`); solo se midió con lavapipe.

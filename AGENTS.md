@@ -23,9 +23,9 @@ src/
 │   ├── spatial.rs           # Spatial Hash Grid 2D (XZ) para queries O(1)
 │   ├── mesh.rs              # Registro MeshId -> generador (multihilo) + tests de presupuesto y winding
 │   ├── mesh/                # builder (loft, biseles, blobs, AO horneado), lod (clustering de índices),
-│   │                        #   soldier, officer, carbine, weapons, zombie, xeno, props, dropship, terrain
+│   │                        #   soldier, officer, carbine, plate (placas con aberturas pasantes), weapons, zombie, xeno, props, dropship, terrain
 │   ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
-│   ├── textures.rs          # 16 materiales PBR procedurales 512x512 (capa del array == id de material)
+│   ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 │   ├── renderer.rs          # Forward Renderer en wgpu (shadow pass, main pass, HUD 2D)
 │   └── shaders/
 │       ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
