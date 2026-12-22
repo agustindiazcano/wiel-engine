@@ -211,6 +211,13 @@ impl InstanceRaw {
         glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
     }
 
+    /// Largest axis scale (column length) of the model matrix.
+    #[inline]
+    pub fn max_scale(&self) -> f32 {
+        let [a, b, c] = self.rows.map(|r| glam::Vec3::new(r[0] * r[0], r[1] * r[1], r[2] * r[2]));
+        (a + b + c).max_element().sqrt()
+    }
+
     /// Scales the local Y axis (the second column of the model matrix).
     #[inline]
     pub fn scale_local_y(&mut self, k: f32) {

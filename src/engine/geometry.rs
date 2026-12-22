@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 use crate::engine::mesh::{Chunk, Lod, OptimizedMesh};
@@ -15,6 +16,8 @@ pub struct GpuMesh {
     pub shadow: Range<u32>,
     /// Terrain tiles, empty for every other mesh.
     pub chunks: Vec<Chunk>,
+    /// Bounding radius around the box center, in object space.
+    pub radius: f32,
     base_vertex: u32,
 }
 
@@ -38,7 +41,12 @@ impl GeometryArena {
                 vertices.extend_from_slice(&m.vertices);
                 indices.extend_from_slice(&m.indices);
                 let absolute = |lod: &Lod| Lod { range: lod.range.start + first..lod.range.end + first, error: lod.error };
+                let (lo, hi) = m.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| {
+                    let p = Vec3::from_array(v.position);
+                    (lo.min(p), hi.max(p))
+                });
                 GpuMesh {
+                    radius: (hi - lo).length() * 0.5,
                     lods: m.lods.iter().map(absolute).collect(),
                     shadow: absolute(&m.shadow).range,
                     chunks: m

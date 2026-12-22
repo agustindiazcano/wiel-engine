@@ -144,11 +144,6 @@ fn pick_lod(lods: &[Lod], max_error_sq: f32) -> usize {
     lods.iter().rposition(|l| l.error * l.error <= max_error_sq).unwrap_or(0)
 }
 
-/// Largest squared axis scale of the model matrix.
-fn instance_scale_sq(instance: &InstanceRaw) -> f32 {
-    instance.model[..3].iter().map(|c| c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).fold(0.0, f32::max)
-}
-
 /// Forward pipelines of one graphics mode (static meshes, creatures, sky).
 struct ScenePipelines {
     statics: wgpu::RenderPipeline,
@@ -955,8 +950,11 @@ impl Renderer {
                 self.culled_count += 1;
             } else {
                 let lod = if radius > 0.0 {
-                    let surface = (d2.sqrt() - radius).max(0.0) * self.lod_slope;
-                    pick_lod(&self.arena.meshes[mesh_idx].lods, surface * surface / instance_scale_sq(&instance))
+                    let mesh = &self.arena.meshes[mesh_idx];
+                    let scale = instance.max_scale();
+                    // Culling radii are generous, so the mesh's own bound decides the detail.
+                    let surface = (d2.sqrt() - radius.min(mesh.radius * scale)).max(0.0) * self.lod_slope / scale;
+                    pick_lod(&mesh.lods, surface * surface)
                 } else {
                     0
                 };
