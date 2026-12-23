@@ -1,11 +1,11 @@
 //! WGSL sources. Modules are concatenations of the files in `shaders/`, embedded in the binary.
-//! `--shader-dir DIR` reads them from disk instead, to try shader changes without rebuilding.
+//! `Options::shader_dir` reads them from disk instead, to try changes without rebuilding.
 
 use std::borrow::Cow;
 
 /// Joins `(file name, embedded source)` parts into one module.
 pub fn assemble(parts: &[(&str, &'static str)]) -> Cow<'static, str> {
-    assemble_from(crate::arg_value("--shader-dir").as_deref(), parts)
+    assemble_from(None, parts)
 }
 
 /// Files missing in `dir` fall back to the embedded ones.

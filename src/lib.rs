@@ -36,16 +36,3 @@ pub use types::{
     GraphicsMode, HudVertex, InstanceRaw, MeshData, RenderStats, SceneUniform, TimeOfDay,
     Vertex, CreatureInstance,
 };
-
-/// Value following `name` on the command line.
-pub fn arg_value(name: &str) -> Option<String> {
-    let mut args = std::env::args().skip_while(|a| a != name);
-    args.next().and_then(|_| args.next())
-}
-
-/// `--size WxH`: window or offscreen size in physical pixels.
-pub fn arg_size() -> Option<winit::dpi::PhysicalSize<u32>> {
-    let value = arg_value("--size")?;
-    let (w, h) = value.split_once('x')?;
-    Some(winit::dpi::PhysicalSize::new(w.parse().ok()?, h.parse().ok()?))
-}

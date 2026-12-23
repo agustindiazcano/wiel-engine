@@ -13,7 +13,7 @@ use crate::types::{GraphicsMode, MeshIndex};
 /// `common.wgsl` and `creature_vs.wgsl`.
 #[derive(Copy, Clone, Debug)]
 pub struct Rig {
-    /// Name that `--shader-dir` looks for on disk.
+    /// Name looked for in `Options::shader_dir`.
     pub file: &'static str,
     pub source: &'static str,
 }

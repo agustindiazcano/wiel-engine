@@ -19,6 +19,7 @@ meshopt = "0.7"
 gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
 
 [dev-dependencies]
+pollster = "0.4"
 rand = "0.8"
 
 [target.'cfg(windows)'.dependencies]

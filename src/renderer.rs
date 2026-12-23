@@ -232,6 +232,25 @@ struct StaticShadow {
     restore_input: wgpu::BindGroup,
 }
 
+/// Start-up settings of the renderer.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Size in pixels when there is no window to take it from.
+    pub size: (u32, u32),
+    /// `false` uncaps the frame rate, for benchmarks.
+    pub vsync: bool,
+    /// Measures every GPU pass (`Renderer::gpu_timer`).
+    pub gpu_timing: bool,
+    /// Folder with replacements for the embedded WGSL files.
+    pub shader_dir: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None }
+    }
+}
+
 pub struct Renderer {
     /// Swapchain image of the current frame, from `acquire` until `render` presents it.
     frame: Option<wgpu::SurfaceTexture>,
@@ -340,10 +359,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Option<Arc<Window>>, content: &Content<'_>) -> Self {
+    /// Without a window, frames are drawn to an offscreen image.
+    pub async fn new(window: Option<Arc<Window>>, content: &Content<'_>, options: &Options) -> Self {
         let meshes = content.meshes;
         let win_size = window.as_ref().map_or_else(
-            || crate::arg_size().unwrap_or(winit::dpi::PhysicalSize::new(1280, 720)),
+            || winit::dpi::PhysicalSize::from(options.size),
             |w| w.inner_size(),
         );
         let width = win_size.width.max(1);
@@ -362,8 +382,7 @@ impl Renderer {
         let adapter = request_adapter_with_fallback(&instance, surface.as_ref()).await;
         let info = adapter.get_info();
         println!("[renderer] {} ({:?})", info.name, info.backend);
-        let gpu_timing = std::env::args().any(|a| a == "--gpu-timing");
-        let timing_features = if gpu_timing { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
+        let timing_features = if options.gpu_timing { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
 
         let rg11b10 = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         let hdr_format = if rg11b10.is_empty() {
@@ -401,8 +420,8 @@ impl Renderer {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
-        // `--novsync` uncaps the frame rate for benchmarking (Immediate > Mailbox > Fifo).
-        let novsync = std::env::args().any(|a| a == "--novsync");
+        // Without vsync: Immediate > Mailbox > Fifo.
+        let novsync = !options.vsync;
         let modes = &surface_caps.present_modes;
         let present_mode = if novsync && modes.contains(&wgpu::PresentMode::Immediate) {
             wgpu::PresentMode::Immediate
@@ -620,13 +639,13 @@ impl Renderer {
 
         // Shaders: every module is `common + vertex stage + fragment stage` (no duplicated WGSL).
         let shader = |label: &str, src| shaders::module(&device, label, src);
-        let sky_shader = shader("sky_shader", wgsl!("common.wgsl", "sky.wgsl"));
-        let bloom_shader = shader("bloom_shader", wgsl!("bloom.wgsl"));
-        let hud_shader = shader("hud_shader", wgsl!("hud.wgsl"));
+        let shader_dir = options.shader_dir.as_deref();
+        let sky_shader = shader("sky_shader", wgsl!(in shader_dir; "common.wgsl", "sky.wgsl"));
+        let bloom_shader = shader("bloom_shader", wgsl!(in shader_dir; "bloom.wgsl"));
+        let hud_shader = shader("hud_shader", wgsl!(in shader_dir; "hud.wgsl"));
 
-        let shader_dir = crate::arg_value("--shader-dir");
-        let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, content.rigs, shader_dir.as_deref());
-        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir.as_deref());
+        let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, content.rigs, shader_dir);
+        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir);
 
         let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pipeline_layout"),
@@ -715,6 +734,7 @@ impl Renderer {
             &device,
             &queue,
             content.characters,
+            shader_dir,
             &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
         );
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);

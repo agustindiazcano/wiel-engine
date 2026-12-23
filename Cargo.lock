@@ -1956,6 +1956,7 @@ dependencies = [
  "glam",
  "gltf",
  "meshopt",
+ "pollster",
  "rand",
  "wgpu",
  "windows-sys 0.52.0",

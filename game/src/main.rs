@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, Size};
+use winit::dpi::{LogicalSize, PhysicalSize, Size};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
@@ -12,7 +12,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use toaster_engine::frame_clock::FrameClock;
 use crate::game::models::build_all_meshes;
-use toaster_engine::renderer::Renderer;
+use toaster_engine::renderer::{Options, Renderer};
 use toaster_engine::types::RenderStats;
 use crate::game::console::DebugConsole;
 use crate::game::content::content;
@@ -48,7 +48,7 @@ impl ApplicationHandler for App {
 
         let attrs = Window::default_attributes()
             .with_title("Toaster Engine 3D — Men of War Zombie Prototype")
-            .with_inner_size(toaster_engine::arg_size().map_or(Size::from(LogicalSize::new(1280.0, 720.0)), Size::from))
+            .with_inner_size(arg_size().map_or(Size::from(LogicalSize::new(1280.0, 720.0)), Size::from))
             .with_resizable(true);
 
         let window = Arc::new(
@@ -58,7 +58,7 @@ impl ApplicationHandler for App {
         );
         let size = window.inner_size();
         let meshes = build_all_meshes();
-        let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &content(&meshes)));
+        let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &content(&meshes), &options()));
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
         // `lv426`, `city`... start on that map. A game without arguments opens with LV-2.
         let playing = std::env::args().len() == 1;
@@ -254,7 +254,7 @@ impl ApplicationHandler for App {
 fn run_headless() {
     assert!(std::env::args().any(|a| a == "--script"), "--headless requires --script");
     let mut console = DebugConsole::from_args();
-    let mut renderer = pollster::block_on(Renderer::new(None, &content(&build_all_meshes())));
+    let mut renderer = pollster::block_on(Renderer::new(None, &content(&build_all_meshes()), &options()));
     let (w, h) = renderer.size();
     let mut game = Game::new(w as f32, h as f32);
     if let Some(map) = map_from_args() {
@@ -305,4 +305,29 @@ fn map_from_args() -> Option<crate::game::ids::MapId> {
         "carrier" | "sea" => Some(MapId::Carrier),
         _ => None,
     })
+}
+
+/// Value following `name` on the command line.
+fn arg_value(name: &str) -> Option<String> {
+    let mut args = std::env::args().skip_while(|a| a != name);
+    args.next().and_then(|_| args.next())
+}
+
+/// `--size WxH`: window or offscreen size in physical pixels.
+fn arg_size() -> Option<PhysicalSize<u32>> {
+    let value = arg_value("--size")?;
+    let (w, h) = value.split_once('x')?;
+    Some(PhysicalSize::new(w.parse().ok()?, h.parse().ok()?))
+}
+
+/// `--size`, `--novsync`, `--gpu-timing` and `--shader-dir`.
+fn options() -> Options {
+    let flag = |name: &str| std::env::args().any(|a| a == name);
+    let default = Options::default();
+    Options {
+        size: arg_size().map_or(default.size, Into::into),
+        vsync: !flag("--novsync"),
+        gpu_timing: flag("--gpu-timing"),
+        shader_dir: arg_value("--shader-dir"),
+    }
 }

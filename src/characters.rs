@@ -188,7 +188,7 @@ fn color_size(tex: &[u8]) -> u32 {
 }
 
 impl Characters {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, files: &[CharacterFiles], t: &Targets) -> Option<Self> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, files: &[CharacterFiles], shader_dir: Option<&str>, t: &Targets) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return None;
         }
@@ -267,8 +267,8 @@ impl Characters {
         });
 
         let module = |label, src| crate::shaders::module(device, label, src);
-        let toaster_module = module("character:toaster", wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"));
-        let photoreal_module = module("character:photoreal", wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"));
+        let toaster_module = module("character:toaster", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"));
+        let photoreal_module = module("character:photoreal", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"));
         let pipeline = |module: &wgpu::ShaderModule, scene: &wgpu::BindGroupLayout, color: Option<wgpu::TextureFormat>| {
             let shadow = color.is_none();
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
