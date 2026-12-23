@@ -32,10 +32,10 @@ impl Dump {
 }
 
 impl Renderer {
-    /// Must run after the batches of the frame are laid out.
-    pub(super) fn dump_scene(&mut self, dir: &Path) -> std::io::Result<()> {
+    /// `meshes` are the ones given to `Renderer::new`. Must run after the batches of the frame are
+    /// laid out.
+    pub(super) fn dump_scene(&mut self, dir: &Path, meshes: &[OptimizedMesh]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        let meshes = crate::engine::build_all_meshes();
         let vertices: Vec<Vertex> = meshes.iter().flat_map(|m| m.vertices.iter().copied()).collect();
         let indices: Vec<u16> = meshes.iter().flat_map(|m| m.indices.iter().copied()).collect();
 

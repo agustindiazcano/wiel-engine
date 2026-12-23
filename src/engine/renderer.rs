@@ -17,9 +17,9 @@ use crate::engine::characters::{CharacterId, Characters, Frame, Targets, BONES};
 use crate::engine::lighting::SceneLook;
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
-use crate::engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
+use crate::engine::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::engine::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshId, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
+    GraphicsMode, HudVertex, InstanceRaw, MeshId, MeshIndex, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -247,7 +247,7 @@ pub struct Renderer {
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
     /// Debug console: export the next frame to this folder (see `scene_dump.rs`).
-    pub dump_request: Option<std::path::PathBuf>,
+    pub dump_request: Option<(std::path::PathBuf, Vec<OptimizedMesh>)>,
     dump_all: Vec<(usize, InstanceRaw)>,
     /// CPU time of the blocking or driver-heavy steps of the last frame.
     pub timings: FrameTimings,
@@ -301,14 +301,14 @@ pub struct Renderer {
 
     belt: StagingBelt,
 
-    // Uploaded procedural meshes indexed by MeshId as usize
+    // Uploaded meshes, in the order given to `new`
     arena: GeometryArena,
 
     // Dynamic instance batching, per mesh and detail level
-    pending_instances: [[Vec<InstanceRaw>; MAX_LODS]; MeshId::ALL_COUNT],
+    pending_instances: Vec<[Vec<InstanceRaw>; MAX_LODS]>,
     /// Moving casters, and static ones gathered only in frames that draw them.
-    dynamic_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
-    static_casters: [Vec<InstanceRaw>; MeshId::ALL_COUNT],
+    dynamic_casters: Vec<Vec<InstanceRaw>>,
+    static_casters: Vec<Vec<InstanceRaw>>,
     draw_batches: Vec<DrawBatch>,
     shadow_batches: Vec<DrawBatch>,
     instance_buffer: wgpu::Buffer,
@@ -773,11 +773,11 @@ impl Renderer {
             hud_photoreal_pipeline,
             belt: StagingBelt::new(UPLOAD_CHUNK_SIZE),
             arena,
-            pending_instances: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
-            dynamic_casters: std::array::from_fn(|_| Vec::new()),
-            static_casters: std::array::from_fn(|_| Vec::new()),
-            draw_batches: Vec::with_capacity(MeshId::ALL_COUNT * MAX_LODS),
-            shadow_batches: Vec::with_capacity(MeshId::ALL_COUNT),
+            pending_instances: meshes.iter().map(|_| std::array::from_fn(|_| Vec::new())).collect(),
+            dynamic_casters: vec![Vec::new(); meshes.len()],
+            static_casters: vec![Vec::new(); meshes.len()],
+            draw_batches: Vec::with_capacity(meshes.len() * MAX_LODS),
+            shadow_batches: Vec::with_capacity(meshes.len()),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             zombies,
@@ -978,31 +978,37 @@ impl Renderer {
     }
 
     /// Submits an instance that may move from one frame to the next.
-    pub fn submit(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+    pub fn submit(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
+        let mesh = mesh.into();
         self.submit_visible(mesh, instance, center, radius);
         if self.casts_into_shadow_map(mesh, center, radius) && self.shadow_reaches_view(center, radius) {
-            push_caster(&mut self.dynamic_casters, mesh, instance);
+            let caster = self.shadow_mesh(mesh);
+            self.dynamic_casters[caster].push(instance);
         }
     }
 
     /// Submits an instance that never changes: its shadow is cached.
-    pub fn submit_static(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+    pub fn submit_static(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
+        let mesh = mesh.into();
         self.submit_visible(mesh, instance, center, radius);
         if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
-            push_caster(&mut self.static_casters, mesh, instance);
+            let caster = self.shadow_mesh(mesh);
+            self.static_casters[caster].push(instance);
         }
     }
 
     /// The shadow of a static instance that is not drawn itself.
-    pub fn submit_static_shadow(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+    pub fn submit_static_shadow(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
+        let mesh = mesh.into();
         if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
-            push_caster(&mut self.static_casters, mesh, instance);
+            let caster = self.shadow_mesh(mesh);
+            self.static_casters[caster].push(instance);
         }
     }
 
-    fn submit_visible(&mut self, mesh: MeshId, instance: InstanceRaw, center: Vec3, radius: f32) {
+    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32) {
         if self.dump_request.is_some() {
-            self.dump_all.push((mesh as usize, instance));
+            self.dump_all.push((mesh.0, instance));
         }
         if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
             self.culled_count += 1;
@@ -1013,7 +1019,7 @@ impl Renderer {
             self.culled_count += 1;
             return;
         }
-        let mesh_idx = mesh as usize;
+        let mesh_idx = mesh.0;
         let lod = if radius > 0.0 {
             let mesh = &self.arena.meshes[mesh_idx];
             let scale = instance.max_scale();
@@ -1032,10 +1038,15 @@ impl Renderer {
         radius <= 0.0 || shadow_in_view(&self.frustum, self.sun_dir, center, radius)
     }
 
-    fn casts_into_shadow_map(&self, mesh: MeshId, center: Vec3, radius: f32) -> bool {
-        casts_shadow(mesh as usize)
+    fn casts_into_shadow_map(&self, mesh: MeshIndex, center: Vec3, radius: f32) -> bool {
+        self.arena.meshes[mesh.0].traits.casts_shadow
             && !(radius > 0.0 && radius < MIN_CASTER_RADIUS)
             && in_shadow_box(self.shadow_center, center, radius)
+    }
+
+    /// Mesh that casts the shadow of `mesh`.
+    fn shadow_mesh(&self, mesh: MeshIndex) -> usize {
+        self.arena.meshes[mesh.0].traits.shadow_mesh.unwrap_or(mesh).0
     }
 
     /// Camera position of the current frame, for distance-based detail selection.
@@ -1048,13 +1059,13 @@ impl Renderer {
         values[(self.graphics_mode == GraphicsMode::Photoreal) as usize]
     }
 
-    pub fn submit_uncullable(&mut self, mesh: MeshId, instance: InstanceRaw) {
-        let mesh_idx = mesh as usize;
+    pub fn submit_uncullable(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw) {
+        let mesh_idx = mesh.into().0;
         if self.dump_request.is_some() {
             self.dump_all.push((mesh_idx, instance));
         }
         self.pending_instances[mesh_idx][0].push(instance);
-        if casts_shadow(mesh_idx) {
+        if self.arena.meshes[mesh_idx].traits.casts_shadow {
             self.dynamic_casters[mesh_idx].push(instance);
         }
     }
@@ -1220,8 +1231,8 @@ impl Renderer {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
         }
-        if let Some(dir) = self.dump_request.take() {
-            match self.dump_scene(&dir) {
+        if let Some((dir, meshes)) = self.dump_request.take() {
+            match self.dump_scene(&dir, &meshes) {
                 Ok(()) => println!("[console] scene written to {}", dir.display()),
                 Err(e) => println!("[console] scene export failed: {e}"),
             }
@@ -1389,12 +1400,12 @@ impl Renderer {
                 for terrain_pass in [false, true] {
                     for batch in &self.draw_batches {
                         let mesh = &self.arena.meshes[batch.mesh_idx];
-                        if mesh.chunks.is_empty() == terrain_pass || is_water(batch.mesh_idx) {
+                        if mesh.chunks.is_empty() == terrain_pass || mesh.traits.water {
                             continue;
                         }
-                        let kind = match batch.mesh_idx {
+                        let kind = match mesh.traits.kind {
                             _ if terrain_pass => 0,
-                            m if m == MeshId::GrassPatch as usize => 1,
+                            MeshKind::Grass => 1,
                             _ => 2,
                         };
                         if skips(kind) {
@@ -1424,7 +1435,7 @@ impl Renderer {
             }
 
             // Water lets everything already drawn show through.
-            for batch in self.draw_batches.iter().filter(|b| is_water(b.mesh_idx) && !skips(0)) {
+            for batch in self.draw_batches.iter().filter(|b| self.arena.meshes[b.mesh_idx].traits.water && !skips(0)) {
                 let mesh = &self.arena.meshes[batch.mesh_idx];
                 let range = mesh.lods[batch.lod].range.clone();
                 main_pass.set_pipeline(&pipes.water);
@@ -1684,40 +1695,6 @@ fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl
     if let Some(r) = run {
         draw(r);
     }
-}
-
-fn is_water(mesh_idx: usize) -> bool {
-    mesh_idx == MeshId::Sea as usize || mesh_idx == MeshId::RiverWater as usize
-}
-
-fn casts_shadow(mesh_idx: usize) -> bool {
-    mesh_idx != MeshId::Terrain as usize
-        && mesh_idx != MeshId::TerrainAlien as usize
-        && mesh_idx != MeshId::TerrainCity as usize
-        && mesh_idx != MeshId::TerrainWaste as usize
-        && mesh_idx != MeshId::TerrainRefinery as usize
-        && mesh_idx != MeshId::ColonyGround as usize
-        && mesh_idx != MeshId::Islet as usize
-        && mesh_idx != MeshId::TerrainJungle as usize
-        && mesh_idx != MeshId::TerrainIce as usize
-        && mesh_idx != MeshId::Sea as usize
-        && mesh_idx != MeshId::Seabed as usize
-        && mesh_idx != MeshId::SelectRing as usize
-        && mesh_idx != MeshId::RiverWater as usize
-        && mesh_idx != MeshId::Fern as usize
-        && mesh_idx != MeshId::StormCloud as usize
-        && mesh_idx != MeshId::Tracer as usize
-        && mesh_idx != MeshId::Particle as usize
-        && mesh_idx != MeshId::GrassPatch as usize
-        && mesh_idx != MeshId::HiveTendrils as usize
-        && mesh_idx != MeshId::BarbedWire as usize
-        && mesh_idx != MeshId::Rubble as usize
-}
-
-fn push_caster(casters: &mut [Vec<InstanceRaw>; MeshId::ALL_COUNT], mesh: MeshId, instance: InstanceRaw) {
-    // Conifer shadows are soft blobs at 8 cm per texel: the LOD tree is enough.
-    let caster = if mesh == MeshId::Tree { MeshId::TreeLod } else { mesh };
-    casters[caster as usize].push(instance);
 }
 
 /// Camera target snapped to the `SHADOW_CELL` grid, at most half a cell away per axis.

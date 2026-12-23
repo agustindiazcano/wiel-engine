@@ -519,7 +519,8 @@ impl DebugConsole {
             "dumpscene" => {
                 // Cached shadow casters are only listed on the frame that redraws them.
                 renderer.invalidate_static_shadows();
-                renderer.dump_request = Some(PathBuf::from(parts.get(1).copied().unwrap_or("scene_dump")));
+                let dir = PathBuf::from(parts.get(1).copied().unwrap_or("scene_dump"));
+                renderer.dump_request = Some((dir, crate::engine::mesh::build_all_meshes()));
                 self.wait_frames = 1;
                 return true;
             }

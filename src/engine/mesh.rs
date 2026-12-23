@@ -24,7 +24,7 @@ pub mod vehicles;
 mod xeno;
 mod zombie;
 
-pub use optimize::{optimize, Chunk, Lod, OptimizedMesh, MAX_LODS};
+pub use optimize::{optimize, Chunk, Lod, MeshKind, MeshTraits, OptimizedMesh, MAX_LODS};
 pub use terrain::{grass_cover, raycast_ground, set_ground_profile, terrain_ceiling, terrain_height, GroundProfile};
 
 use crate::engine::types::{MeshData, MeshId, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
@@ -164,10 +164,37 @@ fn build(id: usize) -> MeshData {
     }
 }
 
+fn traits(id: usize) -> MeshTraits {
+    use MeshId::*;
+    let any = |list: &[MeshId]| list.iter().any(|&m| m as usize == id);
+    let kind = if any(&[Terrain, TerrainAlien, TerrainWaste, TerrainRefinery, TerrainJungle, TerrainIce]) {
+        MeshKind::Terrain
+    } else if any(&[ZombieLod, XenomorphLod, Raptor, Rex, Squid, Android, Juggernaut, Sentinel, Walker]) {
+        MeshKind::Creature
+    } else if any(&[ZombieUnified, XenomorphUnified, Tree, TreeLod, TerrainCity, Carrier, Sea, Seabed, Islet, SelectRing, RiverWater, JungleTree, Palm, Fern]) {
+        MeshKind::Full
+    } else if any(&[GrassPatch]) {
+        MeshKind::Grass
+    } else if any(&[BarbedWire]) {
+        MeshKind::Thin
+    } else {
+        MeshKind::Static
+    };
+    let flat = any(&[TerrainCity, ColonyGround, Islet, Sea, Seabed, SelectRing, RiverWater, Fern, StormCloud, Tracer, Particle, HiveTendrils, BarbedWire, Rubble]);
+    MeshTraits {
+        kind,
+        organic: any(&[AlienHiveSpire, HiveArch, ResinWall, HiveTendrils]),
+        casts_shadow: !flat && !matches!(kind, MeshKind::Terrain | MeshKind::Grass),
+        water: any(&[Sea, RiverWater]),
+        // Conifer shadows are soft blobs at 8 cm per texel: the LOD tree is enough.
+        shadow_mesh: any(&[Tree]).then_some(TreeLod.into()),
+    }
+}
+
 /// Builds every mesh in `MeshId` order and prepares it for the GPU.
 pub fn build_all_meshes() -> Vec<OptimizedMesh> {
     let imported = assets::load();
-    for_each_mesh(|id| optimize(id, imported[id].clone().unwrap_or_else(|| build(id))))
+    for_each_mesh(|id| optimize(imported[id].clone().unwrap_or_else(|| build(id)), traits(id)))
 }
 
 /// Runs `f` for every mesh id, spread over all cores (AO baking dominates).

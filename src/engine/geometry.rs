@@ -6,11 +6,12 @@ use std::ops::Range;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
-use crate::engine::mesh::{Chunk, Lod, OptimizedMesh};
+use crate::engine::mesh::{Chunk, Lod, MeshTraits, OptimizedMesh};
 use crate::engine::types::Vertex;
 
 /// One mesh inside the arena. All index ranges are absolute.
 pub struct GpuMesh {
+    pub traits: MeshTraits,
     /// Level 0 is the full mesh. Errors never decrease along the chain.
     pub lods: Vec<Lod>,
     pub shadow: Range<u32>,
@@ -52,6 +53,7 @@ impl GeometryArena {
                     (lo.min(p), hi.max(p))
                 });
                 GpuMesh {
+                    traits: m.traits,
                     radius: (hi - lo).length() * 0.5,
                     lods: m.lods.iter().map(absolute).collect(),
                     shadow: absolute(&m.shadow).range,

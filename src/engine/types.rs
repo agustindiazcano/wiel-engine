@@ -376,6 +376,16 @@ impl HudVertex {
     }
 }
 
+/// Position of a mesh in the list given to `Renderer::new`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct MeshIndex(pub usize);
+
+impl From<MeshId> for MeshIndex {
+    fn from(id: MeshId) -> Self {
+        Self(id as usize)
+    }
+}
+
 /// Built-in procedural mesh identifiers.
 #[repr(usize)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

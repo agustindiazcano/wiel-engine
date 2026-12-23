@@ -8,7 +8,7 @@ use glam::Vec3;
 use meshopt::{SimplifyOptions, SimplifyVertex, VertexDataAdapter};
 
 use super::terrain::{CHUNKS, CHUNK_QUADS};
-use crate::engine::types::{MeshData, MeshId, Vertex};
+use crate::engine::types::{MeshData, MeshIndex, Vertex};
 
 /// Detail levels per mesh, the full mesh included.
 pub const MAX_LODS: usize = 5;
@@ -65,6 +65,7 @@ pub struct Chunk {
 }
 
 pub struct OptimizedMesh {
+    pub traits: MeshTraits,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u16>,
     /// Level 0 is the full mesh. Errors never decrease along the chain.
@@ -74,9 +75,11 @@ pub struct OptimizedMesh {
     pub chunks: Vec<Chunk>,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq)]
-enum Kind {
+/// How the levels of a mesh are built and drawn.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum MeshKind {
     /// Rigid prop.
+    #[default]
     Static,
     /// Rigid, but too thin for topology-breaking fallbacks.
     Thin,
@@ -85,57 +88,56 @@ enum Kind {
     /// Keeps only level 0 and its full mesh as caster.
     Full,
     Grass,
+    /// Built by `grid`: split in chunks with their own bounds and levels, drawn last.
     Terrain,
 }
 
-fn kind(id: usize) -> Kind {
-    let is = |m: MeshId| m as usize == id;
-    if is(MeshId::Terrain) || is(MeshId::TerrainAlien) || is(MeshId::TerrainWaste) || is(MeshId::TerrainRefinery) || is(MeshId::TerrainJungle) || is(MeshId::TerrainIce) {
-        Kind::Terrain
-    } else if is(MeshId::ZombieLod) || is(MeshId::XenomorphLod) || (MeshId::Raptor as usize..=MeshId::Walker as usize).contains(&id) {
-        Kind::Creature
-    } else if is(MeshId::ZombieUnified) || is(MeshId::XenomorphUnified) || is(MeshId::Tree) || is(MeshId::TreeLod) || is(MeshId::TerrainCity) || is(MeshId::Carrier) || is(MeshId::Sea) || is(MeshId::Seabed) || is(MeshId::Islet) || is(MeshId::SelectRing) || is(MeshId::RiverWater) || is(MeshId::JungleTree) || is(MeshId::Palm) || is(MeshId::Fern) {
-        Kind::Full
-    } else if is(MeshId::GrassPatch) {
-        Kind::Grass
-    } else if is(MeshId::BarbedWire) {
-        Kind::Thin
-    } else {
-        Kind::Static
-    }
+/// What the renderer has to know about a mesh besides its triangles.
+#[derive(Copy, Clone, Debug)]
+pub struct MeshTraits {
+    pub kind: MeshKind,
+    /// Noisy organic surface: normals may deviate much more than on manufactured props.
+    pub organic: bool,
+    pub casts_shadow: bool,
+    /// Blended after everything opaque (`MAT_WATER`).
+    pub water: bool,
+    /// Cheaper mesh that casts the shadow of this one.
+    pub shadow_mesh: Option<MeshIndex>,
 }
 
-fn is_organic(id: usize) -> bool {
-    [MeshId::AlienHiveSpire, MeshId::HiveArch, MeshId::ResinWall, MeshId::HiveTendrils].iter().any(|&m| m as usize == id)
+impl Default for MeshTraits {
+    fn default() -> Self {
+        Self { kind: MeshKind::Static, organic: false, casts_shadow: true, water: false, shadow_mesh: None }
+    }
 }
 
 /// Levels of one mesh, collected as `u32` lists before they are ordered and concatenated.
 type Level = (Vec<u32>, f32);
 
-/// Builds the LOD chain of mesh `id` and reorders indices and vertices for the GPU.
-pub fn optimize(id: usize, mesh: MeshData) -> OptimizedMesh {
-    let kind = kind(id);
+/// Builds the LOD chain of a mesh and reorders indices and vertices for the GPU.
+pub fn optimize(mesh: MeshData, traits: MeshTraits) -> OptimizedMesh {
+    let kind = traits.kind;
     let base: Vec<u32> = mesh.indices.iter().map(|&i| i as u32).collect();
     let mut ctx = Ctx::new(&mesh.vertices);
-    if is_organic(id) {
+    if traits.organic {
         ctx.weights = (ORGANIC_NORMAL_WEIGHT, ORGANIC_COLOR_WEIGHT);
-    } else if kind != Kind::Creature && ctx.extent(&base) < SMALL_MESH {
+    } else if kind != MeshKind::Creature && ctx.extent(&base) < SMALL_MESH {
         ctx.weights = (SMALL_NORMAL_WEIGHT, SMALL_COLOR_WEIGHT);
     }
 
-    if kind == Kind::Terrain {
-        return terrain(&ctx, &base);
+    if kind == MeshKind::Terrain {
+        return terrain(&ctx, &base, traits);
     }
 
     let levels = match kind {
-        Kind::Static | Kind::Thin => ctx.chain(&base, kind == Kind::Thin),
-        Kind::Creature => ctx.creature_chain(&base),
-        Kind::Grass => grass_chain(&base),
-        Kind::Full | Kind::Terrain => vec![(base.clone(), 0.0)],
+        MeshKind::Static | MeshKind::Thin => ctx.chain(&base, kind == MeshKind::Thin),
+        MeshKind::Creature => ctx.creature_chain(&base),
+        MeshKind::Grass => grass_chain(&base),
+        MeshKind::Full | MeshKind::Terrain => vec![(base.clone(), 0.0)],
     };
     let shadow = match kind {
-        Kind::Static | Kind::Thin => ctx.shadow(&base, SHADOW_ERROR),
-        Kind::Creature => ctx.shadow(&base, CREATURE_SHADOW_ERROR),
+        MeshKind::Static | MeshKind::Thin => ctx.shadow(&base, SHADOW_ERROR),
+        MeshKind::Creature => ctx.shadow(&base, CREATURE_SHADOW_ERROR),
         _ => (base.clone(), 0.0),
     };
 
@@ -149,7 +151,7 @@ pub fn optimize(id: usize, mesh: MeshData) -> OptimizedMesh {
     let lods: Vec<Lod> = levels.into_iter().map(&mut push).collect();
     let shadow = push(shadow);
     let (vertices, indices) = fetch_order(&mesh.vertices, &all);
-    OptimizedMesh { vertices, indices, lods, shadow, chunks: Vec::new() }
+    OptimizedMesh { traits, vertices, indices, lods, shadow, chunks: Vec::new() }
 }
 
 /// Orders vertices by first use (level 0 first), keeping every range valid.
@@ -179,7 +181,7 @@ fn grass_chain(base: &[u32]) -> Vec<Level> {
     levels
 }
 
-fn terrain(ctx: &Ctx, base: &[u32]) -> OptimizedMesh {
+fn terrain(ctx: &Ctx, base: &[u32], traits: MeshTraits) -> OptimizedMesh {
     let per_chunk = CHUNK_QUADS * CHUNK_QUADS * 6;
     let mut per_level: Vec<Vec<Level>> = Vec::with_capacity(CHUNKS * CHUNKS);
     for chunk in base.chunks_exact(per_chunk) {
@@ -223,7 +225,7 @@ fn terrain(ctx: &Ctx, base: &[u32]) -> OptimizedMesh {
     }
     let (vertices, indices) = fetch_order(ctx.vertices, &all);
     let full = Lod { range: 0..base.len() as u32, error: 0.0 };
-    OptimizedMesh { vertices, indices, lods: vec![full.clone()], shadow: full, chunks }
+    OptimizedMesh { traits, vertices, indices, lods: vec![full.clone()], shadow: full, chunks }
 }
 
 struct Ctx<'a> {
@@ -441,6 +443,7 @@ pub fn cluster_indices(vertices: &[Vertex], indices: &[u32], cell: f32, shading:
 mod tests {
     use super::*;
     use crate::engine::mesh::build_all_meshes;
+    use crate::engine::types::MeshId;
 
     fn all_lods(m: &OptimizedMesh) -> impl Iterator<Item = &Lod> {
         m.lods.iter().chain([&m.shadow]).chain(m.chunks.iter().flat_map(|c| &c.lods))
