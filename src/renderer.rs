@@ -1001,8 +1001,9 @@ impl Renderer {
                 look.sky.space.is_some() as u32 as f32,
                 look.sky.space.unwrap_or(0.0),
             ],
-            light_count: [0.0, look.clear_water as u32 as f32, look.view as u32 as f32, look.waves.max(0.0)],
+            light_count: [0.0, look.clear_water as u32 as f32, look.view as u32 as f32, look.sea.map_or(look.waves.max(0.0), |s| s.crest())],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
+            sea: look.sea.unwrap_or_else(|| crate::sea::Sea::swell(look.waves.max(0.0), elapsed_time)).pack(),
         };
         self.light_len = 0;
     }

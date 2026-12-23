@@ -2,6 +2,13 @@
 
 > **Última actualización**: 2026-12-23 (ART)
 
+## Forma del mar (2026-12-23, versión `v0.1.3`, rama `feat/sea-shape`)
+- `src/sea.rs`: `Sea` tiene hasta 8 olas y 2 remolinos. `Sea::surface` da altura y pendiente con la misma fórmula que `waves` en `common.wgsl`: si cambia una, cambia la otra.
+- `Sea::hooke` y `silk` cambian la forma de la ola (`profile` y `crests`), y `Sea::optics` la óptica: `golden_surface` y `light_brake` en `common.wgsl`, portadas de la demo del autor. En `Standard` el shader sigue el camino de siempre.
+- `SceneLook::sea` reemplaza a `waves`. Con `sea: None`, `waves` se convierte en las cuatro olas de siempre (`Sea::swell`).
+- Espuma nueva en olas empinadas y en los brazos de los remolinos.
+- Con el mar plano, los nueve mapas de wiel-rts dan capturas idénticas a las de `v0.1.2`. No se miraron las demos de `web/` en un navegador.
+
 ## Depth prepass en PHOTOREAL (2026-12-23, versión `v0.1.2`)
 - Las mallas instanciadas escriben primero su profundidad (`Stage::DepthPrepass` en `renderer.rs`). TOASTER no cambia. `omit prepass` lo apaga para medir.
 - Mejora de 2 a 12 % en el pase principal; en EARTH no es concluyente. Probado solo en Vulkan.

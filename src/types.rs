@@ -329,9 +329,11 @@ pub struct SceneUniform {
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
     pub map_params: [f32; 4],     // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = angular radius of the planet
-    pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = view (0 eye, 1 thermal, 2 night vision)
+    pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = view (0 eye, 1 thermal, 2 night vision), w = no wave is higher
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
+    /// `Sea::pack`.
+    pub sea: [[f32; 4]; crate::sea::SEA_VECTORS],
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
