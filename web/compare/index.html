@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiel y Three.js: el mismo mar</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --wiel: #ffb454; --three: #6cc7ff; --now: var(--wiel); --panel: rgb(16 20 30 / .78); --line: rgb(255 255 255 / .16); --soft: #b9c1d0; color-scheme: dark; }
+  body.three { --now: var(--three); }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100dvh; overflow: hidden; background: #1c2130; color: #f3f5f9; font: 15px/1.4 system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  canvas.off { visibility: hidden; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #hud { top: 16px; left: 16px; padding: 12px 16px; min-width: 236px; }
+  #name { font-size: 22px; font-weight: 650; color: var(--now); }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 20px; margin: 8px 0 0; }
+  dt { color: var(--soft); } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #bar { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 32px); }
+  button { font: inherit; color: inherit; background: rgb(255 255 255 / .09); border: 1px solid var(--line); border-radius: 7px; padding: 9px 14px; cursor: pointer; }
+  button:hover { background: rgb(255 255 255 / .18); }
+  button:focus-visible { outline: 2px solid var(--now); outline-offset: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
+  #swap { background: var(--now); border-color: transparent; color: #14181f; font-weight: 650; min-width: 178px; }
+  #result { top: 16px; right: 16px; padding: 14px 16px; width: 400px; max-width: calc(100vw - 32px); }
+  #result h2 { font-size: 16px; margin: 0 0 8px; }
+  #result p { margin: 10px 0 0; color: var(--soft); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 0; text-align: right; font-weight: 400; } th:first-child { text-align: left; color: var(--soft); }
+  thead th { font-weight: 650; } .w { color: var(--wiel); } .t { color: var(--three); }
+  #note { inset: 0; margin: auto; width: fit-content; height: fit-content; padding: 16px 22px; max-width: min(520px, calc(100vw - 32px)); }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) { #result { top: auto; bottom: 200px; } #hud { padding: 8px 12px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three/webgpu": "./node_modules/three/build/three.webgpu.js",
+  "three/tsl": "./node_modules/three/build/three.tsl.js"
+} }
+</script>
+</head>
+<body>
+<canvas id="wiel" aria-label="Mar dibujado con Wiel"></canvas>
+<canvas id="three" class="off" aria-label="Mar dibujado con Three.js"></canvas>
+<section id="hud" class="panel">
+  <div id="name">Wiel</div>
+  <dl>
+    <dt>FPS</dt><dd id="fps">–</dd>
+    <dt>CPU del motor</dt><dd id="cpu">–</dd>
+    <dt>Física (compartida)</dt><dd id="sim">–</dd>
+    <dt>Objetos</dt><dd id="things">–</dd>
+    <dt>Triángulos</dt><dd id="triangles">–</dd>
+    <dt>Llamadas de dibujo</dt><dd id="draws">–</dd>
+  </dl>
+</section>
+<section id="result" class="panel" hidden aria-live="polite"></section>
+<nav id="bar" class="panel">
+  <button id="swap" title="Tecla Espacio">Cambiar a Three.js</button>
+  <button id="boxes" title="Tecla C">Soltar 50 cajas</button>
+  <button id="balls" title="Tecla P">Soltar 50 pelotas</button>
+  <button id="many" title="Tecla L">Soltar 1.000</button>
+  <button id="clear">Vaciar</button>
+  <button id="measure" title="Tecla M">Medir los dos</button>
+</nav>
+<div id="note" class="panel" role="status">Abriendo Wiel…</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
