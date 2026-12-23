@@ -1,61 +1,38 @@
 # Wiel Engine
 
-Motor gráfico 3D experimental escrito **desde cero en Rust + WGSL (`wgpu`)**, enfocado en alcanzar **rendimiento extremo (Top 1%) en PCs de bajos recursos ("tostadoras")** manteniendo una estética táctica nítida inspirada en *Men of War*.
+Motor gráfico 3D escrito en **Rust + WGSL (`wgpu`)**, pensado para andar rápido en PCs de bajos recursos con una estética táctica nítida inspirada en *Men of War*.
 
-El repositorio tiene dos paquetes: la librería del motor (`src/`) y, en `game/`, un prototipo jugable de supervivencia táctica 3D con un campo de batalla procedural, soldado jugable y oleadas escalables de zombies.
+Este repositorio es **solo el motor**, como librería. El juego que lo usa es [Wiel RTS](https://github.com/agustindiazcano/wiel-rts).
+
+## Usarlo
+```toml
+[dependencies]
+wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine", tag = "v0.1.0" }
+```
+
+La escena mínima está en [examples/hello.rs](examples/hello.rs):
+```sh
+cargo run --release --example hello              # abre una ventana; Tab cambia el modo gráfico
+cargo run --release --example hello -- foto.png  # dibuja un cuadro sin ventana
+```
+
+La API todavía puede cambiar entre versiones: conviene fijar un `tag`. El repositorio aún no tiene licencia.
 
 ## Filosofía del Motor
 - **Forward Rendering liviano en `wgpu`**: soporte nativo para DirectX 12, Vulkan y fallback OpenGL sin la sobrecarga de pipelines deferred ni raytracing.
 - **GPU Instancing masivo**: cientos de entidades, props y partículas renderizados en una fracción mínima de *draw calls*.
 - **Estética *Men of War* económica**: luz direccional cálida + sombra *shadow map* 1024×1024 con PCF 3×3 y *texel snapping* + iluminación hemisférica (cielo frío / tierra cálida) + niebla atmosférica + *tone mapping* ACES.
-- **Geometría generada por código**: los personajes y props principales salen de `game/tools/models` como glTF y van embebidos en el ejecutable; el resto se genera al arrancar. Sin mallas ni texturas de terceros.
+- **Geometría por código o glTF**: constructor de mallas con biseles, lofts y oclusión horneada, más un importador de `.glb`. LOD y sombras automáticos.
 - **Optimización orientada a hardware**: diseño orientado a datos (cache-friendly), *frustum culling* en CPU, grilla espacial $O(1)$ y hoja de ruta hacia optimización a nivel máquina (ver [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md)).
 
 ## Requisitos
 - [Rust](https://www.rust-lang.org/) (edición 2021+, probado con `rustc 1.99`)
 - GPU compatible con DX12, Vulkan o OpenGL (incluye GPUs integradas antiguas).
 
-## Compilar y Ejecutar
-```powershell
-# Compilar ejecutable nativo optimizado
-cargo build --release
-
-# Ejecutar el prototipo
-.\target\release\wiel_rts.exe
-```
-
-## Usar el motor en otro proyecto
-```toml
-[dependencies]
-wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine" }
-```
-El ejemplo mínimo es [examples/hello.rs](examples/hello.rs): `cargo run --release --example hello`.
-
-## Controles del Prototipo (Jugador vs Zombies)
-| Acción | Control |
-|---|---|
-| Moverse (relativo a cámara) | `W A S D` o Flechas |
-| Apuntar en 3D | Mouse |
-| Disparar | Click Izquierdo |
-| Recargar / Reiniciar al morir | `R` (o `Enter` al morir) |
-| Correr (gasta stamina) | `Shift` |
-| Dash táctico | `Espacio` |
-| Rotar cámara | `Q` / `E` o Click Derecho + arrastrar |
-| Zoom | Rueda del mouse |
-| Salir | `Esc` |
-
-La barra de título muestra telemetría en vivo: **FPS, frametime (ms), Draw Calls, Instancias totales, Instancias culled, Oleada, Zombies, Kills, HP y Munición**.
+- Un compilador de C++ (lo necesita `meshopt`); en Windows, las Build Tools de Visual Studio.
+- El sonido funciona solo en Windows; en otros sistemas el motor corre en silencio.
 
 ## Documentación
-- [game/tools/models/README.md](game/tools/models/README.md): model generator (glTF and STL). References in [game/assets/models/REFERENCES.md](game/assets/models/REFERENCES.md).
-- [AGENTS.md](AGENTS.md) — Contexto del proyecto, estándares de ingeniería y reglas de commits atómicos.
-- [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md) — Plan maestro de optimización a nivel máquina (GPU, CPU/SoA, SIMD, compilador).
-
-## Recorridos sin ventana
-
-```sh
-cd game
-cargo run --release -- --headless --script sandbox/patrol.txt
-```
-
-El recorrido ejecuta el juego sin ventana a 1280×720 y guarda los PNG en `game/sandbox/out/`. Sin `--headless` abre la ventana normal. El comando de consola `lineup` agrega cuatro hostiles con semilla fija delante del punto inicial; `cam hostile 0` encuadra el primero. `cam prop crate|tree|spire|egg N` inspecciona el escenario y `cam free` devuelve el control.
+- [AGENTS.md](AGENTS.md): qué va en el motor y qué en el juego, arquitectura y reglas.
+- [docs/PERFORMANCE_ARCHITECTURE.md](docs/PERFORMANCE_ARCHITECTURE.md): diseño y mediciones de rendimiento.
+- [docs/OPTIMIZATION_PLAN.md](docs/OPTIMIZATION_PLAN.md): plan de optimización.

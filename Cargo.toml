@@ -1,13 +1,12 @@
 [workspace]
-members = ["game"]
 exclude = ["bench"]
-default-members = [".", "game"]
 
 [package]
 name = "wiel_engine"
 version = "0.1.0"
 edition = "2021"
 description = "3D engine for slow PCs, built on wgpu"
+repository = "https://github.com/agustindiazcano/wiel-engine"
 
 [dependencies]
 winit = "0.30"
