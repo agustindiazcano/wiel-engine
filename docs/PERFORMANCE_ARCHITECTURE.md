@@ -98,6 +98,25 @@ Tried without a measurable gain, so not kept: cheaper normals and a material tab
 full fog, shadow filtering and shadowed sun light, a separate submission for the offscreen passes, DX12 instead of Vulkan, a present queue of 1, and shader modules
 without wgpu's runtime checks.
 
+## Depth prepass in PHOTOREAL (2026-12-23)
+
+With the same geometry and a flat color, the main pass of EARTH drops from about 26 to 5 ms: PHOTOREAL is limited by pixel
+shading, not by vertices. The instanced meshes now write their depth first, so hidden pixels are not shaded. The
+terrain stays out because it is drawn last. Console `omit prepass` turns it off.
+
+UHD 620, 1920x1009, frozen scene, on and off alternated in one run (54 blocks, each against its two neighbors). Change in
+main pass time, prepass included:
+
+| Scene | Median | 95% interval |
+|---|---|---|
+| OPEN SEA | -12.0% | -16.8 to -9.9 |
+| LOST VALLEY | -3.0% | -6.1 to -0.6 |
+| NEON SQUARE | -2.8% | -8.0 to -1.6 |
+| LV-2 | -2.3% | -4.9 to -0.2 |
+| EARTH | -1.9% | -8.5 to +2.5 (not conclusive) |
+
+Between 4 and 59 pixels per capture change, where two surfaces share the same depth. The other modes and backends were not timed.
+
 ## Compared with Three.js
 
 Measured on one frame of the real map (UHD 620, 1920x1009, TOASTER, `bench/realmap`): engine 64 FPS, Three.js with
@@ -133,7 +152,8 @@ fragment shading, both run on the same GPU and the gap depends on the shaders al
   50 draws, so CPU culling is not the bottleneck. It also needs storage buffers and optional features that the
   target hardware may lack.
 - **Hi-Z occlusion culling.** The tactical camera looks down on an open arena, so little is occluded.
-- **Depth prepass.** It doubles vertex work, which is the scarce resource here.
+- **Depth prepass in TOASTER.** Not measured. Its pixels are much cheaper, so there is less to save (PHOTOREAL has one, see below).
+- **Per-tile light lists.** A 64 px mask of the 12 point lights gave the same image and no gain (+1%, within noise).
 - **Clustered or deferred lighting.** There is one sun and two local lights.
 - **Threaded simulation.** Useful above roughly 2000 entities; thread wake-ups cost more than the work below that.
 
