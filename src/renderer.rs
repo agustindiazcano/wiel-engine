@@ -69,7 +69,8 @@ struct BloomResources {
 }
 
 /// Bits of `Renderer::skip`. `pixels` shrinks the scissor to one pixel: only vertex work is left.
-pub const SKIP_NAMES: [&str; 7] = ["terrain", "grass", "props", "characters", "creatures", "sky", "pixels"];
+/// `prepass` keeps the image and only turns the optimization off.
+pub const SKIP_NAMES: [&str; 8] = ["terrain", "grass", "props", "characters", "creatures", "sky", "pixels", "prepass"];
 
 /// Milliseconds spent on the CPU in the steps of `render` that can block.
 #[derive(Copy, Clone, Debug, Default)]
@@ -101,6 +102,8 @@ fn pick_lod(lods: &[Lod], max_error_sq: f32) -> usize {
 /// Forward pipelines of one graphics mode (static meshes, creatures, sky).
 pub struct ScenePipelines {
     statics: wgpu::RenderPipeline,
+    /// Only in PHOTOREAL, where shading a hidden pixel costs more than drawing the geometry twice.
+    prepass: Option<PrepassPipelines>,
     /// One per rig.
     creatures: Vec<wgpu::RenderPipeline>,
     sky: wgpu::RenderPipeline,
@@ -108,6 +111,25 @@ pub struct ScenePipelines {
     water: wgpu::RenderPipeline,
     /// Soft smoke and fire, after the water.
     sprites: wgpu::RenderPipeline,
+}
+
+struct PrepassPipelines {
+    depth: wgpu::RenderPipeline,
+    /// `statics` that also accepts the depth the prepass left.
+    shade: wgpu::RenderPipeline,
+}
+
+/// What a geometry pipeline draws.
+#[derive(Copy, Clone, PartialEq)]
+enum Stage {
+    Shadow,
+    Opaque,
+    /// Writes depth and no color.
+    DepthPrepass,
+    /// Shades what the prepass left visible.
+    AfterPrepass,
+    /// Blends over the opaque scene without writing depth.
+    Water,
 }
 
 /// Writes per-frame data through the staging belt, which reuses its mapped chunks.
@@ -680,10 +702,10 @@ impl Renderer {
         let shadow_pipeline = shadow_pipe(&toaster_shaders.statics, InstanceRaw::desc());
         let creature_shadow_pipelines = toaster_shaders.creatures.iter().map(|m| shadow_pipe(m, CreatureInstance::desc())).collect();
 
-        let toaster = scene_pipelines(&device, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
+        let toaster = scene_pipelines(&device, GraphicsMode::Toaster, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
         let photoreal = (!options.lazy).then(|| {
             let modules = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir);
-            scene_pipelines(&device, &scene_pipeline_layout, &modules, &sky_shader, hdr_format)
+            scene_pipelines(&device, GraphicsMode::Photoreal, &scene_pipeline_layout, &modules, &sky_shader, hdr_format)
         });
 
         // Fullscreen HDR bloom post-process pipelines
@@ -912,7 +934,7 @@ impl Renderer {
             let dir = self.shader_dir.as_deref();
             let sky = shaders::module(&self.device, "sky_shader", wgsl!(in dir; "common.wgsl", "sky.wgsl"));
             let modules = scene_modules(&self.device, graphics_mode, &self.rigs, dir);
-            self.photoreal = Some(scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, self.hdr_format));
+            self.photoreal = Some(scene_pipelines(&self.device, graphics_mode, &self.scene_layout, &modules, &sky, self.hdr_format));
         }
         // The length of the second row of view-projection is cot(fov_y / 2).
         let cot = view_proj.row(1).truncate().length();
@@ -1016,7 +1038,7 @@ impl Renderer {
         let sky = shaders::module(&self.device, "sky_variant", wgsl!(in Some(dir); "common.wgsl", "sky.wgsl"));
         let build = |mode, format| {
             let modules = scene_modules(&self.device, mode, &self.rigs, Some(dir));
-            scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, format)
+            scene_pipelines(&self.device, mode, &self.scene_layout, &modules, &sky, format)
         };
         let set = [build(GraphicsMode::Toaster, self.color_format), build(GraphicsMode::Photoreal, self.hdr_format)];
         self.variants.push(set);
@@ -1416,6 +1438,29 @@ impl Renderer {
             if skips(6) {
                 main_pass.set_scissor_rect(0, 0, 1, 1);
             }
+            let kind = |mesh: &GpuMesh| match mesh.traits.kind {
+                _ if !mesh.chunks.is_empty() => 0,
+                MeshKind::Grass => 1,
+                _ => 2,
+            };
+            // Depth of the instanced meshes, so each of their pixels is shaded about once. The
+            // terrain goes last and hides nothing, so it stays out.
+            let prepass = pipes.prepass.as_ref().filter(|_| !skips(7) && !self.draw_batches.is_empty());
+            if let Some(p) = prepass {
+                self.arena.bind(&mut main_pass);
+                main_pass.set_pipeline(&p.depth);
+                main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                for batch in &self.draw_batches {
+                    let mesh = &self.arena.meshes[batch.mesh_idx];
+                    if !mesh.chunks.is_empty() || mesh.traits.water || skips(kind(mesh)) {
+                        continue;
+                    }
+                    let range = mesh.lods[batch.lod].range.clone();
+                    triangles += range.len() as u32 / 3 * (batch.end - batch.start);
+                    self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
+                    draw_calls += 1;
+                }
+            }
             // Characters bind their own vertex and index buffers, so they go before the arena.
             if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
                 let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
@@ -1432,7 +1477,7 @@ impl Renderer {
             // The terrain covers most of the screen; drawing it after everything else lets
             // early-Z reject every ground pixel hidden under props/creatures (no double shading).
             if !self.draw_batches.is_empty() {
-                main_pass.set_pipeline(&pipes.statics);
+                main_pass.set_pipeline(prepass.map_or(&pipes.statics, |p| &p.shade));
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
                 for terrain_pass in [false, true] {
@@ -1441,12 +1486,7 @@ impl Renderer {
                         if mesh.chunks.is_empty() == terrain_pass || mesh.traits.water {
                             continue;
                         }
-                        let kind = match mesh.traits.kind {
-                            _ if terrain_pass => 0,
-                            MeshKind::Grass => 1,
-                            _ => 2,
-                        };
-                        if skips(kind) {
+                        if skips(kind(mesh)) {
                             continue;
                         }
                         let instances = batch.start..batch.end;
@@ -2109,6 +2149,7 @@ fn scene_modules(device: &wgpu::Device, mode: GraphicsMode, rigs: &[Rig], dir: O
 
 fn scene_pipelines(
     device: &wgpu::Device,
+    mode: GraphicsMode,
     layout: &wgpu::PipelineLayout,
     modules: &SceneModules,
     sky: &wgpu::ShaderModule,
@@ -2117,12 +2158,17 @@ fn scene_pipelines(
     let geo = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
         create_geometry_pipeline(device, layout, module, instances, Some(format))
     };
+    let statics = |stage| geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), stage);
     ScenePipelines {
-        statics: geo(&modules.statics, InstanceRaw::desc()),
+        statics: statics(Stage::Opaque),
+        prepass: (mode == GraphicsMode::Photoreal).then(|| PrepassPipelines {
+            depth: statics(Stage::DepthPrepass),
+            shade: statics(Stage::AfterPrepass),
+        }),
         creatures: modules.creatures.iter().map(|m| geo(m, CreatureInstance::desc())).collect(),
         sky: create_sky_pipeline(device, layout, sky, format),
         sprites: create_sprite_pipeline(device, layout, &modules.sprites, format),
-        water: geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), true),
+        water: statics(Stage::Water),
     }
 }
 
@@ -2165,24 +2211,26 @@ fn create_geometry_pipeline(
     instances: wgpu::VertexBufferLayout<'static>,
     color: Option<wgpu::TextureFormat>,
 ) -> wgpu::RenderPipeline {
-    geometry_pipeline(device, layout, module, instances, color, false)
+    let stage = if color.is_some() { Stage::Opaque } else { Stage::Shadow };
+    geometry_pipeline(device, layout, module, instances, color, stage)
 }
 
-/// `water` selects the blended surface stage.
 fn geometry_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     instances: wgpu::VertexBufferLayout<'static>,
     color: Option<wgpu::TextureFormat>,
-    water: bool,
+    stage: Stage,
 ) -> wgpu::RenderPipeline {
+    let water = stage == Stage::Water;
+    let depth_only = stage == Stage::DepthPrepass;
     let targets = [color.map(|format| wgpu::ColorTargetState {
         format,
         blend: water.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        write_mask: wgpu::ColorWrites::ALL,
+        write_mask: if depth_only { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
     })];
-    let is_shadow = color.is_none();
+    let is_shadow = stage == Stage::Shadow;
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if is_shadow { "shadow_geometry" } else { "scene_geometry" }),
         layout: Some(layout),
@@ -2194,7 +2242,11 @@ fn geometry_pipeline(
         },
         fragment: color.map(|_| wgpu::FragmentState {
             module,
-            entry_point: Some(if water { "fs_water" } else { "fs_main" }),
+            entry_point: Some(match stage {
+                Stage::Water => "fs_water",
+                Stage::DepthPrepass => "fs_depth",
+                _ => "fs_main",
+            }),
             targets: &targets,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         }),
@@ -2205,7 +2257,7 @@ fn geometry_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: if is_shadow { SHADOW_FORMAT } else { DEPTH_FORMAT },
             depth_write_enabled: !water,
-            depth_compare: if is_shadow { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
+            depth_compare: if is_shadow || stage == Stage::AfterPrepass { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
             stencil: wgpu::StencilState::default(),
             bias: if is_shadow {
                 wgpu::DepthBiasState {
