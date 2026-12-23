@@ -104,7 +104,8 @@ async function measure() {
     $('note').textContent = `Midiendo ${NAMES[name]} (${round + 1} de 6)…`;
     show(name); world.load(start);
     const until = performance.now() + 2600;
-    for (let k = 0; performance.now() < until; k++) {
+    // The first four waits warm up; a slow computer still gets four to measure.
+    for (let k = 0; k < 8 || performance.now() < until; k++) {
       // Four frames per wait: a wait has a cost of its own.
       let cpu = 0; const began = performance.now(); let sim = 0;
       for (let f = 0; f < 4; f++) {
