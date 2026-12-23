@@ -6,7 +6,7 @@ use glam::Vec3;
 
 use toaster_engine::mesh::builder::*;
 use toaster_engine::mesh::grid::grid;
-use super::{antarctica, jungle, carrier, city};
+use super::{antarctica, carrier, city, fortress, jungle};
 use toaster_engine::math::Ray;
 use toaster_engine::types::*;
 
@@ -20,6 +20,7 @@ pub enum GroundProfile {
     Carrier = 3,
     Jungle = 4,
     Antarctica = 5,
+    Fortress = 6,
 }
 
 #[cfg(not(test))]
@@ -63,6 +64,7 @@ pub fn terrain_ceiling() -> f32 {
         p if p == GroundProfile::Carrier as u8 => carrier::DECK_H,
         p if p == GroundProfile::Jungle as u8 => jungle::MAX_HEIGHT,
         p if p == GroundProfile::Antarctica as u8 => antarctica::MAX_HEIGHT,
+        p if p == GroundProfile::Fortress as u8 => fortress::MAX_HEIGHT,
         _ => ROLLING_MAX,
     }
 }
@@ -106,6 +108,7 @@ pub fn terrain_height(x: f32, z: f32) -> f32 {
         p if p == GroundProfile::Carrier as u8 => carrier::height(x, z),
         p if p == GroundProfile::Jungle as u8 => jungle::height(x, z),
         p if p == GroundProfile::Antarctica as u8 => antarctica::height(x, z),
+        p if p == GroundProfile::Fortress as u8 => fortress::height(x, z),
         _ => rolling_height(x, z),
     }
 }

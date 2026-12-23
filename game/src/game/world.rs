@@ -11,6 +11,7 @@ use crate::game::ids::{MapId, MeshId};
 
 mod blackstorm;
 mod carrier;
+pub mod fortress;
 mod antarctica;
 mod jungle;
 mod city;
@@ -119,6 +120,7 @@ impl World {
             MapId::Carrier => carrier::generate(),
             MapId::Antarctica => antarctica::generate(),
             MapId::Jungle => jungle::generate(),
+            MapId::Fortress => fortress::generate(),
         }
     }
 
@@ -648,7 +650,11 @@ impl World {
 
     /// Closest ground to `p` for somebody on foot, `margin` meters away from any edge.
     pub fn foothold(&self, p: Vec2, margin: f32) -> Vec2 {
-        if self.map_id == MapId::Carrier { crate::game::models::carrier::footing(p, margin) } else { p }
+        match self.map_id {
+            MapId::Carrier => crate::game::models::carrier::footing(p, margin),
+            MapId::Fortress => crate::game::models::fortress::footing(p, margin),
+            _ => p,
+        }
     }
 
     /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.
@@ -745,7 +751,7 @@ impl World {
             MapId::NeonCity => MeshId::TerrainCity,
             MapId::Blackstorm => MeshId::TerrainWaste,
             MapId::Refinery => MeshId::TerrainRefinery,
-            MapId::Carrier => MeshId::Sea,
+            MapId::Carrier | MapId::Fortress => MeshId::Sea,
             MapId::Antarctica => MeshId::TerrainIce,
             MapId::Jungle => MeshId::TerrainJungle,
         };

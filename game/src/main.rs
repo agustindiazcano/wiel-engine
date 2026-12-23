@@ -302,6 +302,7 @@ fn map_from_args() -> Option<crate::game::ids::MapId> {
         "lv2" => Some(MapId::Refinery),
         "jungle" => Some(MapId::Jungle),
         "antarctica" | "ice" => Some(MapId::Antarctica),
+        "fortress" | "island" => Some(MapId::Fortress),
         "carrier" | "sea" => Some(MapId::Carrier),
         _ => None,
     })

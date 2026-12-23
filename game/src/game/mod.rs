@@ -53,7 +53,7 @@ use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
 use crate::game::vehicles::{Controls, Vehicles};
-use crate::game::world::{refinery, Surface, World};
+use crate::game::world::{fortress, refinery, Surface, World};
 
 use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
 
@@ -210,6 +210,7 @@ impl Game {
             MapId::Carrier => crate::game::models::GroundProfile::Carrier,
             MapId::Antarctica => crate::game::models::GroundProfile::Antarctica,
             MapId::Jungle => crate::game::models::GroundProfile::Jungle,
+            MapId::Fortress => crate::game::models::GroundProfile::Fortress,
             _ => crate::game::models::GroundProfile::Rolling,
         });
         if map == MapId::NeonCity {
@@ -223,8 +224,12 @@ impl Game {
         self.nav.rebuild(&self.world);
         self.zombies.set_map(&self.world);
         self.camera.reach = self.world.arena_half_size + 2.0;
-        self.camera.far = if map == MapId::Carrier { 1400.0 } else { 220.0 };
-        self.camera.command_reach = if map == MapId::Carrier { 170.0 } else { 62.0 };
+        self.camera.far = if matches!(map, MapId::Carrier | MapId::Fortress) { 1400.0 } else { 220.0 };
+        self.camera.command_reach = match map {
+            MapId::Carrier => 170.0,
+            MapId::Fortress => 110.0,
+            _ => 62.0,
+        };
         self.menu.map_id = map;
         self.restart();
         if map == MapId::AlienHive {
@@ -327,6 +332,11 @@ impl Game {
             for k in 0..8 {
                 self.allies.enlist(k, Vec2::new(6.5 + (k % 4) as f32 * 1.5, -29.0 - (k / 4) as f32 * 1.6), 0.0);
             }
+        }
+        if self.world.map_id == MapId::Fortress {
+            self.player.position = fortress::BEACH;
+            self.player.yaw = 0.0;
+            self.allies.spawn_platoon(fortress::BEACH);
         }
         if !self.allies.allies.is_empty() {
             for ally in &mut self.allies.allies {

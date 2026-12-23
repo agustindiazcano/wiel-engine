@@ -20,7 +20,7 @@ pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: O
     SceneLook {
         lighting,
         sky: Sky { time_of_day, alien: map == MapId::AlienHive, scorched: storm, space },
-        clear_water: map == MapId::Carrier,
+        clear_water: matches!(map, MapId::Carrier | MapId::Fortress),
         scene: map as u32,
     }
 }
@@ -214,6 +214,42 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> Lighting {
                 fog_color: [0.035, 0.055, 0.10],
                 fog_start: 140.0,
                 fog_end: 760.0,
+                flashlight: 1.0,
+            },
+        },
+        // Fortress island: early sun over the sea, a little haze.
+        MapId::Fortress => match time_of_day {
+            TimeOfDay::Day => Lighting {
+                sun_dir: Vec3::new(0.62, 0.46, -0.58).normalize(),
+                sun_color: [1.32, 1.10, 0.84],
+                ambient: 0.50,
+                sky_color: [0.52, 0.62, 0.78],
+                ground_color: [0.16, 0.22, 0.26],
+                fog_color: [0.70, 0.73, 0.76],
+                fog_start: 180.0,
+                fog_end: 1000.0,
+                flashlight: 0.0,
+            },
+            TimeOfDay::Sunset => Lighting {
+                sun_dir: Vec3::new(0.62, 0.22, 0.75).normalize(),
+                sun_color: [1.45, 0.70, 0.34],
+                ambient: 0.38,
+                sky_color: [0.52, 0.40, 0.52],
+                ground_color: [0.16, 0.12, 0.14],
+                fog_color: [0.72, 0.42, 0.30],
+                fog_start: 180.0,
+                fog_end: 1000.0,
+                flashlight: 0.3,
+            },
+            TimeOfDay::Night => Lighting {
+                sun_dir: Vec3::new(-0.42, 0.62, 0.66).normalize(),
+                sun_color: [0.26, 0.36, 0.56],
+                ambient: 0.24,
+                sky_color: [0.10, 0.16, 0.28],
+                ground_color: [0.03, 0.05, 0.08],
+                fog_color: [0.035, 0.055, 0.10],
+                fog_start: 180.0,
+                fog_end: 1000.0,
                 flashlight: 1.0,
             },
         },

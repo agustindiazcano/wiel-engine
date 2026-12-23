@@ -19,6 +19,8 @@ pub enum MapId {
     Jungle = 6,
     /// Research station with infected.
     Antarctica = 7,
+    /// Island with an old fort: jets, landing craft and soldiers that shoot back.
+    Fortress = 8,
 }
 
 impl MapId {
@@ -32,7 +34,8 @@ impl MapId {
             Self::Refinery => Self::Carrier,
             Self::Carrier => Self::Jungle,
             Self::Jungle => Self::Antarctica,
-            Self::Antarctica => Self::EarthOutpost,
+            Self::Antarctica => Self::Fortress,
+            Self::Fortress => Self::EarthOutpost,
         }
     }
 
@@ -46,6 +49,7 @@ impl MapId {
             Self::Carrier => "OPEN SEA CARRIER",
             Self::Jungle => "LOST VALLEY",
             Self::Antarctica => "ANTARCTICA",
+            Self::Fortress => "FORTRESS ISLAND",
         }
     }
 }
@@ -190,7 +194,14 @@ pub enum MeshId {
     Seabed = 126,
     /// Flat ring of radius 1 under selected vehicles.
     SelectRing = 127,
-    COUNT = 128,
+    // Fortress island.
+    FortressIsle = 128,
+    FortWall = 129,
+    FortTower = 130,
+    FortGate = 131,
+    FortBarracks = 132,
+    Hedgehog = 133,
+    COUNT = 134,
 }
 
 impl MeshId {

@@ -7,6 +7,7 @@ mod carbine;
 pub mod carrier;
 pub mod city;
 pub mod antarctica;
+pub mod fortress;
 pub mod jungle;
 pub mod drones;
 mod dropship;
@@ -159,6 +160,12 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::Serac as usize => antarctica::serac(),
         i if i == MeshId::IceModule as usize => antarctica::module(),
         i if i == MeshId::Radome as usize => antarctica::radome(),
+        i if i == MeshId::FortressIsle as usize => fortress::terrain(),
+        i if i == MeshId::FortWall as usize => fortress::wall(),
+        i if i == MeshId::FortTower as usize => fortress::tower(),
+        i if i == MeshId::FortGate as usize => fortress::gate(),
+        i if i == MeshId::FortBarracks as usize => fortress::barracks(),
+        i if i == MeshId::Hedgehog as usize => fortress::hedgehog(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }
@@ -166,7 +173,7 @@ fn build(id: usize) -> MeshData {
 fn traits(id: usize) -> MeshTraits {
     use MeshId::*;
     let any = |list: &[MeshId]| list.iter().any(|&m| m as usize == id);
-    let kind = if any(&[Terrain, TerrainAlien, TerrainWaste, TerrainRefinery, TerrainJungle, TerrainIce]) {
+    let kind = if any(&[Terrain, TerrainAlien, TerrainWaste, TerrainRefinery, TerrainJungle, TerrainIce, FortressIsle]) {
         MeshKind::Terrain
     } else if any(&[ZombieLod, XenomorphLod, Raptor, Rex, Squid, Android, Juggernaut, Sentinel, Walker]) {
         MeshKind::Creature
