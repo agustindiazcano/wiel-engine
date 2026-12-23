@@ -331,6 +331,16 @@ impl Game {
         self.player.yaw = Insertion::yaw(map);
     }
 
+    /// Restart of the pause menu: on the fortress island it plays the assault again. After a death,
+    /// `restart` goes straight back to the battle.
+    pub fn restart_mission(&mut self) {
+        if self.world.map_id == MapId::Fortress {
+            self.switch_map(MapId::Fortress);
+        } else {
+            self.restart();
+        }
+    }
+
     pub fn restart(&mut self) {
         self.world_changed = true;
         self.player.reset();
@@ -464,7 +474,7 @@ impl Game {
                     self.menu.open = false;
                 }
                 MenuAction::Restart => {
-                    self.restart();
+                    self.restart_mission();
                     self.menu.open = false;
                 }
                 MenuAction::ChangeMap(map) => {
@@ -1625,5 +1635,29 @@ impl Game {
 
     pub fn player_ammo(&self) -> u32 {
         self.player.ammo
+    }
+}
+
+#[cfg(test)]
+mod mission_tests {
+    use super::*;
+
+    #[test]
+    fn restarting_the_island_plays_the_assault_and_dying_does_not() {
+        let mut game = Game::new(1280.0, 720.0);
+        game.switch_map(MapId::Fortress);
+        assert!(game.cinematic_active());
+        let settle = |g: &mut Game| {
+            g.skip_cinematic();
+            g.step(0.016, 1280.0, 720.0);
+        };
+        settle(&mut game);
+        assert!(!game.cinematic_active() && game.allies.count() == 10);
+        game.restart();
+        assert!(!game.cinematic_active() && game.allies.count() == 10);
+        game.restart_mission();
+        assert!(game.cinematic_active() && game.allies.count() == 0);
+        settle(&mut game);
+        assert!(!game.cinematic_active() && game.allies.count() == 10);
     }
 }

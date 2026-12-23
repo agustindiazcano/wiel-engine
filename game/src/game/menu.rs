@@ -155,6 +155,7 @@ impl PauseMenu {
                 MapId::Antarctica => "MAP: ANTARCTICA STATION  (NEXT: FORTRESS)",
                 MapId::Fortress => "MAP: FORTRESS ISLAND  (NEXT: EARTH)",
             },
+            5 if self.map_id == MapId::Fortress => "RESTART MISSION  (CINEMATIC)",
             5 => "RESTART BATTLE",
             EXIT_INDEX => "EXIT GAME",
             _ => "",
