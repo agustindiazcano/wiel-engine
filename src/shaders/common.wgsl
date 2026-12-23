@@ -16,7 +16,7 @@ struct SceneUniform {
     map_params: vec4<f32>,   // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = radius of the planet
     light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = no wave is higher
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
-    sea: array<vec4<f32>, 11>, // `Sea::pack`: x, z, phase and height of 8 waves, then whirlpools
+    sea: array<vec4<f32>, 15>, // `Sea::pack`: x, z, phase and height of 8 waves, whirlpools (8 to 10), pressures, shape, saturations
 };
 
 @group(0) @binding(0)
@@ -243,7 +243,7 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
 // and no copy of the depth buffer is needed. Rivers use the same surface, opaque.
 
 // Funnel and spiral arms of a whirlpool (`Whirlpool::height` in sea.rs). `w` = center, radius, depth.
-fn whirlpool(p: vec2<f32>, w: vec4<f32>, turn: f32) -> f32 {
+fn whirlpool(p: vec2<f32>, w: vec4<f32>, turn: f32, saturation: f32) -> f32 {
     let q = p - w.xy;
     let s = length(q) / w.z;
     if (w.w == 0.0 || s >= 5.0) {
@@ -252,7 +252,7 @@ fn whirlpool(p: vec2<f32>, w: vec4<f32>, turn: f32) -> f32 {
     // The angle is undefined at the very center.
     let angle = atan2(q.y, q.x + select(0.0, 1e-5, abs(q.x) < 1e-5));
     let arms = 0.06 * sin(3.0 * angle + 3.77 * s - turn) * smoothstep(0.15, 1.0, s);
-    return w.w * (arms - 1.0 / (1.0 + pow(max(s, 1e-4), 1.65))) * (1.0 - smoothstep(2.5, 5.0, s));
+    return w.w * (arms - (1.0 + saturation) / (1.0 + saturation + pow(max(s, 1e-4), 1.65))) * (1.0 - smoothstep(2.5, 5.0, s));
 }
 
 // Foam drawn out along the arms.
@@ -267,7 +267,25 @@ fn whirlpool_foam(p: vec2<f32>, w: vec4<f32>, turn: f32) -> f32 {
 }
 
 fn whirlpools(p: vec2<f32>) -> f32 {
-    return whirlpool(p, scene.sea[8], scene.sea[10].x) + whirlpool(p, scene.sea[9], scene.sea[10].y);
+    return whirlpool(p, scene.sea[8], scene.sea[10].x, scene.sea[14].x) + whirlpool(p, scene.sea[9], scene.sea[10].y, scene.sea[14].y);
+}
+
+// Heights and derivatives of four waves at `phase` (`profile` in sea.rs).
+struct Crests { h: vec4<f32>, d: vec4<f32> };
+fn crests(phase: vec4<f32>, pressure: vec4<f32>) -> Crests {
+    let s = sin(phase);
+    let c = cos(phase);
+    let shape = scene.sea[13];
+    if (shape.x == 0.0 && shape.y == 0.0) {
+        return Crests(s, c);
+    }
+    let u = max(1.0 - abs(s), vec4<f32>(1e-4));
+    let steep = pow(u, pressure - 1.0);
+    let sharp = (steep * u - 0.45) * 2.15;
+    let d_sharp = -2.15 * pressure * steep * sign(s) * c;
+    let smoothed = s + shape.y * 0.8 * cos(phase * 2.0);
+    let d_smooth = c - shape.y * 1.6 * sin(phase * 2.0);
+    return Crests(mix(smoothed, sharp, shape.x), mix(d_smooth, d_sharp, shape.x));
 }
 
 // x = height, yz = slope: `Sea::surface` in sea.rs. Far away the triangles are larger than the
@@ -279,13 +297,15 @@ fn waves(p: vec2<f32>) -> vec3<f32> {
     let fade = 1.0 - smoothstep(120.0, 360.0, distance(p, scene.camera_pos.xz));
     let phase = p.x * scene.sea[0] + p.y * scene.sea[2] - scene.sea[4];
     let height = scene.sea[6] * fade;
-    let c = cos(phase) * height;
-    var out = vec3<f32>(dot(sin(phase), height), dot(c, scene.sea[0]), dot(c, scene.sea[2]));
+    let first = crests(phase, scene.sea[11]);
+    let c = first.d * height;
+    var out = vec3<f32>(dot(first.h, height), dot(c, scene.sea[0]), dot(c, scene.sea[2]));
     if (scene.sea[10].w > 0.0) {
         let phase2 = p.x * scene.sea[1] + p.y * scene.sea[3] - scene.sea[5];
         let height2 = scene.sea[7] * fade;
-        let c2 = cos(phase2) * height2;
-        out = out + vec3<f32>(dot(sin(phase2), height2), dot(c2, scene.sea[1]), dot(c2, scene.sea[3]));
+        let second = crests(phase2, scene.sea[12]);
+        let c2 = second.d * height2;
+        out = out + vec3<f32>(dot(second.h, height2), dot(c2, scene.sea[1]), dot(c2, scene.sea[3]));
     }
     if (scene.sea[10].z > 0.0) {
         let h = whirlpools(p);
@@ -338,6 +358,110 @@ fn caustics(p: vec2<f32>, t: f32) -> f32 {
     return k * k * k * k;
 }
 
+// ---- Agustin Diaz-Cano's optics (`Optics::Golden` and `Optics::Sapito` in sea.rs), from the
+// shader of his ocean demo with its default numbers. Names as in his register of techniques.
+const PHI: f32 = 1.6180339887;
+const PHI_SQ: f32 = 2.6180339887;
+
+fn golden_optics() -> bool {
+    return scene.sea[13].z > 0.0;
+}
+
+// Ripples of four octaves, each turned by the golden angle and scaled by phi ("micro").
+fn golden_ripples(uv: vec2<f32>, t: f32) -> f32 {
+    var p = uv * 0.42;
+    var h = 0.0;
+    var amp = 0.5;
+    var pressure = 1.2;
+    for (var i = 0; i < 4; i = i + 1) {
+        let wx = 1.0 - abs(sin(p.x + sin(p.y + t * 2.1)));
+        let wy = 1.0 - abs(cos(p.y + cos(p.x - t * 1.7)));
+        let sharp = pow(max(wx * wy, 1e-5), pressure);
+        let soft = sin(p.x + t * 2.0) * cos(p.y - t * 1.6) * 0.5 + 0.5;
+        h = h + amp * mix(soft, sharp, scene.sea[13].x);
+        p = vec2<f32>(-0.7373688 * p.x + 0.6754903 * p.y, -0.6754903 * p.x - 0.7373688 * p.y) * PHI + vec2<f32>(t * 0.35, -t * 0.25);
+        amp = amp / PHI;
+        pressure = pressure * 1.1;
+    }
+    return clamp(h, 0.0, 1.0);
+}
+
+// "Light brake by saturation": light left `v = 1 - (S / 0.25)^phi` after `depth` meters. The red
+// dies first, as he describes it; his demo has the exponents the other way round.
+fn light_brake(lit: vec3<f32>, p: vec3<f32>, depth: f32, shadow: f32) -> vec3<f32> {
+    let t = scene.camera_pos.w;
+    let s = clamp(min(depth, 26.0) * 0.0085, 0.001, 0.2492);
+    let v = 1.0 - pow(s / 0.25, PHI);
+    let absorb = mix(vec3<f32>(1.0), vec3<f32>(PHI_SQ, PHI, 1.0), 0.55);
+    // His (0.14, 0.90, 0.96) and (0.25, 0.95, 0.85) in linear light.
+    var body = vec3<f32>(0.018, 0.787, 0.913) * pow(vec3<f32>(v), absorb);
+    let near = 1.0 - smoothstep(70.0, 160.0, distance(p, scene.camera_pos.xyz));
+    var ripple = 0.5;
+    if (near > 0.0) {
+        ripple = golden_ripples(p.xz, t);
+        let web = pow(golden_ripples(p.xz * 1.35 + t * 0.38, t), PHI_SQ) * 2.8;
+        body = body + vec3<f32>(0.051, 0.888, 0.694) * (web * v * smoothstep(-0.1, 1.2, depth) * 0.85 * near);
+    }
+    let light = water_light(0.35 + 0.65 * shadow) * 0.36;
+    let cover = (0.48 + (1.0 - v) * 0.48) * smoothstep(-0.15, 0.85, depth);
+    let foam = smoothstep(0.24, 0.76, (1.0 - smoothstep(0.0, 0.35, depth)) * 0.9 + (ripple - 0.5) * 0.24);
+    // His demo blends display colors: mixing the square roots comes close.
+    let seen = mix(sqrt(max(lit, vec3<f32>(0.0))), sqrt(body * light), cover);
+    return mix(seen * seen, water_light(shadow) * 0.90, foam * 0.88);
+}
+
+// Ring of foam round the wall of the funnel.
+fn golden_ring(p: vec2<f32>, w: vec4<f32>) -> f32 {
+    let k = (length(p - w.xy) / w.z * 14.5 - 12.5) * 0.18;
+    return exp(-k * k) * w.w * 0.0625 * 1.35;
+}
+
+fn golden_surface(p: vec3<f32>, shadow: f32) -> vec4<f32> {
+    let to_cam = scene.camera_pos.xyz - p;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let t = scene.camera_pos.w;
+    let wave = waves(p.xz);
+    var n = normalize(vec3<f32>(-wave.y, 1.0, -wave.z));
+    // Smaller than a pixel far away.
+    let near = 1.0 - smoothstep(60.0, 180.0, dist);
+    var h0 = 0.5;
+    if (near > 0.0) {
+        h0 = golden_ripples(p.xz, t);
+        let hx = golden_ripples(p.xz + vec2<f32>(0.18, 0.0), t);
+        let hz = golden_ripples(p.xz + vec2<f32>(0.0, 0.18), t);
+        n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * (0.42 * 4.5 * near));
+    }
+    var r = reflect(-v, n);
+    r.y = abs(r.y);
+
+    // "Impedance": ((0.145 - 0.082) / (0.145 + 0.082))^2
+    let r0 = 0.0770;
+    let cos_t = clamp(dot(n, v), 0.001, 1.0);
+    var curve = pow(1.0 - cos_t, PHI_SQ);
+    if (scene.sea[13].z > 1.5) {
+        let quarter = PI * 0.5;
+        let theta = max(acos(cos_t), 0.01);
+        curve = pow(PHI, -(quarter / theta) * ((quarter - theta) / quarter) * 2.2);
+    }
+    let fres = clamp(r0 + (1.0 - r0) * curve, 0.0, 1.0) * 0.86 * 0.95;
+
+    let ndh = max(dot(n, normalize(scene.sun_dir.xyz + v)), 0.0);
+    let glint = (pow(ndh, 220.0) * 4.2 + pow(ndh, 30.0) * 0.45) * shadow;
+    var col = sky_env(r) * fres + scene.sun_color.rgb * glint;
+    var a = max(fres, clamp(glint, 0.0, 1.0));
+
+    var crest = wave.x * 0.9;
+    if (scene.sea[10].z > 0.0) {
+        crest = crest + (golden_ring(p.xz, scene.sea[8]) + golden_ring(p.xz, scene.sea[9])) * 0.7;
+    }
+    let foam = smoothstep(0.24, 0.76, clamp(crest, 0.0, 1.0) + (h0 - 0.5) * 0.24) * 0.88;
+    col = mix(col, water_light(shadow) * 0.90, foam);
+    a = mix(a, 1.0, foam);
+    let fog = fog_factor(dist);
+    return vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog));
+}
+
 // Color of a surface seen through the water above it.
 fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
     // The waves never reach their nominal height.
@@ -347,6 +471,9 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
     let depth = waves(p.xz).x - p.y;
     if (depth <= 0.0) {
         return lit;
+    }
+    if (golden_optics()) {
+        return light_brake(lit, p, depth, shadow);
     }
     let t = scene.camera_pos.w;
     let vy = normalize(scene.camera_pos.xyz - p).y;
@@ -373,6 +500,9 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
 fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
     let dist = length(scene.camera_pos.xyz - p);
     var col = SCATTER * water_light(1.0);
+    if (golden_optics()) {
+        col = light_brake(vec3<f32>(0.0), p, -p.y, 1.0);
+    }
     if (dist < 320.0) {
         let q = p.xz + refraction(p);
         let lod = clamp(log2(dist * 0.045), 0.0, 9.0);
@@ -387,6 +517,9 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
 
 // Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
 fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
+    if (golden_optics()) {
+        return golden_surface(p, shadow);
+    }
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
