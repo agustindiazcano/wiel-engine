@@ -9,6 +9,7 @@ pub mod drones;
 pub mod effects;
 pub mod hud;
 pub mod insertion;
+pub mod lighting;
 pub mod menu;
 pub mod nav;
 pub mod player;
@@ -777,17 +778,14 @@ impl Game {
         if std::mem::take(&mut self.world_changed) {
             renderer.invalidate_static_shadows();
         }
-        renderer.storm = self.storm.storm;
-        renderer.lightning = self.storm.flash;
-        renderer.space = self.arrival.space();
+        let look = lighting::look(self.menu.time_of_day, self.world.map_id, self.storm.storm, self.storm.flash, self.arrival.space());
         renderer.begin_frame(
             eye,
             target,
             vp,
             frustum,
             self.menu.graphics_mode,
-            self.menu.time_of_day,
-            self.world.map_id,
+            &look,
             self.elapsed,
             flash_pos,
             flash_dir,

@@ -14,12 +14,12 @@ use winit::window::Window;
 
 use crate::engine::geometry::{GeometryArena, GpuMesh};
 use crate::engine::characters::{CharacterId, Characters, Frame, Targets, BONES};
+use crate::engine::lighting::SceneLook;
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
 use crate::engine::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MapId, MeshId, RenderStats, SceneUniform,
-    TimeOfDay, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
+    GraphicsMode, HudVertex, InstanceRaw, MeshId, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -58,335 +58,6 @@ const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
 /// Beast rigs in draw order, starting at `MeshId::Raptor`.
 const BEASTS: [MeshId; 7] =
     [MeshId::Raptor, MeshId::Rex, MeshId::Squid, MeshId::Android, MeshId::Juggernaut, MeshId::Sentinel, MeshId::Walker];
-
-struct LightingPreset {
-    sun_dir: Vec3,
-    sun_color: [f32; 3],
-    ambient: f32,
-    sky_color: [f32; 3],
-    ground_color: [f32; 3],
-    fog_color: [f32; 3],
-    fog_start: f32,
-    fog_end: f32,
-    flashlight: f32,
-}
-
-fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> LightingPreset {
-    match map_id {
-        MapId::EarthOutpost => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.55, 0.78, 0.30).normalize(),
-                sun_color: [1.05, 0.96, 0.82],
-                ambient: 0.44,
-                sky_color: [0.48, 0.60, 0.78],
-                ground_color: [0.24, 0.19, 0.13],
-                fog_color: [0.58, 0.64, 0.70],
-                fog_start: 48.0,
-                fog_end: 148.0,
-                flashlight: 0.0,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.84, 0.27, -0.47).normalize(),
-                sun_color: [1.25, 0.66, 0.36],
-                ambient: 0.34,
-                sky_color: [0.55, 0.32, 0.44],
-                ground_color: [0.20, 0.12, 0.09],
-                fog_color: [0.52, 0.30, 0.26],
-                fog_start: 38.0,
-                fog_end: 130.0,
-                flashlight: 0.45,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.42, 0.72, -0.55).normalize(),
-                sun_color: [0.22, 0.34, 0.58],
-                ambient: 0.18,
-                sky_color: [0.08, 0.13, 0.24],
-                ground_color: [0.03, 0.04, 0.06],
-                fog_color: [0.04, 0.06, 0.11],
-                fog_start: 26.0,
-                fog_end: 105.0,
-                flashlight: 1.0,
-            },
-        },
-        MapId::NeonCity => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.35, 0.82, 0.45).normalize(),
-                sun_color: [0.92, 0.90, 0.86],
-                ambient: 0.50,
-                sky_color: [0.55, 0.60, 0.70],
-                ground_color: [0.20, 0.20, 0.22],
-                fog_color: [0.58, 0.61, 0.67],
-                fog_start: 50.0,
-                fog_end: 170.0,
-                flashlight: 0.0,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.82, 0.30, -0.48).normalize(),
-                sun_color: [1.30, 0.55, 0.35],
-                ambient: 0.32,
-                sky_color: [0.50, 0.28, 0.45],
-                ground_color: [0.16, 0.10, 0.12],
-                fog_color: [0.42, 0.22, 0.32],
-                fog_start: 40.0,
-                fog_end: 150.0,
-                flashlight: 0.5,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.30, 0.80, -0.52).normalize(),
-                sun_color: [0.26, 0.27, 0.44],
-                ambient: 0.36,
-                sky_color: [0.26, 0.17, 0.38],
-                ground_color: [0.15, 0.08, 0.15],
-                fog_color: [0.07, 0.04, 0.11],
-                fog_start: 36.0,
-                fog_end: 140.0,
-                flashlight: 1.0,
-            },
-        },
-        // Clear pre-strike sky; `Renderer::storm` blends toward `storm_preset()`.
-        MapId::Blackstorm => LightingPreset {
-            sun_dir: Vec3::new(0.30, 0.80, 0.52).normalize(),
-            sun_color: [1.12, 1.04, 0.92],
-            ambient: 0.46,
-            sky_color: [0.62, 0.68, 0.78],
-            ground_color: [0.25, 0.22, 0.18],
-            fog_color: [0.60, 0.67, 0.78],
-            fog_start: 70.0,
-            fog_end: 215.0,
-            flashlight: 0.0,
-        },
-        // Jungle: humid green air.
-        MapId::Jungle => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.38, 0.80, 0.34).normalize(),
-                sun_color: [1.16, 1.06, 0.80],
-                ambient: 0.46,
-                sky_color: [0.52, 0.62, 0.56],
-                ground_color: [0.20, 0.22, 0.12],
-                fog_color: [0.55, 0.64, 0.54],
-                fog_start: 30.0,
-                fog_end: 140.0,
-                flashlight: 0.0,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.76, 0.32, -0.50).normalize(),
-                sun_color: [1.32, 0.68, 0.34],
-                ambient: 0.34,
-                sky_color: [0.46, 0.36, 0.38],
-                ground_color: [0.18, 0.13, 0.08],
-                fog_color: [0.52, 0.36, 0.24],
-                fog_start: 28.0,
-                fog_end: 125.0,
-                flashlight: 0.4,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.40, 0.72, -0.50).normalize(),
-                sun_color: [0.20, 0.32, 0.42],
-                ambient: 0.20,
-                sky_color: [0.09, 0.15, 0.20],
-                ground_color: [0.03, 0.05, 0.04],
-                fog_color: [0.03, 0.06, 0.065],
-                fog_start: 20.0,
-                fog_end: 95.0,
-                flashlight: 1.0,
-            },
-        },
-        // Antarctica: low sun and blowing snow.
-        MapId::Antarctica => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.62, 0.50, 0.44).normalize(),
-                sun_color: [0.92, 0.88, 0.82],
-                ambient: 0.46,
-                sky_color: [0.56, 0.68, 0.86],
-                ground_color: [0.38, 0.42, 0.48],
-                fog_color: [0.72, 0.79, 0.87],
-                fog_start: 34.0,
-                fog_end: 165.0,
-                flashlight: 0.0,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.80, 0.26, -0.46).normalize(),
-                sun_color: [1.20, 0.62, 0.42],
-                ambient: 0.36,
-                sky_color: [0.44, 0.42, 0.62],
-                ground_color: [0.28, 0.24, 0.32],
-                fog_color: [0.60, 0.46, 0.50],
-                fog_start: 30.0,
-                fog_end: 150.0,
-                flashlight: 0.35,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.42, 0.66, -0.52).normalize(),
-                sun_color: [0.22, 0.34, 0.50],
-                ambient: 0.26,
-                sky_color: [0.10, 0.18, 0.28],
-                ground_color: [0.07, 0.10, 0.14],
-                fog_color: [0.05, 0.085, 0.13],
-                fog_start: 24.0,
-                fog_end: 115.0,
-                flashlight: 1.0,
-            },
-        },
-        // Open sea: clear air, so the ship is seen from far away.
-        MapId::Carrier => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.46, 0.66, 0.52).normalize(),
-                sun_color: [1.22, 1.14, 1.00],
-                ambient: 0.50,
-                sky_color: [0.52, 0.66, 0.86],
-                ground_color: [0.16, 0.22, 0.26],
-                fog_color: [0.62, 0.72, 0.82],
-                fog_start: 260.0,
-                fog_end: 1150.0,
-                flashlight: 0.0,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.62, 0.22, 0.75).normalize(),
-                sun_color: [1.45, 0.70, 0.34],
-                ambient: 0.38,
-                sky_color: [0.52, 0.40, 0.52],
-                ground_color: [0.16, 0.12, 0.14],
-                fog_color: [0.72, 0.42, 0.30],
-                fog_start: 220.0,
-                fog_end: 1050.0,
-                flashlight: 0.3,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.42, 0.62, 0.66).normalize(),
-                sun_color: [0.26, 0.36, 0.56],
-                ambient: 0.24,
-                sky_color: [0.10, 0.16, 0.28],
-                ground_color: [0.03, 0.05, 0.08],
-                fog_color: [0.035, 0.055, 0.10],
-                fog_start: 140.0,
-                fog_end: 760.0,
-                flashlight: 1.0,
-            },
-        },
-        // LV-2: thin ochre air by day, cold and industrial by night.
-        MapId::Refinery => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(-0.48, 0.70, -0.52).normalize(),
-                sun_color: [1.08, 0.94, 0.76],
-                ambient: 0.42,
-                sky_color: [0.50, 0.52, 0.58],
-                ground_color: [0.26, 0.20, 0.15],
-                fog_color: [0.58, 0.50, 0.42],
-                fog_start: 55.0,
-                fog_end: 190.0,
-                flashlight: 0.25,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(-0.66, 0.42, -0.62).normalize(),
-                sun_color: [1.22, 0.70, 0.42],
-                ambient: 0.36,
-                sky_color: [0.38, 0.36, 0.50],
-                ground_color: [0.20, 0.13, 0.10],
-                fog_color: [0.40, 0.27, 0.25],
-                fog_start: 45.0,
-                fog_end: 175.0,
-                flashlight: 0.55,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.40, 0.74, -0.54).normalize(),
-                sun_color: [0.24, 0.30, 0.46],
-                ambient: 0.24,
-                sky_color: [0.12, 0.15, 0.26],
-                ground_color: [0.06, 0.05, 0.06],
-                fog_color: [0.05, 0.055, 0.09],
-                fog_start: 32.0,
-                fog_end: 130.0,
-                flashlight: 1.0,
-            },
-        },
-        MapId::AlienHive => match time_of_day {
-            TimeOfDay::Day => LightingPreset {
-                sun_dir: Vec3::new(0.45, 0.72, 0.38).normalize(),
-                sun_color: [0.68, 0.86, 0.84],
-                ambient: 0.34,
-                sky_color: [0.18, 0.34, 0.38],
-                ground_color: [0.06, 0.09, 0.08],
-                fog_color: [0.14, 0.24, 0.26],
-                fog_start: 30.0,
-                fog_end: 115.0,
-                flashlight: 0.45,
-            },
-            TimeOfDay::Sunset => LightingPreset {
-                sun_dir: Vec3::new(0.80, 0.28, -0.52).normalize(),
-                sun_color: [1.15, 0.38, 0.48],
-                ambient: 0.26,
-                sky_color: [0.34, 0.16, 0.36],
-                ground_color: [0.08, 0.05, 0.07],
-                fog_color: [0.22, 0.12, 0.20],
-                fog_start: 26.0,
-                fog_end: 105.0,
-                flashlight: 0.65,
-            },
-            TimeOfDay::Night => LightingPreset {
-                sun_dir: Vec3::new(-0.38, 0.70, -0.58).normalize(),
-                sun_color: [0.14, 0.32, 0.36],
-                ambient: 0.14,
-                sky_color: [0.04, 0.11, 0.14],
-                ground_color: [0.02, 0.04, 0.04],
-                fog_color: [0.02, 0.05, 0.06],
-                fog_start: 20.0,
-                fog_end: 90.0,
-                flashlight: 1.0,
-            },
-        },
-    }
-}
-
-/// Sky scorched by the nanite cloud: almost no sun, fires bounce red light off the ground.
-fn storm_preset() -> LightingPreset {
-    LightingPreset {
-        sun_dir: Vec3::new(0.20, 0.90, 0.36).normalize(),
-        sun_color: [0.12, 0.12, 0.15],
-        ambient: 0.40,
-        sky_color: [0.16, 0.15, 0.19],
-        ground_color: [0.16, 0.06, 0.04],
-        fog_color: [0.035, 0.034, 0.042],
-        fog_start: 24.0,
-        fog_end: 125.0,
-        flashlight: 1.0,
-    }
-}
-
-/// Vacuum: hard sun, no haze.
-fn space_preset() -> LightingPreset {
-    LightingPreset {
-        sun_dir: Vec3::new(0.52, 0.46, 0.72).normalize(),
-        sun_color: [1.25, 1.18, 1.08],
-        ambient: 0.34,
-        sky_color: [0.34, 0.40, 0.50],
-        ground_color: [0.16, 0.16, 0.18],
-        fog_color: [0.0, 0.0, 0.0],
-        fog_start: 4000.0,
-        fog_end: 5000.0,
-        flashlight: 0.0,
-    }
-}
-
-fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-}
-
-/// Blends `a` toward `b` by `t`, then adds a lightning flash to the sky terms.
-fn blend_preset(a: LightingPreset, b: LightingPreset, t: f32, flash: f32) -> LightingPreset {
-    let bolt = [0.85 * flash, 0.90 * flash, 1.15 * flash];
-    let add = |c: [f32; 3]| [c[0] + bolt[0], c[1] + bolt[1], c[2] + bolt[2]];
-    LightingPreset {
-        sun_dir: a.sun_dir.lerp(b.sun_dir, t).normalize(),
-        sun_color: add(mix3(a.sun_color, b.sun_color, t)),
-        ambient: a.ambient + (b.ambient - a.ambient) * t + 0.25 * flash,
-        sky_color: add(mix3(a.sky_color, b.sky_color, t)),
-        ground_color: mix3(a.ground_color, b.ground_color, t),
-        fog_color: { let f = mix3(a.fog_color, b.fog_color, t); [f[0] + 0.25 * bolt[0], f[1] + 0.25 * bolt[1], f[2] + 0.25 * bolt[2]] },
-        fog_start: a.fog_start + (b.fog_start - a.fog_start) * t,
-        fog_end: a.fog_end + (b.fog_end - a.fog_end) * t,
-        flashlight: a.flashlight + (b.flashlight - a.flashlight) * t,
-    }
-}
 
 struct BloomResources {
     hdr_view: wgpu::TextureView,
@@ -598,9 +269,9 @@ pub struct Renderer {
     /// Depth of the static casters alone, and the draw that starts `shadow_map` from it every
     /// frame. `None` on GL, where static casters are drawn every frame instead.
     static_shadow: Option<StaticShadow>,
-    /// Light matrix and map of the current frame, and those `static_shadow` was drawn with.
-    shadow_key: (Mat4, MapId),
-    static_shadow_key: Option<(Mat4, MapId)>,
+    /// Light matrix and scene of the current frame, and those `static_shadow` was drawn with.
+    shadow_key: (Mat4, u32),
+    static_shadow_key: Option<(Mat4, u32)>,
     /// `Rg11b10Ufloat` where renderable (half the bandwidth), else `Rgba16Float`.
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_sampler: wgpu::Sampler,
@@ -668,11 +339,6 @@ pub struct Renderer {
     culled_count: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
-    /// BLACKSTORM sky darkening (0 = clear, 1 = scorched) and lightning flash (0..1).
-    pub storm: f32,
-    pub lightning: f32,
-    /// Angular radius (sine) of the planet when the scene is in space.
-    pub space: Option<f32>,
     // Point lights of the frame: [pos, radius, color, intensity] and squared distance to the target.
     lights: [[f32; 8]; MAX_POINT_LIGHTS],
     light_dist2: [f32; MAX_POINT_LIGHTS],
@@ -801,7 +467,6 @@ impl Renderer {
         });
 
         let gpu_timer = (!timing_features.is_empty()).then(|| GpuTimer::new(&device, &queue));
-        let default_preset = lighting_preset(TimeOfDay::Day, MapId::EarthOutpost);
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene_uniform_buffer"),
             size: std::mem::size_of::<SceneUniform>() as wgpu::BufferAddress,
@@ -1085,7 +750,7 @@ impl Renderer {
             depth_view,
             shadow_view,
             static_shadow,
-            shadow_key: (Mat4::IDENTITY, MapId::EarthOutpost),
+            shadow_key: (Mat4::IDENTITY, 0),
             static_shadow_key: None,
             bloom_bgl,
             bloom_sampler,
@@ -1127,13 +792,10 @@ impl Renderer {
             camera_pos: Vec3::ZERO,
             lod_slope: 0.0,
             shadow_center: Vec3::ZERO,
-            sun_dir: default_preset.sun_dir,
+            sun_dir: Vec3::Y,
             culled_count: 0,
             graphics_mode: GraphicsMode::Toaster,
-            clear_color: default_preset.fog_color,
-            storm: 0.0,
-            lightning: 0.0,
-            space: None,
+            clear_color: [0.0; 3],
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
             light_dist2: [0.0; MAX_POINT_LIGHTS],
             light_len: 0,
@@ -1173,8 +835,7 @@ impl Renderer {
         view_proj: Mat4,
         frustum: Frustum,
         graphics_mode: GraphicsMode,
-        time_of_day: TimeOfDay,
-        map_id: MapId,
+        look: &SceneLook,
         elapsed_time: f32,
         flash_pos: Vec3,
         flash_dir: Vec3,
@@ -1203,18 +864,12 @@ impl Renderer {
         let pixels_per_radian = cot * self.size.1 as f32 * 0.5;
         self.lod_slope = self.by_mode(LOD_ERROR_PX) / pixels_per_radian.max(1.0);
 
-        let mut preset = lighting_preset(time_of_day, map_id);
-        if map_id == MapId::Blackstorm {
-            preset = blend_preset(preset, storm_preset(), self.storm.clamp(0.0, 1.0), self.lightning.clamp(0.0, 1.5));
-        }
-        if self.space.is_some() {
-            preset = space_preset();
-        }
+        let preset = &look.lighting;
         self.clear_color = preset.fog_color;
         self.sun_dir = preset.sun_dir;
 
         let light_view_proj = compute_snapped_light_view_proj(self.shadow_center, preset.sun_dir);
-        self.shadow_key = (light_view_proj, map_id);
+        self.shadow_key = (light_view_proj, look.scene);
         let norm_flash_dir = if flash_dir.length_squared() > 1e-6 {
             flash_dir.normalize()
         } else {
@@ -1253,7 +908,7 @@ impl Renderer {
                 preset.ground_color[0],
                 preset.ground_color[1],
                 preset.ground_color[2],
-                time_of_day as u32 as f32,
+                look.sky.time_of_day as u32 as f32,
             ],
             flash_pos: [flash_pos.x, flash_pos.y, flash_pos.z, muzzle_intensity],
             flash_dir: [
@@ -1264,12 +919,12 @@ impl Renderer {
             ],
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             map_params: [
-                (map_id == MapId::AlienHive) as u32 as f32,
-                if map_id == MapId::Blackstorm { self.storm.clamp(0.0, 1.0) } else { 0.0 },
-                self.space.is_some() as u32 as f32,
-                self.space.unwrap_or(0.0),
+                look.sky.alien as u32 as f32,
+                look.sky.scorched,
+                look.sky.space.is_some() as u32 as f32,
+                look.sky.space.unwrap_or(0.0),
             ],
-            light_count: [0.0, (map_id == MapId::Carrier) as u32 as f32, 0.0, 0.0],
+            light_count: [0.0, look.clear_water as u32 as f32, 0.0, 0.0],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
         self.light_len = 0;

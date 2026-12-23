@@ -7,6 +7,7 @@ pub mod geometry;
 pub mod gpu_timer;
 pub mod shaders;
 pub mod input;
+pub mod lighting;
 pub mod math;
 pub mod mesh;
 pub mod os;
