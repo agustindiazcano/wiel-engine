@@ -9,16 +9,15 @@ use crate::game::models::{terrain_ceiling, terrain_height};
 use toaster_engine::renderer::Renderer;
 use toaster_engine::types::InstanceRaw;
 use crate::game::ids::{MapId, MeshId};
-use crate::game::ordnance::glow;
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
 
 
 /// Flight of a bullet as it is seen: slower than the real one, so a burst reads as a string of
-/// separate glowing rounds. The hit itself is instant.
+/// separate dashes. The hit itself is instant.
 const BULLET_SPEED: f32 = 135.0;
-const BULLET_LEN: f32 = 1.1;
+const BULLET_LEN: f32 = 1.7;
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -454,8 +453,6 @@ impl Effects {
             // Tracer mesh spans -0.9..+0.9 along Z with base radius ~0.046.
             let model = Mat4::from_scale_rotation_translation(Vec3::new(0.62 * far, 0.62 * far, BULLET_LEN / 1.8), Quat::from_rotation_arc(Vec3::Z, dir), pos);
             renderer.submit(MeshId::Tracer, InstanceRaw::new(model, t.color), pos, BULLET_LEN + far);
-            let c = [t.color[0], t.color[1], t.color[2]].map(|v| (v * 255.0) as u8);
-            glow(renderer, pos, 0.10 * far, c, 1.0);
         }
 
         // Particles (blood, concrete sparks, dust, muzzle flecks, flames)
