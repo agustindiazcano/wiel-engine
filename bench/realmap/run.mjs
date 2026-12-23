@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), REPO = path.resolve(HERE, '../..');
 const WORK = path.resolve(process.argv[2]), ROUNDS = +(process.argv[3] || 5);
-const EXE = path.resolve(process.argv[4] || path.join(REPO, 'target/release/toaster_game.exe'));
+const EXE = path.resolve(process.argv[4] || path.join(REPO, 'target/release/wiel_rts.exe'));
 const { chromium } = createRequire(path.join(WORK, 'x.js'))('playwright-core');
 const SIZE = '1920x1009', CAM = [14, 13, 24, 0, 1, 0], SECONDS = 6;
 const SETUP = `map earth\ngfx toaster\ntod day\nallies 0\nhud off\nwait 1\nfreeze on\nomit characters creatures\ncam pose ${CAM.join(' ')}\nframes 30\n`;

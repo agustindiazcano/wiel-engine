@@ -3,8 +3,8 @@
 
 use glam::{Mat4, Quat};
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 pub fn build(lod: u8) -> MeshData {
     let mut b = MeshBuilder::with_lod(MAT_SKIN, lod);

@@ -3,8 +3,8 @@
 
 use glam::{Quat, Vec3};
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 pub fn build() -> MeshData {
     let mut b = MeshBuilder::new(MAT_PAINT);

@@ -1,10 +1,10 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
-use toaster_engine::camera::TacticalCamera;
+use wiel_engine::camera::TacticalCamera;
 use crate::game::models::terrain_height;
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::MeshId;
 use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::nav::Nav;

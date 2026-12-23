@@ -1,6 +1,6 @@
 //! Maps and meshes of the game.
 
-use toaster_engine::types::MeshIndex;
+use wiel_engine::types::MeshIndex;
 
 /// Selectable battlefield maps switchable from the Escape menu.
 #[repr(u32)]

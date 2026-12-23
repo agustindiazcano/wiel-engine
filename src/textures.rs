@@ -507,7 +507,7 @@ fn foliage(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
 }
 
-/// 8: hive resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
+/// 8: resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
 fn resin(u: f32, v: f32) -> Texel {
     let warp = tile_fbm(u, v, 4, 3, 547);
     let warp2 = tile_fbm(u, v, 4, 3, 557);

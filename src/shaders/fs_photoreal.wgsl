@@ -1,6 +1,6 @@
 // PHOTOREAL fragment stage: GGX metal/rough PBR, parallax occlusion mapping, 9-fetch PCF,
 // analytic sky reflections. Linear HDR output (bloom.wgsl tonemaps).
-// Shared by static meshes, zombies and xenomorphs.
+// Shared by static meshes, creatures and characters.
 
 // Tent-filtered 5x5 PCF in 9 bilinear comparison fetches (Castano, "Shadow Mapping Summary").
 // The per-axis weights add to 12. `coord` is shadow map uv + depth.
@@ -186,7 +186,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
     let spill = eval_point_lights(in.world_pos.xyz, n) * 2.4;
     color = color + (albedo * ao + f0 * 0.5) * spill;
 
-    // Subtle rim silhouette separation + hit flash (acid green on LV-426 creatures).
+    // Subtle rim silhouette separation + hit flash (acid green on chitin).
     let rim = pow(max(1.0 - n_dot_v, 0.0), 3.2) * (0.28 + 0.72 * n_dot_l);
     color = color + mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.45) * (rim * 0.12 * ao);
     let flash_col = select(vec3<f32>(2.0, 0.85, 0.55), vec3<f32>(0.35, 2.0, 0.25), in.mat_id == MAT_CHITIN);

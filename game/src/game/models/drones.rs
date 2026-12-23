@@ -3,8 +3,8 @@
 
 use glam::{Quat, Vec3};
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 fn airframe(b: &mut MeshBuilder, hull: Rgb, eye: Rgb) {
     let dark = srgb(0.16, 0.17, 0.18);

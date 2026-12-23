@@ -82,7 +82,7 @@ fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32) -> vec3<f32> {
 
 fn alien_sky(dir: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     var col = base;
-    // Ringed gas giant (Calpamos) low over the hive.
+    // Ringed gas giant low over the horizon.
     let c = normalize(vec3<f32>(0.42, 0.34, 0.84));
     let u = normalize(cross(vec3<f32>(0.25, 1.0, 0.0), c));
     let w = cross(c, u);
@@ -114,7 +114,7 @@ fn alien_sky(dir: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     return mix(col, cloud, cover * smoothstep(0.0, 0.18, dir.y) * 0.8);
 }
 
-// LV-2 from orbit: stars and a planet with land, clouds and a lit rim of air.
+// From orbit: stars and a planet with land, clouds and a lit rim of air.
 fn space_sky(dir: vec3<f32>) -> vec3<f32> {
     let g = dir.xz / (abs(dir.y) + 0.35) * 110.0 + vec2<f32>(0.0, step(0.0, dir.y) * 57.0);
     let id = floor(g);

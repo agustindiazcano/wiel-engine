@@ -1948,33 +1948,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "toaster_engine"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "cpal",
- "glam",
- "gltf",
- "meshopt",
- "pollster",
- "rand",
- "wgpu",
- "windows-sys 0.52.0",
- "winit",
-]
-
-[[package]]
-name = "toaster_game"
-version = "0.1.0"
-dependencies = [
- "glam",
- "pollster",
- "rand",
- "toaster_engine",
- "winit",
-]
-
-[[package]]
 name = "tokio"
 version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2362,6 +2335,33 @@ dependencies = [
  "js-sys",
  "log",
  "web-sys",
+]
+
+[[package]]
+name = "wiel_engine"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cpal",
+ "glam",
+ "gltf",
+ "meshopt",
+ "pollster",
+ "rand",
+ "wgpu",
+ "windows-sys 0.52.0",
+ "winit",
+]
+
+[[package]]
+name = "wiel_rts"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "pollster",
+ "rand",
+ "wiel_engine",
+ "winit",
 ]
 
 [[package]]

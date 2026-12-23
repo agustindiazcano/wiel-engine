@@ -3,8 +3,8 @@
 
 use glam::{Quat, Vec3};
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 /// Where the feet of each passenger go, the first ones next to the doors.
 pub const HELI_SEATS: [Vec3; 10] = [

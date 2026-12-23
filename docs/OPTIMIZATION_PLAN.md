@@ -1,6 +1,6 @@
 # Plan de Optimización Top 1% — Nivel Máquina ("Bare-Metal Toaster")
 
-Este documento detalla la hoja de ruta técnica para llevar **Toaster Engine 3D** al **Top 1% mundial de rendimiento en hardware modesto**, **sin resignar calidad visual** (de hecho, mejorando estabilidad de sombras, nitidez y densidad de hordas).
+Este documento detalla la hoja de ruta técnica para llevar **Wiel Engine** al **Top 1% mundial de rendimiento en hardware modesto**, **sin resignar calidad visual** (de hecho, mejorando estabilidad de sombras, nitidez y densidad de hordas).
 
 Cada punto está diseñado para implementarse y validarse como **un commit atómico independiente** (`perf(...): ...`).
 

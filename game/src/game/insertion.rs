@@ -3,11 +3,11 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-use toaster_engine::camera::TacticalCamera;
+use wiel_engine::camera::TacticalCamera;
 use crate::game::models::terrain_height;
 use crate::game::models::vehicles::{HELI_MAST, HELI_SEATS, HELI_TAIL_ROTOR, ROTOR_RADIUS};
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::{MapId, MeshId};
 use crate::game::cinematic::CinematicEvent;
 use crate::game::effects::Effects;

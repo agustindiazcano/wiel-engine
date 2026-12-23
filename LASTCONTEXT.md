@@ -13,7 +13,7 @@
 - Siguiente paso: que el autor mire la cinemática y pruebe la batalla.
 
 ## Motor y juego separados en paquetes (2026-12-22, rama `refactor/engine-crate`, sin unir)
-- `src/` es la librería `toaster_engine`; `game/` es el paquete `toaster_game`, con assets, sandbox y herramientas. El ejecutable ahora es `target/release/toaster_game.exe`.
+- `src/` es la librería `wiel_engine`; `game/` es el paquete `wiel_rts`, con assets, sandbox y herramientas. El ejecutable ahora es `target/release/wiel_rts.exe`.
 - El motor no nombra nada del juego. El juego registra su contenido con `Content` (`src/content.rs`) y manda la luz con `SceneLook` (`src/lighting.rs`). `Options` reemplaza la lectura de argumentos dentro del motor.
 - `examples/hello.rs` dibuja una escena sin nada del juego.
 - Verificado en cada paso con 16 capturas (8 mapas, dos modos): 10 idénticas píxel a píxel; las 6 de NEON SQUARE, LOST VALLEY y ANTARCTICA difieren en menos de 500 píxeles, igual que dos corridas de la versión anterior entre sí.
@@ -100,7 +100,7 @@
 - Dependencia nueva: `meshopt` compila C++, así que el build necesita un compilador de C++ (en Windows, las Build Tools de Visual Studio).
 - Motor Rust + WGSL (`wgpu` 24, `winit` 0.30). Dos mapas: **EARTH OUTPOST** (zombies) y **LV-426 ALIEN HIVE** (xenomorfos + cinemática del dropship), seleccionables desde `Esc` → `MAP`.
 - Escuadrón con órdenes RTS, 5 armas con modelo propio, soldados detallados, PHOTOREAL corregido (mipmaps, UV de objeto, materiales por malla).
-- **Sandbox para agentes**: `toaster_engine.exe --script sandbox/gfx_tour.txt` (ver `AGENTS.md`). Las capturas quedan en `sandbox/out/`.
+- **Sandbox para agentes**: `wiel_engine.exe --script sandbox/gfx_tour.txt` (ver `AGENTS.md`). Las capturas quedan en `sandbox/out/`.
 - **Remodelado visual** en la rama `claude/wonderful-mendel-st719r` (sin PR): mallas en `src/engine/mesh/`, shaders modulares, `game/soldier.rs` con IK, mapas con props nuevos.
 - **Oficial táctico** en la rama `claude/exciting-hawking-6mc4h9` (sobre el remodelado, PR #4): `mesh/officer.rs`, `Outfit` en `game/soldier.rs`, material `MAT_TWILL`. Comparte esqueleto y anclajes de armas con el marine. Lleva `mesh/carbine.rs` como fusil de asalto. La carabina tiene 20.812 triángulos (límite 22.000) y dos materiales propios.
 - **Personajes texturados** (misma rama, PR #6): `engine/characters.rs` y `assets/characters/`. Oficial = Police_Male_02 (10.881 triángulos, teñido azul marino), marine = Military_Male_03 (15.517). Unos 9 MB por personaje dentro del ejecutable. Lavapipe, TOASTER, 30 aliados: 68 a 72 ms por cuadro contra 67 a 69 de los procedurales.

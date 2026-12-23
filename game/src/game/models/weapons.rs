@@ -3,8 +3,8 @@
 
 use glam::Quat;
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 fn steel() -> Rgb {
     srgb(0.33, 0.34, 0.36)

@@ -2,11 +2,11 @@ use glam::{Quat, Vec2, Vec3};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use toaster_engine::math::{Aabb, Transform};
+use wiel_engine::math::{Aabb, Transform};
 use crate::game::models::{grass_cover, terrain_height};
-use toaster_engine::renderer::Renderer;
-use toaster_engine::spatial::SpatialGrid;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::spatial::SpatialGrid;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::{MapId, MeshId};
 
 mod blackstorm;
@@ -854,7 +854,7 @@ fn assert_reachable(world: &World) {
 
 /// Cell size of a `SpatialGrid` that covers an arena, at least `min`.
 pub fn cell_for(arena_half_size: f32, min: f32) -> f32 {
-    min.max((arena_half_size + 4.0) * 2.0 / toaster_engine::spatial::GRID_DIM as f32)
+    min.max((arena_half_size + 4.0) * 2.0 / wiel_engine::spatial::GRID_DIM as f32)
 }
 
 #[allow(clippy::too_many_arguments)]

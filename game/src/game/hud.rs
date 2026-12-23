@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use glam::Vec2;
 
-use toaster_engine::font::{draw_text_centered, StackText};
-use toaster_engine::renderer::Renderer;
+use wiel_engine::font::{draw_text_centered, StackText};
+use wiel_engine::renderer::Renderer;
 
 /// Meters covered by the motion tracker.
 pub const TRACKER_RANGE: f32 = 30.0;
@@ -141,7 +141,7 @@ pub fn motion_tracker(r: &mut Renderer, c: &Contacts) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use toaster_engine::camera::TacticalCamera;
+    use wiel_engine::camera::TacticalCamera;
     use glam::Vec3;
 
     #[test]

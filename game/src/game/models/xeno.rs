@@ -5,8 +5,8 @@
 
 use glam::{Mat4, Quat, Vec3};
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 const HI: Rgb = [0.95, 0.95, 0.97];
 const MID: Rgb = [0.70, 0.71, 0.74];

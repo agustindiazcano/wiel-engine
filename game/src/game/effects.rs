@@ -3,11 +3,11 @@ use std::fmt::Write as _;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
-use toaster_engine::camera::TacticalCamera;
-use toaster_engine::font::{draw_text, draw_text_centered, StackText};
+use wiel_engine::camera::TacticalCamera;
+use wiel_engine::font::{draw_text, draw_text_centered, StackText};
 use crate::game::models::{terrain_ceiling, terrain_height};
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::{MapId, MeshId};
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;

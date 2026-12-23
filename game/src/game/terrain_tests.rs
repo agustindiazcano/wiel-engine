@@ -1,4 +1,4 @@
-use toaster_engine::math::Ray;
+use wiel_engine::math::Ray;
 use crate::game::models::{raycast_ground, terrain_ceiling, terrain_height};
 use glam::Vec3;
 
@@ -56,7 +56,7 @@ fn a_ray_lands_on_the_ground() {
 fn ground_stays_above_the_shadow_floor() {
     for i in -700..=700 {
         for j in -700..=700 {
-            assert!(terrain_height(i as f32 * 0.1, j as f32 * 0.1) >= toaster_engine::renderer::GROUND_FLOOR);
+            assert!(terrain_height(i as f32 * 0.1, j as f32 * 0.1) >= wiel_engine::renderer::GROUND_FLOOR);
         }
     }
 }

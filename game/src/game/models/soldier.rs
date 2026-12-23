@@ -3,8 +3,8 @@
 
 use glam::Quat;
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::types::*;
 
 /// Upper arm: shoulder -> elbow. Forearm: elbow -> wrist, plus the palm offset.
 pub const UPPER_ARM: f32 = 0.29;

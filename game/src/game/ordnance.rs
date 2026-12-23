@@ -4,8 +4,8 @@
 use glam::{Mat4, Quat, Vec3};
 use rand::Rng;
 
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::{InstanceRaw, Sprite};
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::{InstanceRaw, Sprite};
 
 use crate::game::ids::MeshId;
 use crate::game::models::terrain_height;

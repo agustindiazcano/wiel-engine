@@ -2,8 +2,8 @@
 //!
 //! Nodes are named after `MeshId`; `engine::mesh::gltf` documents the contract.
 
-use toaster_engine::mesh::gltf::load_glb;
-use toaster_engine::types::*;
+use wiel_engine::mesh::gltf::load_glb;
+use wiel_engine::types::*;
 use crate::game::ids::MeshId;
 
 const FILES: [(&str, &[u8]); 8] = [

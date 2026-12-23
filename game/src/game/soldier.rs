@@ -3,10 +3,10 @@
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-use toaster_engine::characters::{Frame, BONES};
+use wiel_engine::characters::{Frame, BONES};
 use crate::game::models::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::MeshId;
 use crate::game::content::CharacterId;
 use crate::game::weapons::WeaponKind;

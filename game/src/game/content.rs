@@ -1,9 +1,9 @@
 //! What the game registers with the engine: animation rigs, creatures and textured characters.
 
-use toaster_engine::characters::CharacterFiles;
-use toaster_engine::content::{CharacterIndex, Content, Creature, CreatureIndex, Rig};
-use toaster_engine::mesh::OptimizedMesh;
-use toaster_engine::types::MeshIndex;
+use wiel_engine::characters::CharacterFiles;
+use wiel_engine::content::{CharacterIndex, Content, Creature, CreatureIndex, Rig};
+use wiel_engine::mesh::OptimizedMesh;
+use wiel_engine::types::MeshIndex;
 use crate::game::ids::MeshId;
 
 macro_rules! rig {
@@ -116,7 +116,7 @@ mod tests {
     use glam::Vec3;
 
     use super::*;
-    use toaster_engine::characters::Bone;
+    use wiel_engine::characters::Bone;
     use crate::game::models::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
 
     #[test]

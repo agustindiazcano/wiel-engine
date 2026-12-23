@@ -74,7 +74,7 @@ pub const MAT_PLAIN: u8 = 4;
 pub const MAT_PAINT: u8 = 5;
 pub const MAT_CONCRETE: u8 = 6;
 pub const MAT_FOLIAGE: u8 = 7;
-/// Biomechanical hive resin.
+/// Biomechanical resin.
 pub const MAT_RESIN: u8 = 8;
 pub const MAT_SKIN: u8 = 9;
 pub const MAT_GUNMETAL: u8 = 10;
@@ -83,7 +83,7 @@ pub const MAT_BARK: u8 = 11;
 pub const MAT_ROCK: u8 = 12;
 /// Camouflage ripstop.
 pub const MAT_CAMO: u8 = 13;
-/// Wet xenomorph exoskeleton.
+/// Wet insect-like exoskeleton.
 pub const MAT_CHITIN: u8 = 14;
 /// Fine uniform twill: one thread per millimeter.
 pub const MAT_TWILL: u8 = 15;
@@ -328,7 +328,7 @@ pub struct SceneUniform {
     pub flash_pos: [f32; 4],      // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity (0..1)
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
-    pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = angular radius of the planet
+    pub map_params: [f32; 4],     // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = angular radius of the planet
     pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = view (0 eye, 1 thermal, 2 night vision)
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],

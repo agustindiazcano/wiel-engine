@@ -2,8 +2,8 @@
 
 use glam::Vec3;
 
-use toaster_engine::lighting::{Lighting, SceneLook, Sky, View};
-use toaster_engine::types::TimeOfDay;
+use wiel_engine::lighting::{Lighting, SceneLook, Sky, View};
+use wiel_engine::types::TimeOfDay;
 use crate::game::ids::MapId;
 
 /// Look of the frame. `storm` (0 clear, 1 scorched) and `flash` only matter on BLACKSTORM; `space`

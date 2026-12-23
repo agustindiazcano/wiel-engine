@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use super::build_all_meshes;
-use toaster_engine::mesh::grid::{CHUNKS, CHUNK_QUADS};
-use toaster_engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
+use wiel_engine::mesh::grid::{CHUNKS, CHUNK_QUADS};
+use wiel_engine::mesh::{Lod, OptimizedMesh, MAX_LODS};
 use crate::game::ids::MeshId;
 
 fn all_lods(m: &OptimizedMesh) -> impl Iterator<Item = &Lod> {

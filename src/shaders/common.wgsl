@@ -13,7 +13,7 @@ struct SceneUniform {
     flash_pos: vec4<f32>,    // xyz = player flashlight / muzzle world pos, w = muzzle flash intensity
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
-    map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = radius of the planet
+    map_params: vec4<f32>,   // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = radius of the planet
     light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision)
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };

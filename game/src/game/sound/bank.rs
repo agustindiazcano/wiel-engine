@@ -2,7 +2,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use toaster_engine::audio::{Bank, RATE};
+use wiel_engine::audio::{Bank, RATE};
 
 /// One-shot sounds, in bank order.
 #[repr(usize)]

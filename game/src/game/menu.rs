@@ -1,9 +1,9 @@
 use winit::keyboard::KeyCode;
 
-use toaster_engine::font::{draw_text_centered, measure_width};
-use toaster_engine::input::InputState;
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::{GraphicsMode, TimeOfDay};
+use wiel_engine::font::{draw_text_centered, measure_width};
+use wiel_engine::input::InputState;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::{GraphicsMode, TimeOfDay};
 use crate::game::ids::MapId;
 
 const ITEM_COUNT: usize = 7;
@@ -278,7 +278,7 @@ impl PauseMenu {
         // Title & subtitle
         draw_text_centered(
             renderer,
-            "TOASTER ENGINE 3D",
+            "WIEL RTS",
             0.5,
             0.167,
             0.0155,

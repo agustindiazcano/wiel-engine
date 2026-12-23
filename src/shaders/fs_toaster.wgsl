@@ -1,5 +1,5 @@
 // TOASTER fragment stage: one albedo/roughness fetch, Lambert + Blinn-Phong, 4-fetch PCF,
-// hemisphere ambient, fog and ACES. Shared by static meshes, zombies and xenomorphs.
+// hemisphere ambient, fog and ACES. Shared by static meshes, creatures and characters.
 
 // Tent-filtered 3x3 PCF in 4 bilinear comparison fetches (Castano, "Shadow Mapping Summary").
 // Each fetch is a hardware 2x2 PCF whose position and weight cover two texels per axis; the
@@ -112,7 +112,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
         + sheen
         + rim * (0.25 + base_color);
 
-    // Hit flash: warm on flesh, acid green on LV-426 creatures.
+    // Hit flash: warm on flesh, acid green on chitin.
     let flash_col = select(vec3<f32>(1.0, 0.42, 0.28), vec3<f32>(0.22, 0.95, 0.18), in.mat_id == MAT_CHITIN);
     lit = lit + flash_col * (flash * (0.12 + 0.40 * fres));
 

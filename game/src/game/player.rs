@@ -2,11 +2,11 @@ use glam::{Mat4, Vec2, Vec3};
 use rand::Rng;
 use winit::keyboard::KeyCode;
 
-use toaster_engine::camera::TacticalCamera;
-use toaster_engine::input::InputState;
+use wiel_engine::camera::TacticalCamera;
+use wiel_engine::input::InputState;
 use crate::game::models::terrain_height;
-use toaster_engine::renderer::Renderer;
-use toaster_engine::types::InstanceRaw;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::types::InstanceRaw;
 use crate::game::ids::MeshId;
 use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::weapons::{Inventory, WeaponKind};

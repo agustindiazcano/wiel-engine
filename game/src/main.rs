@@ -10,10 +10,10 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use toaster_engine::frame_clock::FrameClock;
+use wiel_engine::frame_clock::FrameClock;
 use crate::game::models::build_all_meshes;
-use toaster_engine::renderer::{Options, Renderer};
-use toaster_engine::types::RenderStats;
+use wiel_engine::renderer::{Options, Renderer};
+use wiel_engine::types::RenderStats;
 use crate::game::console::DebugConsole;
 use crate::game::content::content;
 use crate::game::Game;
@@ -47,7 +47,7 @@ impl ApplicationHandler for App {
         }
 
         let attrs = Window::default_attributes()
-            .with_title("Toaster Engine 3D — Men of War Zombie Prototype")
+            .with_title("Wiel RTS")
             .with_inner_size(arg_size().map_or(Size::from(LogicalSize::new(1280.0, 720.0)), Size::from))
             .with_resizable(true);
 
@@ -208,8 +208,8 @@ impl ApplicationHandler for App {
                     let ms = avg_dt * 1000.0;
                     let s = state.last_stats;
                     let mode_tag = match state.game.graphics_mode() {
-                        toaster_engine::types::GraphicsMode::Toaster => "TOASTER",
-                        toaster_engine::types::GraphicsMode::Photoreal => "PHOTOREAL",
+                        wiel_engine::types::GraphicsMode::Toaster => "TOASTER",
+                        wiel_engine::types::GraphicsMode::Photoreal => "PHOTOREAL",
                     };
                     let tod_tag = state.game.time_of_day().label();
                     let cam_tag = if state.game.camera.is_fps() {
@@ -218,7 +218,7 @@ impl ApplicationHandler for App {
                         "3RD"
                     };
                     let title = format!(
-                        "Toaster Engine 3D [{mode_tag} | {tod_tag} | {cam_tag}] | FPS: {fps} ({ms:.1}ms) | DC: {} | W{} Z:{} K:{} | {}G LV{} | Squad:{} | {} {}/{} | C:Cam B:Shop ESC:Menu",
+                        "Wiel RTS [{mode_tag} | {tod_tag} | {cam_tag}] | FPS: {fps} ({ms:.1}ms) | DC: {} | W{} Z:{} K:{} | {}G LV{} | Squad:{} | {} {}/{} | C:Cam B:Shop ESC:Menu",
                         s.draw_calls,
                         state.game.wave(),
                         state.game.alive_zombies(),
@@ -284,7 +284,7 @@ fn main() {
     if std::env::args().any(|a| a == "--headless") {
         return run_headless();
     }
-    toaster_engine::os::prioritize_frame_loop();
+    wiel_engine::os::prioritize_frame_loop();
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::default();

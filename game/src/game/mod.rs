@@ -35,12 +35,12 @@ pub mod zombie;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use winit::keyboard::KeyCode;
 
-use toaster_engine::camera::TacticalCamera;
-use toaster_engine::input::InputState;
+use wiel_engine::camera::TacticalCamera;
+use wiel_engine::input::InputState;
 use crate::game::models::{raycast_ground, terrain_height};
-use toaster_engine::renderer::Renderer;
-use toaster_engine::font::{draw_text_centered};
-use toaster_engine::types::{GraphicsMode, InstanceRaw, RenderStats, TimeOfDay};
+use wiel_engine::renderer::Renderer;
+use wiel_engine::font::{draw_text_centered};
+use wiel_engine::types::{GraphicsMode, InstanceRaw, RenderStats, TimeOfDay};
 use crate::game::ids::{MapId, MeshId};
 use crate::game::blackstorm::StormDirector;
 use crate::game::arrival::Arrival;
@@ -1047,7 +1047,7 @@ impl Game {
     /// What the keys do near or inside a vehicle.
     fn render_vehicle_hud(&self, renderer: &mut Renderer) {
         use std::fmt::Write;
-        let mut text = toaster_engine::font::StackText::<96>::new();
+        let mut text = wiel_engine::font::StackText::<96>::new();
         if self.camera.is_command() {
             for (k, v) in self.vehicles.selected().take(3).enumerate() {
                 let car = &self.vehicles.list[v];
@@ -1296,7 +1296,7 @@ impl Game {
     /// Projects the mouse cursor (or FPS crosshair) onto the terrain.
     fn pick_ground(&self) -> Option<Vec2> {
         let ray = if self.camera.is_fps() {
-            toaster_engine::math::Ray {
+            wiel_engine::math::Ray {
                 origin: self.camera.eye_position(),
                 dir: self.camera.fps_forward(),
             }
@@ -1603,7 +1603,7 @@ impl Game {
         if let Stage::Alarm(_) = self.outbreak.stage {
             use std::fmt::Write;
             let [out, safe, lost] = self.civilians.tally();
-            let mut text = toaster_engine::font::StackText::<48>::new();
+            let mut text = wiel_engine::font::StackText::<48>::new();
             let _ = write!(text, "CIVILES {out}   A SALVO {safe}   BAJAS {lost}");
             draw_text_centered(renderer, text.as_str(), 0.5, 0.142, 0.0062, 0.016, [0.84, 0.88, 0.86, 0.9]);
         }

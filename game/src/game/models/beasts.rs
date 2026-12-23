@@ -9,7 +9,7 @@
 //! - 64..=79 six-legged siege walker
 //!
 //! Pivot coordinates used here are mirrored in `anim_beast.wgsl`; keep them in sync.
-use toaster_engine::mesh::flat::*;
+use wiel_engine::mesh::flat::*;
 use glam::vec3 as v;
 
 fn sphere(b: &mut MeshBuilder, c: Vec3, r: f32, col: [f32; 3]) {

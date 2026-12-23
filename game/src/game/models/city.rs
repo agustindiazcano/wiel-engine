@@ -1,6 +1,6 @@
 //! NEON SQUARE (city) and BLACKSTORM (machine war) static meshes.
 //! Vehicles and signs face +Z with their base on y = 0.
-use toaster_engine::mesh::flat::*;
+use wiel_engine::mesh::flat::*;
 use glam::vec3 as v;
 
 /// City street layout shared with `world/city.rs`. Three avenues run along Z and three streets along

@@ -2,9 +2,9 @@ use glam::{Vec2, Vec3};
 use rand::Rng;
 
 use crate::game::models::terrain_height;
-use toaster_engine::renderer::Renderer;
-use toaster_engine::spatial::SpatialGrid;
-use toaster_engine::types::CreatureInstance;
+use wiel_engine::renderer::Renderer;
+use wiel_engine::spatial::SpatialGrid;
+use wiel_engine::types::CreatureInstance;
 use crate::game::ids::MapId;
 use crate::game::content::CreatureId;
 use crate::game::ballistics::{self, Zone};

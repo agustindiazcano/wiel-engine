@@ -402,7 +402,7 @@ impl Renderer {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
-                    label: Some("toaster_engine_device"),
+                    label: Some("wiel_engine_device"),
                     // Textured characters need BC; without it soldiers use the procedural models.
                     required_features: rg11b10 | timing_features | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
                     required_limits: limits,

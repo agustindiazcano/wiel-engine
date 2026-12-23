@@ -3,9 +3,9 @@
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
-use toaster_engine::mesh::builder::*;
-use toaster_engine::mesh::grid::grid;
-use toaster_engine::types::*;
+use wiel_engine::mesh::builder::*;
+use wiel_engine::mesh::grid::grid;
+use wiel_engine::types::*;
 
 /// Side of the ground, in meters.
 pub const SIZE: f32 = 230.0;

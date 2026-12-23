@@ -1,4 +1,4 @@
-# PENDING.md — Tareas Pendientes (Toaster Engine 3D)
+# PENDING.md — Tareas Pendientes (Wiel Engine)
 
 > **Regla**: Leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas.
 
@@ -46,7 +46,7 @@
 - [x] **OPEN SEA ampliada**: portaaviones de 280 m, tres islas, agua transparente, Little Bird, V-22 y un Black Hawk; los vehículos se eligen y reciben órdenes en modo comando (`V`).
 - [x] **LOST VALLEY** (`map jungle`): selva con río, templo, manadas de raptores y rex.
 - [x] **ANTARCTICA** (`map antarctica`): estación polar, lago helado, infectados y calamares.
-- [x] **Motor y juego en paquetes separados**: librería `toaster_engine` y `game/` (`toaster_game`), con ejemplo mínimo en `examples/hello.rs`.
+- [x] **Motor y juego en paquetes separados**: librería `wiel_engine` y `game/` (`wiel_rts`), con ejemplo mínimo en `examples/hello.rs`.
 - [x] **FORTRESS ISLAND** (`map fortress`): asalto nocturno con cinemática de 182 s, cazas de despegue vertical, antiaéreos, V-22, aerodeslizadores, AC-130, tomas en primera persona y paracaidistas.
 
 ## Pendiente (Siguiente Iteración)

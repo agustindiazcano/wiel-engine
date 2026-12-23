@@ -22,7 +22,7 @@ const MAX_REL_ERROR: f32 = 0.12;
 /// Normal weight of the quadric error. Lower values dent ribbed barrels and drop crate planks.
 const NORMAL_WEIGHT: f32 = 0.25;
 const COLOR_WEIGHT: f32 = 0.05;
-/// Noisy hive growth tolerates far more normal deviation than manufactured props, but its baked
+/// Noisy organic growth tolerates far more normal deviation than manufactured props, but its baked
 /// occlusion must survive: losing it shows as dark patches.
 const ORGANIC_NORMAL_WEIGHT: f32 = 0.05;
 const ORGANIC_COLOR_WEIGHT: f32 = 0.18;

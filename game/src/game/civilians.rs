@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::game::models::terrain_height;
-use toaster_engine::renderer::Renderer;
+use wiel_engine::renderer::Renderer;
 use crate::game::allies::make_room;
 use crate::game::nav::Nav;
 use crate::game::soldier::{self, Outfit, SoldierPose};

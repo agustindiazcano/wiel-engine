@@ -1,19 +1,19 @@
-# AGENTS.md — Toaster Engine 3D
+# AGENTS.md — Wiel Engine
 
 ## Protocolo Obligatorio de Inicio y Cierre de Sesión
 1. **Al iniciar CUALQUIER sesión**: leer obligatoriamente [PENDING.md](PENDING.md) y [LASTCONTEXT.md](LASTCONTEXT.md) antes de planificar o tocar código, para retomar el contexto exacto y las tareas pendientes.
 2. **Al cerrar un hito o sesión**: actualizar [PENDING.md](PENDING.md) (tildando lo completado y agregando nuevos pendientes) y [LASTCONTEXT.md](LASTCONTEXT.md) (resumiendo el último estado, commits y siguiente paso inmediato).
 
 ## Contexto del Proyecto
-**Toaster Engine 3D** (`toaster_engine`) es un motor gráfico 3D construido **desde cero en Rust + WGSL (`wgpu`)**, diseñado con una premisa clara:
+**Wiel Engine** (`wiel_engine`) es un motor gráfico 3D construido **desde cero en Rust + WGSL (`wgpu`)**, diseñado con una premisa clara:
 - **Velocidad Top 1% en PCs de bajos recursos ("tostadoras")** aprovechando el hardware al límite (Data-Oriented Design, cache locality, SIMD, mínimo bandwidth PCIe/VRAM y compilación agresiva a código máquina nativo).
 - **Sin resignar calidad visual**: estética táctica nítida estilo *Men of War* (sombras direccionales PCF, iluminación hemisférica cielo/tierra, niebla atmosférica, *tone mapping* fílmico ACES, siluetas claras y jugabilidad fluida con cientos/miles de entidades).
-- **Ejecutable nativo autocontenido** (`target/release/toaster_game.exe`) con geometría procedural, dos personajes texturados embebidos y arranque instantáneo.
+- **Ejecutable nativo autocontenido** (`target/release/wiel_rts.exe`) con geometría procedural, dos personajes texturados embebidos y arranque instantáneo.
 
 ## Arquitectura Actual
 Dos paquetes en un workspace. El motor no conoce al juego: nada de `src/` puede nombrar mapas, mallas ni criaturas concretas. El juego se va a mudar a su propio repositorio, así que todo lo suyo vive en `game/`.
 ```text
-src/                         # Librería `toaster_engine`
+src/                         # Librería `wiel_engine`
 ├── lib.rs               # Fachada y re-exports del motor
 ├── content.rs           # Lo que registra un juego: mallas, rigs, criaturas y personajes
 ├── lighting.rs          # Luz, niebla, vista térmica y cielo de un cuadro (los elige el juego)
@@ -49,7 +49,7 @@ src/                         # Librería `toaster_engine`
     ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
     └── hud.wgsl         # Overlays 2D en 1 draw call
 examples/hello.rs            # Escena mínima, sin nada del juego
-game/                        # Paquete `toaster_game` (ejecutable)
+game/                        # Paquete `wiel_rts` (ejecutable)
 ├── src/main.rs              # Event loop winit 0.30, opciones de línea de comandos, telemetría en la ventana
 ├── src/game/
 │   ├── ids.rs               # MapId y MeshId
@@ -95,7 +95,7 @@ docs/
 
 ## Sandbox para Agentes (depurar sin mouse ni teclado)
 El ejecutable acepta comandos entre frames. Correrlo desde `game/`: las rutas `sandbox/...` son relativas a esa carpeta. Toda respuesta sale por stdout con prefijo `[console]`.
-- `toaster_game.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
+- `wiel_rts.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
 - `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
 - Órdenes clave: `map earth|lv426|city|blackstorm|lv2|carrier|jungle|antarctica|fortress`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),

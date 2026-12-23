@@ -1,4 +1,4 @@
-# Toaster Engine 3D
+# Wiel Engine
 
 Motor gráfico 3D experimental escrito **desde cero en Rust + WGSL (`wgpu`)**, enfocado en alcanzar **rendimiento extremo (Top 1%) en PCs de bajos recursos ("tostadoras")** manteniendo una estética táctica nítida inspirada en *Men of War*.
 
@@ -21,13 +21,13 @@ El repositorio tiene dos paquetes: la librería del motor (`src/`) y, en `game/`
 cargo build --release
 
 # Ejecutar el prototipo
-.\target\release\toaster_game.exe
+.\target\release\wiel_rts.exe
 ```
 
 ## Usar el motor en otro proyecto
 ```toml
 [dependencies]
-toaster_engine = { git = "https://github.com/agustindiazcano/wiel-engine" }
+wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine" }
 ```
 El ejemplo mínimo es [examples/hello.rs](examples/hello.rs): `cargo run --release --example hello`.
 

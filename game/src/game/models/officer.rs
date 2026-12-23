@@ -6,9 +6,9 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Quat, Vec3};
 
-use toaster_engine::mesh::builder::*;
+use wiel_engine::mesh::builder::*;
 use super::soldier::{BOOT, SHIN};
-use toaster_engine::types::*;
+use wiel_engine::types::*;
 
 fn navy() -> Rgb {
     srgb(0.165, 0.205, 0.320)

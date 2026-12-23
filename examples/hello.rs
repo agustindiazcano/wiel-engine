@@ -6,20 +6,20 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use toaster_engine::camera::TacticalCamera;
-use toaster_engine::content::Content;
-use toaster_engine::glam::{Mat4, Quat, Vec3};
-use toaster_engine::lighting::{Lighting, SceneLook, Sky, View};
-use toaster_engine::mesh::builder::{v3, MeshBuilder};
-use toaster_engine::mesh::grid::grid;
-use toaster_engine::mesh::{optimize, MeshKind, MeshTraits, OptimizedMesh};
-use toaster_engine::renderer::{Options, Renderer};
-use toaster_engine::types::{GraphicsMode, InstanceRaw, MeshIndex, MAT_TERRAIN, MAT_WOOD};
-use toaster_engine::winit::application::ApplicationHandler;
-use toaster_engine::winit::event::{ElementState, WindowEvent};
-use toaster_engine::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use toaster_engine::winit::keyboard::{KeyCode, PhysicalKey};
-use toaster_engine::winit::window::{Window, WindowId};
+use wiel_engine::camera::TacticalCamera;
+use wiel_engine::content::Content;
+use wiel_engine::glam::{Mat4, Quat, Vec3};
+use wiel_engine::lighting::{Lighting, SceneLook, Sky, View};
+use wiel_engine::mesh::builder::{v3, MeshBuilder};
+use wiel_engine::mesh::grid::grid;
+use wiel_engine::mesh::{optimize, MeshKind, MeshTraits, OptimizedMesh};
+use wiel_engine::renderer::{Options, Renderer};
+use wiel_engine::types::{GraphicsMode, InstanceRaw, MeshIndex, MAT_TERRAIN, MAT_WOOD};
+use wiel_engine::winit::application::ApplicationHandler;
+use wiel_engine::winit::event::{ElementState, WindowEvent};
+use wiel_engine::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use wiel_engine::winit::keyboard::{KeyCode, PhysicalKey};
+use wiel_engine::winit::window::{Window, WindowId};
 
 // Positions in the list returned by `meshes`.
 const GROUND: MeshIndex = MeshIndex(0);

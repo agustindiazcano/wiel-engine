@@ -1,4 +1,4 @@
-//! Toaster Engine 3D: a renderer for slow PCs built on `wgpu`, plus the pieces around it (camera,
+//! Wiel Engine: a renderer for slow PCs built on `wgpu`, plus the pieces around it (camera,
 //! input, sound mixer, frame pacing, procedural meshes).
 //!
 //! A game registers its meshes, creatures and characters in a [`content::Content`], creates a

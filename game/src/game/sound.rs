@@ -4,7 +4,7 @@ pub mod bank;
 
 use glam::{Vec2, Vec3};
 
-use toaster_engine::audio::{Audio, Play, RATE};
+use wiel_engine::audio::{Audio, Play, RATE};
 use crate::game::models::terrain_height;
 use crate::game::ids::MapId;
 use crate::game::hud;

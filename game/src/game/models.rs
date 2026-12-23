@@ -28,9 +28,9 @@ mod zombie;
 
 pub use terrain::{grass_cover, raycast_ground, set_ground_profile, terrain_ceiling, terrain_height, GroundProfile};
 
-use toaster_engine::mesh::flat::tag_material;
-use toaster_engine::mesh::{build_parallel, optimize, MeshKind, MeshTraits, OptimizedMesh};
-use toaster_engine::types::{MeshData, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
+use wiel_engine::mesh::flat::tag_material;
+use wiel_engine::mesh::{build_parallel, optimize, MeshKind, MeshTraits, OptimizedMesh};
+use wiel_engine::types::{MeshData, MAT_CONCRETE, MAT_GUNMETAL, MAT_PAINT, MAT_PLAIN, MAT_SKIN};
 use crate::game::ids::MeshId;
 
 fn build(id: usize) -> MeshData {
@@ -254,7 +254,7 @@ mod tests {
         ] {
             let verts = &meshes[id as usize].vertices;
             assert!(verts.iter().all(|v| (lo..=hi).contains(&v.normal[3])), "{id:?} part out of range");
-            assert!(verts.iter().any(|v| v.color[3] == toaster_engine::types::MAT_GLOW), "{id:?} has no glow");
+            assert!(verts.iter().any(|v| v.color[3] == wiel_engine::types::MAT_GLOW), "{id:?} has no glow");
         }
         // Ground meshes stay at y >= 0 on the flat city.
         assert!(meshes[MeshId::TerrainCity as usize].vertices.iter().all(|v| v.position[1] >= 0.0));
@@ -266,7 +266,7 @@ mod tests {
         for (id, m) in build_parallel(MeshId::ALL_COUNT, build).iter().enumerate() {
             let (mut good, mut bad) = (0.0f32, 0.0f32);
             for t in m.indices.chunks_exact(3) {
-                let v: [&toaster_engine::types::Vertex; 3] = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+                let v: [&wiel_engine::types::Vertex; 3] = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
                 let p = v.map(|v| glam::Vec3::from_array(v.position));
                 let n: glam::Vec3 = v.iter().map(|v| glam::Vec3::new(v.normal[0] as f32, v.normal[1] as f32, v.normal[2] as f32)).sum();
                 let g = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -274,7 +274,7 @@ mod tests {
                     continue;
                 }
                 // Two-sided foliage blades intentionally contain one flipped copy.
-                if v[0].color[3] == toaster_engine::types::MAT_FOLIAGE || v[0].color[3] == toaster_engine::types::MAT_BARK {
+                if v[0].color[3] == wiel_engine::types::MAT_FOLIAGE || v[0].color[3] == wiel_engine::types::MAT_BARK {
                     continue;
                 }
                 if g.dot(n) > 0.0 { good += g.length() } else { bad += g.length() }
