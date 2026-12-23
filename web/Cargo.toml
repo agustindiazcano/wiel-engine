@@ -1,6 +1,6 @@
 [package]
 name = "wiel3d"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Wiel Engine for the web: WASM core of the wiel3d npm package"
 license = "MIT"
