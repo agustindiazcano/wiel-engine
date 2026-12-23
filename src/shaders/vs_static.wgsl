@@ -49,6 +49,12 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     return surface_output(world, static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
 }
 
+// Depth prepass: the pipeline masks the color out.
+@fragment
+fn fs_depth() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
 @vertex
 fn vs_shadow(vert: VertexInput, inst: InstanceInput) -> @builtin(position) vec4<f32> {
     return scene.light_view_proj * vec4<f32>(static_world(vert.pos, inst), 1.0);

@@ -4,12 +4,15 @@
 
 - [x] **Licencia**: MIT, desde la versión `v0.1.1`.
 - [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`).
+- [x] **Depth prepass en PHOTOREAL** (`v0.1.2`): el pase principal cuesta de 2 a 12 % menos según la escena; no alcanza para 60 FPS sostenidos. Tabla en `docs/PERFORMANCE_ARCHITECTURE.md`.
+- [ ] 🟡 **PHOTOREAL, próximas mejoras genéricas**: relieve (POM) más barato (quitarlo ahorra ~13 % en LOST VALLEY, ese es el techo) y texturas de materiales en BC7 (sin medir).
 - [ ] 🟡 **Revisar y documentar la API pública** antes de recomendarla a terceros.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron; si vuelven, medir con `Options::gpu_timing`.
 - [x] **wiel3d 0.1.0** (`web/`): el motor como paquete de npm, instalable desde GitHub.
 - [ ] 🔴 **Publicar wiel3d en npm**: falta que el autor inicie sesión con su cuenta.
-- [ ] 🟡 **Próxima versión del motor**: `Options` tiene el campo nuevo `lazy` y `SceneLook` el campo `waves`. Al actualizar la etiqueta, el juego tiene que agregar `lazy: false` en `options()` de `src/main.rs` y `waves: 0.0` en `look()` de `src/game/lighting.rs`.
+- [x] **Versión `v0.1.2`**: depth prepass y los cambios de wiel3d. `Options` tiene el campo nuevo `lazy`, que el juego agrega en `options()` de `src/main.rs`.
+- [ ] 🟡 **Próxima versión del motor**: `SceneLook` tiene el campo nuevo `waves`. Al actualizar la etiqueta, el juego tiene que agregar `waves: 0.0` en `look()` de `src/game/lighting.rs`.
 - [ ] 🔴 **wiel3d contra Three.js**: la misma batalla en los dos con 50, 200, 500 y 2.000 unidades animadas, midiendo CPU, FPS y peores cuadros. Publicar todo, también donde gane Three.js.
 - [ ] 🟡 **wiel3d: niveles de detalle en la web**: sin `meshopt` (C++), `mesh/simplify_web.rs` no simplifica y el agrupamiento es muy conservador: una pelota de 1,3 m se dibuja entera a 35 m. En `web/compare` eso hace que los objetos cuesten más GPU que en Three.js. Hace falta un simplificador en Rust.
 - [ ] 🟢 **wiel3d 0.2.0**: `scene.waves` y `waveAt` están en el código pero no publicados.
