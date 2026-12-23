@@ -66,6 +66,11 @@ impl GeometryArena {
                 }
             })
             .collect();
+        // Empty buffers cannot be bound, and a scene may start without meshes.
+        if vertices.is_empty() {
+            vertices.push(bytemuck::Zeroable::zeroed());
+            indices.push(0);
+        }
         // Buffer sizes must be multiples of 4 bytes.
         if indices.len() % 2 == 1 {
             indices.push(0);
@@ -79,6 +84,10 @@ impl GeometryArena {
             meshes,
             has_base_vertex,
         }
+    }
+
+    pub fn has_base_vertex(&self) -> bool {
+        self.has_base_vertex
     }
 
     /// Binds vertex slot 0 and the index buffer for a whole pass.

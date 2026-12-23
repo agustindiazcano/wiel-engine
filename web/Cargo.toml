@@ -1,0 +1,30 @@
+[package]
+name = "wiel3d"
+version = "0.1.0"
+edition = "2021"
+description = "Wiel Engine for the web: WASM core of the wiel3d npm package"
+license = "MIT"
+repository = "https://github.com/agustindiazcano/wiel-engine"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# WebGL2 for browsers without WebGPU. It brings a shader translator, so it is a build of its own.
+webgl = ["wgpu/webgl"]
+
+[dependencies]
+wiel_engine = { path = ".." }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+wgpu = "24"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

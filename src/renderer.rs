@@ -20,7 +20,7 @@ use crate::math::Frustum;
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_POINT_LIGHTS,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -89,7 +89,7 @@ struct DrawBatch {
     end: u32,
 }
 
-fn lap(since: std::time::Instant) -> f32 {
+fn lap(since: web_time::Instant) -> f32 {
     since.elapsed().as_secs_f32() * 1000.0
 }
 
@@ -247,11 +247,14 @@ pub struct Options {
     pub gpu_timing: bool,
     /// Folder with replacements for the embedded WGSL files.
     pub shader_dir: Option<String>,
+    /// Makes materials and the pipelines of PHOTOREAL when they are first used. Starts sooner,
+    /// and pauses for a moment on that first use.
+    pub lazy: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None }
+        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false }
     }
 }
 
@@ -278,6 +281,8 @@ pub struct Renderer {
     pub variants: Vec<[ScenePipelines; 2]>,
     pub variant: Option<usize>,
     hdr_format: wgpu::TextureFormat,
+    /// Format that the last color pass writes.
+    color_format: wgpu::TextureFormat,
     scene_layout: wgpu::PipelineLayout,
     /// Per-pass GPU times (`--gpu-timing`).
     pub gpu_timer: Option<GpuTimer>,
@@ -309,7 +314,10 @@ pub struct Renderer {
     /// One per rig.
     creature_shadow_pipelines: Vec<wgpu::RenderPipeline>,
     toaster: ScenePipelines,
-    photoreal: ScenePipelines,
+    /// `None` until it is used, with `Options::lazy`.
+    photoreal: Option<ScenePipelines>,
+    materials: ProceduralTextures,
+    shader_dir: Option<String>,
     bloom_bright_pipeline: wgpu::RenderPipeline,
     bloom_blur_h_pipeline: wgpu::RenderPipeline,
     bloom_blur_v_pipeline: wgpu::RenderPipeline,
@@ -368,25 +376,22 @@ pub struct Renderer {
 impl Renderer {
     /// Without a window, frames are drawn to an offscreen image.
     pub async fn new(window: Option<Arc<Window>>, content: &Content<'_>, options: &Options) -> Self {
-        let meshes = content.meshes;
-        let win_size = window.as_ref().map_or_else(
-            || winit::dpi::PhysicalSize::from(options.size),
-            |w| w.inner_size(),
-        );
-        let width = win_size.width.max(1);
-        let height = win_size.height.max(1);
-
+        let size = window.as_ref().map_or(options.size, |w| w.inner_size().into());
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             // `WGPU_BACKEND=vulkan|dx12|gl` overrides the choice.
             backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL),
             ..Default::default()
         });
+        let surface = window.map(|window| instance.create_surface(window).expect("Failed to create wgpu surface"));
+        Self::with_surface(&instance, surface, size, content, options).await
+    }
 
-        let surface = window.map(|window| instance
-            .create_surface(window)
-            .expect("Failed to create wgpu surface"));
+    /// Draws to a surface made by the caller, such as a canvas in a browser. `size` is in pixels.
+    pub async fn with_surface(instance: &wgpu::Instance, surface: Option<wgpu::Surface<'static>>, size: (u32, u32), content: &Content<'_>, options: &Options) -> Self {
+        let meshes = content.meshes;
+        let (width, height) = (size.0.max(1), size.1.max(1));
 
-        let adapter = request_adapter_with_fallback(&instance, surface.as_ref()).await;
+        let adapter = request_adapter_with_fallback(instance, surface.as_ref()).await;
         let info = adapter.get_info();
         println!("[renderer] {} ({:?})", info.name, info.backend);
         let timing_features = if options.gpu_timing { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
@@ -426,6 +431,10 @@ impl Renderer {
             .copied()
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
+        // Shaders write linear light. A browser canvas has no sRGB format, so its images are seen
+        // through an sRGB view.
+        let raw_format = surface_format;
+        let surface_format = if adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) { raw_format.add_srgb_suffix() } else { raw_format };
 
         // Without vsync: Immediate > Mailbox > Fifo.
         let novsync = !options.vsync;
@@ -449,12 +458,12 @@ impl Renderer {
         };
         let config = wgpu::SurfaceConfiguration {
             usage: surface_usage,
-            format: surface_format,
+            format: raw_format,
             width,
             height,
             present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: if raw_format == surface_format { vec![] } else { vec![surface_format] },
             desired_maximum_frame_latency: 2,
         };
         let offscreen = configure_target(surface.as_ref(), &device, &config);
@@ -462,7 +471,8 @@ impl Renderer {
         let depth_view = create_depth_view(&device, width, height);
         let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device));
         let shadow_view = create_shadow_map(&device, "shadow_map");
-        let proc_textures = ProceduralTextures::generate(&device, &queue);
+        let mut materials = ProceduralTextures::new(&device, &queue, options.lazy);
+        materials.load(&queue, used_materials(meshes));
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
@@ -596,16 +606,16 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(
-                        &proc_textures.albedo_roughness_view,
+                        &materials.albedo_roughness_view,
                     ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&proc_textures.normal_height_view),
+                    resource: wgpu::BindingResource::TextureView(&materials.normal_height_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&proc_textures.sampler),
+                    resource: wgpu::BindingResource::Sampler(&materials.sampler),
                 },
             ],
         });
@@ -652,7 +662,6 @@ impl Renderer {
         let hud_shader = shader("hud_shader", wgsl!(in shader_dir; "hud.wgsl"));
 
         let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, content.rigs, shader_dir);
-        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir);
 
         let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pipeline_layout"),
@@ -672,7 +681,10 @@ impl Renderer {
         let creature_shadow_pipelines = toaster_shaders.creatures.iter().map(|m| shadow_pipe(m, CreatureInstance::desc())).collect();
 
         let toaster = scene_pipelines(&device, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
-        let photoreal = scene_pipelines(&device, &scene_pipeline_layout, &photoreal_shaders, &sky_shader, hdr_format);
+        let photoreal = (!options.lazy).then(|| {
+            let modules = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir);
+            scene_pipelines(&device, &scene_pipeline_layout, &modules, &sky_shader, hdr_format)
+        });
 
         // Fullscreen HDR bloom post-process pipelines
         let bloom_pipeline_layout =
@@ -760,6 +772,7 @@ impl Renderer {
             variants: Vec::new(),
             variant: None,
             hdr_format,
+            color_format: surface_format,
             scene_layout: scene_pipeline_layout,
             timings: FrameTimings::default(),
             gpu_timer,
@@ -788,6 +801,8 @@ impl Renderer {
             creature_shadow_pipelines,
             toaster,
             photoreal,
+            materials,
+            shader_dir: options.shader_dir.clone(),
             bloom_bright_pipeline,
             bloom_blur_h_pipeline,
             bloom_blur_v_pipeline,
@@ -824,6 +839,17 @@ impl Renderer {
             light_dist2: [0.0; MAX_POINT_LIGHTS],
             light_len: 0,
         }
+    }
+
+    /// Replaces the whole list of meshes, for programs that load them while running. Instances
+    /// submitted for the current frame are lost, so call it before `begin_frame`.
+    pub fn set_meshes(&mut self, meshes: &[OptimizedMesh]) {
+        self.materials.load(&self.queue, used_materials(meshes));
+        self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
+        self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
+        self.dynamic_casters.resize_with(meshes.len(), Vec::new);
+        self.static_casters.resize_with(meshes.len(), Vec::new);
+        self.invalidate_static_shadows();
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -882,6 +908,12 @@ impl Renderer {
         self.camera_pos = camera_pos;
         self.shadow_center = snap_shadow_center(camera_target);
         self.graphics_mode = graphics_mode;
+        if graphics_mode == GraphicsMode::Photoreal && self.photoreal.is_none() {
+            let dir = self.shader_dir.as_deref();
+            let sky = shaders::module(&self.device, "sky_shader", wgsl!(in dir; "common.wgsl", "sky.wgsl"));
+            let modules = scene_modules(&self.device, graphics_mode, &self.rigs, dir);
+            self.photoreal = Some(scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, self.hdr_format));
+        }
         // The length of the second row of view-projection is cot(fov_y / 2).
         let cot = view_proj.row(1).truncate().length();
         let pixels_per_radian = cot * self.size.1 as f32 * 0.5;
@@ -986,7 +1018,7 @@ impl Renderer {
             let modules = scene_modules(&self.device, mode, &self.rigs, Some(dir));
             scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, format)
         };
-        let set = [build(GraphicsMode::Toaster, self.config.format), build(GraphicsMode::Photoreal, self.hdr_format)];
+        let set = [build(GraphicsMode::Toaster, self.color_format), build(GraphicsMode::Photoreal, self.hdr_format)];
         self.variants.push(set);
     }
 
@@ -1184,10 +1216,11 @@ impl Renderer {
         if self.frame.is_some() {
             return Ok(true);
         }
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         // Stay one frame ahead of the GPU. With a longer queue the driver blocks the loop and then
         // releases several frames at once, which shows as 1 ms and 40 ms frames.
-        if let Some(index) = self.submitted[0].take() {
+        // Browsers pace frames on their own and never block.
+        if let Some(index) = self.submitted[0].take().filter(|_| cfg!(not(target_arch = "wasm32"))) {
             let _ = self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(index));
         }
         let result = surface.get_current_texture();
@@ -1256,11 +1289,11 @@ impl Renderer {
             }
         }
         let output = self.frame.take();
-        let t_encode = std::time::Instant::now();
+        let t_encode = web_time::Instant::now();
         let target = output.as_ref().map(|o| &o.texture)
             .or(self.offscreen.as_ref()).expect("configured render target");
         let color_view = target
-            .create_view(&wgpu::TextureViewDescriptor::default());
+            .create_view(&wgpu::TextureViewDescriptor { format: Some(self.color_format), ..Default::default() });
 
         let mut encoder = self
             .device
@@ -1344,7 +1377,7 @@ impl Renderer {
         {
             let (pass_label, target_view, pipes) = match self.graphics_mode {
                 GraphicsMode::Toaster => ("main_pass", &color_view, &self.toaster),
-                GraphicsMode::Photoreal => ("photoreal_hdr_pass", &self.bloom.hdr_view, &self.photoreal),
+                GraphicsMode::Photoreal => ("photoreal_hdr_pass", &self.bloom.hdr_view, self.photoreal.as_ref().expect("made by begin_frame")),
             };
 
             let pipes = match self.variant {
@@ -1542,7 +1575,7 @@ impl Renderer {
         }
         let commands = encoder.finish();
         self.timings.encode = lap(t_encode);
-        let t_submit = std::time::Instant::now();
+        let t_submit = web_time::Instant::now();
         let index = self.queue.submit(std::iter::once(commands));
         self.submitted = [self.submitted[1].take(), Some(index)];
         self.timings.submit = lap(t_submit);
@@ -1581,7 +1614,7 @@ impl Renderer {
         }
 
         if let Some(frame) = output {
-            let t_present = std::time::Instant::now();
+            let t_present = web_time::Instant::now();
             frame.present();
             self.timings.present = lap(t_present);
         }
@@ -1660,6 +1693,18 @@ impl Renderer {
         self.hud_buffer = create_hud_buffer(&self.device, new_cap);
         self.hud_capacity = new_cap;
     }
+}
+
+/// Texture layers that the vertices of `meshes` sample.
+fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
+    let mut used = [false; 256];
+    meshes.iter().flat_map(|m| &m.vertices).for_each(|v| used[v.color[3] as usize] = true);
+    if used[MAT_WATER as usize] || used[MAT_SEABED as usize] {
+        for m in [MAT_RIPPLE, MAT_ROCK, MAT_TERRAIN] {
+            used[m as usize] = true;
+        }
+    }
+    (0..256).filter(move |&m| used[m])
 }
 
 struct TerrainView<'a> {

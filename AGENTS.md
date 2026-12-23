@@ -61,6 +61,12 @@ src/                         # Librería `wiel_engine`
     ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
     └── hud.wgsl         # Overlays 2D en 1 draw call
 examples/hello.rs            # Escena mínima, sin nada del juego
+web/                         # wiel3d: el motor para la web, como paquete de npm
+├── src/                     # Capa WASM (`Engine`): escena, lotes de instancias, formas y .glb
+├── npm/                     # API en JavaScript, tipos de TypeScript, package.json y README del paquete
+├── build.mjs                # Compila los dos núcleos (WebGPU y WebGL2) y arma target/wiel3d-<versión>.tgz
+├── examples/, serve.mjs     # Ejemplo: `node web/serve.mjs` y abrir la dirección que muestra
+└── test/smoke.mjs           # Dibuja en el Chrome de la PC con cada núcleo y calidad
 bench/                       # Benchmark propio en WASM contra Three.js y sus resultados
 comparison/                  # Mediciones anteriores
 docs/                        # Plan de optimización y arquitectura de rendimiento
@@ -82,6 +88,12 @@ docs/                        # Plan de optimización y arquitectura de rendimien
 - `submit_sprite` dibuja humo, fuego y halos suaves, después del agua.
 - Un rig define `animate(vert, inst) -> Posed` en WGSL. `Rig::validate` lo compila sin GPU: usarlo en un test del juego.
 - `Options::shader_dir` lee los shaders del disco para probar cambios sin recompilar.
+
+## El motor en el navegador (`web/`)
+- El mismo código corre en la web. Ahí no hay hilos, ni bloqueos, ni C++: usar `mesh::build_parallel`, `web_time::Instant` y no llamar a `meshopt` fuera de `mesh/optimize.rs`.
+- `Options::lazy` hace materiales y pipelines de PHOTOREAL recién cuando se usan: en la web el arranque importa.
+- La versión de `web/npm/package.json` y la de `web/Cargo.toml` van juntas. El paquete se publica en una release `wiel3d-v<versión>`.
+- Comprobar con `cargo check -p wiel3d --target wasm32-unknown-unknown` (con `RUSTFLAGS` vacío) y `web/test/smoke.mjs`.
 
 ## Verificar un cambio
 - `cargo test` y `cargo run --release --example hello -- captura.png`, que dibuja un cuadro sin ventana.

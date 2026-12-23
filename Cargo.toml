@@ -1,5 +1,7 @@
 [workspace]
+members = ["web"]
 exclude = ["bench"]
+default-members = ["."]
 
 [package]
 name = "wiel_engine"
@@ -14,9 +16,14 @@ winit = "0.30"
 wgpu = "24"
 glam = { version = "0.29", features = ["bytemuck"] }
 bytemuck = { version = "1.21", features = ["derive"] }
-meshopt = "0.7"
+# `Instant` that also works in browsers; the standard one everywhere else.
+web-time = "1.1"
 # .glb models. Default features (image decoding, URI import) stay off.
 gltf = { version = "1.4", default-features = false, features = ["names", "utils"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# C++: browser builds use `mesh/simplify_web.rs` instead.
+meshopt = "0.7"
 
 [dev-dependencies]
 pollster = "0.4"

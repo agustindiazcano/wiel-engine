@@ -4,7 +4,13 @@ Motor gráfico 3D escrito en **Rust + WGSL (`wgpu`)**, pensado para andar rápid
 
 Este repositorio es **solo el motor**, como librería. El juego que lo usa es [Wiel RTS](https://github.com/agustindiazcano/wiel-rts).
 
-## Usarlo
+## Para la web: wiel3d
+El mismo motor como librería de JavaScript y TypeScript, con WebGPU y WebGL2: ver [web/npm/README.md](web/npm/README.md).
+```sh
+npm install https://github.com/agustindiazcano/wiel-engine/releases/download/wiel3d-v0.1.0/wiel3d-0.1.0.tgz
+```
+
+## Para Rust
 ```toml
 [dependencies]
 wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine", tag = "v0.1.1" }

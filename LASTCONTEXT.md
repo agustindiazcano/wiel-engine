@@ -8,6 +8,11 @@
 - El historial del juego anterior a la separación está en este repo: `git log -- game src/game`.
 - `bench/realmap`, que mide el juego contra Three.js, se mudó al juego.
 
+## wiel3d, el motor para la web (2026-12-23)
+- `web/` compila el motor a WASM con una API corta en JavaScript. Dos núcleos: WebGPU y WebGL2; cada navegador baja solo el suyo.
+- Probado instalado en un proyecto vacío con Vite 7 y TypeScript, y en Chrome 159 sobre una UHD 620. No se probó en Firefox, Safari ni celulares.
+- Cambios en el motor: `Renderer::with_surface`, `Renderer::set_meshes`, `Options::lazy`, vista sRGB para los canvas y `mesh/simplify_web.rs` en lugar de `meshopt`.
+
 ## Últimos cambios del motor (2026-12-22)
 - `Content` registra mallas, rigs, criaturas y personajes; `SceneLook` trae luz, cielo y vista; `Options` reemplaza la lectura de argumentos.
 - `submit_sprite`: humo, fuego y halos suaves. `View`: vista térmica y visión nocturna.
