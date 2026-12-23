@@ -73,7 +73,8 @@ struct VertexInput {
 // Scalars share the w components. Material constants, fog, tint and shadow coordinates are
 // evaluated per vertex.
 struct VertexOutput {
-    @builtin(position) clip_pos: vec4<f32>,
+    // Invariant: the depth prepass and the shaded pass must land on the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     // w = fx: > 0 is the emissive strength, < 0 is minus the hit flash.
     @location(0) world_pos: vec4<f32>,
     // w = fog factor.
