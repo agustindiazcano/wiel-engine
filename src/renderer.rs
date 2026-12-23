@@ -1001,7 +1001,7 @@ impl Renderer {
                 look.sky.space.is_some() as u32 as f32,
                 look.sky.space.unwrap_or(0.0),
             ],
-            light_count: [0.0, look.clear_water as u32 as f32, look.view as u32 as f32, 0.0],
+            light_count: [0.0, look.clear_water as u32 as f32, look.view as u32 as f32, look.waves.max(0.0)],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
         self.light_len = 0;

@@ -1,0 +1,7 @@
+{
+  "name": "wiel3d-compare",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node ../serve.mjs 8080 /web/compare/" },
+  "dependencies": { "three": "0.188.0" }
+}

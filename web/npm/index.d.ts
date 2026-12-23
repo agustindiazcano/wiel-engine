@@ -6,7 +6,7 @@ export type Material =
   /** Lights up by itself. */
   | 'glow'
   /** Animated and see-through. */
-  | 'water';
+  | 'water' | 'seabed';
 
 export interface SceneOptions {
   /** 'fast' (default) or 'high': PBR, relief and bloom. */
@@ -79,6 +79,8 @@ export declare class Scene {
   lights: PointLight[];
   quality: 'fast' | 'high';
   set sea(on: boolean);
+  /** Height in meters of the waves that move the sea. Use `waveAt` to make things float. */
+  set waves(height: number);
   readonly stats: Stats;
 
   box(options?: Look & { size?: number | Vec3; bevel?: number }): Model;
@@ -101,3 +103,6 @@ export declare class Scene {
 }
 
 export declare function createScene(canvas: HTMLCanvasElement | string, options?: SceneOptions): Promise<Scene>;
+
+/** Height of a sea with waves of `height` meters at a point and time, and its slope: [y, dy/dx, dy/dz]. */
+export function waveAt(x: number, z: number, time: number, height: number, out?: [number, number, number]): [number, number, number];

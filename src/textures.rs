@@ -60,6 +60,17 @@ fn synth_for(layer: u8) -> (Synth, f32) {
     }
 }
 
+/// Both slices of one layer, one after the other. `None` for materials without a texture.
+pub fn layer_pixels(layer: u8) -> Option<Vec<u8>> {
+    let bytes = TEX_SIZE * TEX_SIZE * 4;
+    ((layer as usize) < LAYER_COUNT).then(|| {
+        let mut out = vec![0u8; bytes * 2];
+        let (ar, nh) = out.split_at_mut(bytes);
+        build_layer(layer, ar, nh);
+        out
+    })
+}
+
 /// Writes one layer (level 0) into its `albedo_roughness` and `normal_height` slices.
 fn build_layer(layer: u8, ar_out: &mut [u8], nh_out: &mut [u8]) {
     let (synth, strength) = synth_for(layer);

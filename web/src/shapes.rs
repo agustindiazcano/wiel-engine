@@ -28,13 +28,17 @@ pub fn material(name: &str) -> Result<u8, String> {
         "camo" => MAT_CAMO,
         "glow" => MAT_GLOW,
         "water" => MAT_WATER,
+        "seabed" => MAT_SEABED,
         _ => return Err(format!("unknown material \"{name}\"")),
     })
 }
 
-fn done(data: MeshData, casts_shadow: bool, water: bool) -> OptimizedMesh {
-    let kind = if water { MeshKind::Full } else { MeshKind::Static };
-    optimize(data, MeshTraits { kind, casts_shadow: casts_shadow && !water, water, ..Default::default() })
+fn done(data: MeshData, mat: u8) -> OptimizedMesh {
+    let water = mat == MAT_WATER;
+    let kind = if water || mat == MAT_SEABED { MeshKind::Full } else { MeshKind::Static };
+    // Lamps would only shade what they light.
+    let casts_shadow = !matches!(mat, MAT_WATER | MAT_SEABED | MAT_GLOW);
+    optimize(data, MeshTraits { kind, casts_shadow, water, ..Default::default() })
 }
 
 pub fn cuboid(size: Vec3, bevel: f32, mat: u8, col: [f32; 3]) -> OptimizedMesh {
@@ -45,13 +49,13 @@ pub fn cuboid(size: Vec3, bevel: f32, mat: u8, col: [f32; 3]) -> OptimizedMesh {
     } else {
         b.bx(Vec3::ZERO, size, col);
     }
-    done(b.finish_raw(), true, false)
+    done(b.finish_raw(), mat)
 }
 
 pub fn sphere(radius: f32, segments: usize, mat: u8, col: [f32; 3]) -> OptimizedMesh {
     let mut b = MeshBuilder::new(mat);
     b.blob(Vec3::ZERO, Vec3::splat(radius), 2.0, Quat::IDENTITY, segments.clamp(6, 96), srgb(col[0], col[1], col[2]));
-    done(b.finish_raw(), true, false)
+    done(b.finish_raw(), mat)
 }
 
 /// Cylinder or cone around Y, centered at the origin.
@@ -59,7 +63,7 @@ pub fn cylinder(bottom: f32, top: f32, height: f32, sides: usize, mat: u8, col: 
     let mut b = MeshBuilder::new(mat);
     let h = Vec3::Y * height * 0.5;
     b.cyl(-h, h, bottom, top.max(1e-3), sides.clamp(3, 128), srgb(col[0], col[1], col[2]));
-    done(b.finish_raw(), true, false)
+    done(b.finish_raw(), mat)
 }
 
 /// Square on the ground, split so that lighting and fog stay smooth.
@@ -123,7 +127,7 @@ impl Soup {
         let mut part = MeshData { vertices: Vec::new(), indices: Vec::new() };
         for t in self.indices.chunks_exact(3) {
             if part.vertices.len() + 3 > MAX_VERTS {
-                out.push(done(std::mem::replace(&mut part, MeshData { vertices: Vec::new(), indices: Vec::new() }), true, mat == MAT_WATER));
+                out.push(done(std::mem::replace(&mut part, MeshData { vertices: Vec::new(), indices: Vec::new() }), mat));
                 remap.clear();
             }
             for &i in t {
@@ -136,7 +140,7 @@ impl Soup {
             }
         }
         if !part.indices.is_empty() {
-            out.push(done(part, true, mat == MAT_WATER));
+            out.push(done(part, mat));
         }
         out
     }

@@ -28,7 +28,7 @@ for (const name of ['webgpu', 'webgl']) {
   fs.writeFileSync(path.join(dir, 'wiel3d.js'), quiet);
   const wasm = fs.readFileSync(path.join(pkg, name, 'wiel3d_bg.wasm')), packed = gzipSync(wasm, { level: 9 });
   fs.writeFileSync(path.join(dir, 'wiel3d_bg.wasm'), wasm);
-  const loader = (body) => `import init, { open } from './wiel3d.js';\n${body}\nlet once;\nexport const load = () => (once ??= source().then((bytes) => init({ module_or_path: bytes })));\nexport { open };\n`;
+  const loader = (body) => `import init, { open, material_pixels } from './wiel3d.js';\n${body}\nlet once;\nexport const load = () => (once ??= source().then((bytes) => init({ module_or_path: bytes })));\nexport { open, material_pixels };\n`;
   const inline = loader(`// The core travels inside this file, compressed, so it works with any bundler and without one.
 const DATA = '${packed.toString('base64')}';
 const source = async () => {

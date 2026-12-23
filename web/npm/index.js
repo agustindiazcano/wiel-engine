@@ -17,6 +17,20 @@ function srgb(c = '#ffffff') {
 const toLinear = (c) => srgb(c).map(linear);
 const vec = (v) => (Array.isArray(v) || ArrayBuffer.isView(v) ? v : [v, v, v]);
 
+// Same numbers as WAVE_* in src/shaders/common.wgsl.
+const WAVES = [[0.2271, 0.0827, 1.539, 0.42], [0.3674, -0.1713, 1.993, 0.24], [0.2886, 0.6190, 2.587, 0.13], [-0.3980, 1.0934, 3.377, 0.06]];
+
+/** Height of a sea with waves of `height` meters at a point and time, and its slope: [y, dy/dx, dy/dz]. */
+export function waveAt(x, z, time, height, out = [0, 0, 0]) {
+  let y = 0, dx = 0, dz = 0;
+  for (const [kx, kz, speed, share] of WAVES) {
+    const phase = kx * x + kz * z - speed * time, c = Math.cos(phase) * share;
+    y += Math.sin(phase) * share; dx += c * kx; dz += c * kz;
+  }
+  out[0] = y * height; out[1] = dx * height; out[2] = dz * height;
+  return out;
+}
+
 /** A shape or a loaded file, ready to be placed with `scene.add`. */
 class Model {
   constructor(meshes, extent) {
@@ -213,6 +227,9 @@ class Scene {
 
   /** Shows what is below y = 0 through clear water. Pair it with a plane of material 'water'. */
   set sea(on) { this._core.sea(!!on); }
+
+  /** Height in meters of the waves that move the sea. 0 leaves it flat. `waveAt` tells where the surface is. */
+  set waves(height) { this._core.waves(height); }
 
   /** Draws one frame. `start` calls it for you. */
   render(seconds = performance.now() / 1000) {

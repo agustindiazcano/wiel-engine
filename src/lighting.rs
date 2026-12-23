@@ -49,6 +49,8 @@ pub struct SceneLook {
     pub sky: Sky,
     /// Tints everything below y = 0 by the meters of water over it.
     pub clear_water: bool,
+    /// Height of the waves that move the clear sea, in meters. 0 keeps the surface flat.
+    pub waves: f32,
     pub view: View,
     /// Changes when the static world does: cached static shadows belong to one scene.
     pub scene: u32,

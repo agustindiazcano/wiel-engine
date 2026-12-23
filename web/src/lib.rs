@@ -23,6 +23,8 @@ struct Batch {
     is_static: bool,
     dirty: bool,
     ready: Vec<(InstanceRaw, Vec3, f32)>,
+    /// Instances from near to far.
+    order: Vec<u32>,
 }
 
 #[wasm_bindgen]
@@ -72,6 +74,14 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, photoreal: bool) -> Result
     Ok(Engine::with(renderer, photoreal))
 }
 
+/// Texture of a material, 512 x 512 RGBA: color and roughness, then normal XY, occlusion and height.
+/// `ripple` is the one of the water.
+#[wasm_bindgen]
+pub fn material_pixels(name: &str) -> Result<Vec<u8>, JsError> {
+    let layer = if name == "ripple" { wiel_engine::types::MAT_RIPPLE } else { shapes::material(name).map_err(fail)? };
+    wiel_engine::textures::layer_pixels(layer).ok_or_else(|| fail(format!("\"{name}\" has no texture")))
+}
+
 impl Engine {
     pub fn with(renderer: Renderer, photoreal: bool) -> Self {
         let lighting = Lighting {
@@ -91,7 +101,7 @@ impl Engine {
             bounds: Vec::new(),
             new_meshes: false,
             batches: Vec::new(),
-            look: SceneLook { lighting, sky: Sky::default(), clear_water: false, view: View::Eye, scene: 0 },
+            look: SceneLook { lighting, sky: Sky::default(), clear_water: false, waves: 0.0, view: View::Eye, scene: 0 },
             mode: if photoreal { GraphicsMode::Photoreal } else { GraphicsMode::Toaster },
             eye: Vec3::new(8.0, 6.0, 10.0),
             target: Vec3::ZERO,
@@ -192,7 +202,7 @@ impl Engine {
         }
         let one = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0f32];
         let data = one.repeat(max as usize);
-        self.batches.push(Some(Batch { meshes: meshes.iter().map(|&m| m as usize).collect(), data, count: max as usize, is_static, dirty: true, ready: Vec::new() }));
+        self.batches.push(Some(Batch { meshes: meshes.iter().map(|&m| m as usize).collect(), data, count: max as usize, is_static, dirty: true, ready: Vec::new(), order: Vec::new() }));
         self.look.scene += is_static as u32;
         Ok(self.batches.len() as u32 - 1)
     }
@@ -247,6 +257,11 @@ impl Engine {
         self.look.clear_water = on;
     }
 
+    /// Moves the clear sea with waves of up to `height` meters.
+    pub fn waves(&mut self, height: f32) {
+        self.look.waves = height.max(0.0);
+    }
+
     /// Light for the next frame.
     pub fn point_light(&mut self, x: f32, y: f32, z: f32, radius: f32, r: f32, g: f32, b: f32, intensity: f32) {
         self.lights.push([x, y, z, radius, r, g, b, intensity]);
@@ -273,12 +288,16 @@ impl Engine {
         let up = if (self.target - self.eye).normalize_or(Vec3::Z).y.abs() > 0.999 { Vec3::Z } else { Vec3::Y };
         let vp = Mat4::perspective_rh(fov, w as f32 / h.max(1) as f32, near, far) * Mat4::look_at_rh(self.eye, self.target, up);
         self.renderer.begin_frame(self.eye, self.target, vp, Frustum::from_view_proj(vp), self.mode, &self.look, time, self.eye, Vec3::Z, 0.0);
+        let forward = (self.target - self.eye).normalize_or(Vec3::NEG_Z);
         for b in self.batches.iter_mut().flatten() {
             if std::mem::take(&mut b.dirty) {
                 refresh(b, &self.bounds);
             }
             for (k, &mesh) in b.meshes.iter().enumerate() {
-                for (raw, center, radius) in &b.ready[k * b.count..(k + 1) * b.count] {
+                let instances = &b.ready[k * b.count..(k + 1) * b.count];
+                near_to_far(instances, self.eye, forward, &mut b.order);
+                for &i in &b.order {
+                    let (raw, center, radius) = &instances[i as usize];
                     if b.is_static {
                         self.renderer.submit_static(MeshIndex(mesh), *raw, *center, *radius);
                     } else {
@@ -304,6 +323,26 @@ impl Engine {
     }
 }
 
+/// Orders instances by distance in coarse steps, so that the GPU skips the lighting of what ends up
+/// hidden. A counting sort: its cost does not depend on how mixed they are.
+fn near_to_far(instances: &[(InstanceRaw, Vec3, f32)], eye: Vec3, forward: Vec3, order: &mut Vec<u32>) {
+    const STEPS: usize = 256;
+    order.clear();
+    order.resize(instances.len(), 0);
+    // Finer steps near the camera, where things cover more pixels.
+    let step = |c: &Vec3| ((*c - eye).dot(forward).max(0.0).sqrt() * 12.0).min((STEPS - 1) as f32) as usize;
+    let mut starts = [0u32; STEPS + 1];
+    instances.iter().for_each(|(_, c, _)| starts[step(c) + 1] += 1);
+    for i in 0..STEPS {
+        starts[i + 1] += starts[i];
+    }
+    for (i, (_, c, _)) in instances.iter().enumerate() {
+        let slot = &mut starts[step(c)];
+        order[*slot as usize] = i as u32;
+        *slot += 1;
+    }
+}
+
 /// Turns the numbers written by the page into instances with their bounds, mesh by mesh.
 fn refresh(b: &mut Batch, bounds: &[(Vec3, f32)]) {
     b.ready.clear();
@@ -317,5 +356,19 @@ fn refresh(b: &mut Batch, bounds: &[(Vec3, f32)]) {
             // The engine reads a radius of 0 as "never culled".
             (InstanceRaw::new(m, [d[10], d[11], d[12], 1.0]), m.transform_point3(center), (radius * scale.abs().max_element()).max(1e-4))
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_instances_come_first() {
+        let at = |z: f32| (InstanceRaw::new(Mat4::IDENTITY, [1.0; 4]), Vec3::new(0.0, 0.0, z), 1.0);
+        let instances = [at(-50.0), at(-2.0), at(9.0), at(-400.0), at(-12.0)];
+        let mut order = vec![7; 9];
+        near_to_far(&instances, Vec3::ZERO, Vec3::NEG_Z, &mut order);
+        assert_eq!(order, [2, 1, 4, 0, 3]);
     }
 }

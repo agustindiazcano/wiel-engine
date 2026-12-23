@@ -37,7 +37,10 @@ fn static_normal(n: vec3<f32>, inst: InstanceInput) -> vec3<f32> {
 
 @vertex
 fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
-    let world = apply_wind(static_world(vert.pos, inst), vert.normal.w);
+    var world = apply_wind(static_world(vert.pos, inst), vert.normal.w);
+    if (scene.light_count.w > 0.0 && unpack_mat(vert.color.a) == MAT_WATER) {
+        world.y = world.y + waves(world.xz).x;
+    }
 
     // Object scale = length of each matrix column.
     let obj_scale = sqrt(inst.row_0.xyz * inst.row_0.xyz + inst.row_1.xyz * inst.row_1.xyz + inst.row_2.xyz * inst.row_2.xyz);

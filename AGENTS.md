@@ -65,6 +65,7 @@ web/                         # wiel3d: el motor para la web, como paquete de npm
 ├── src/                     # Capa WASM (`Engine`): escena, lotes de instancias, formas y .glb
 ├── npm/                     # API en JavaScript, tipos de TypeScript, package.json y README del paquete
 ├── build.mjs                # Compila los dos núcleos (WebGPU y WebGL2) y arma target/wiel3d-<versión>.tgz
+├── compare/                 # El mismo mar en Wiel y en Three.js, con un botón (`npm install` y `npm start` ahí adentro)
 ├── examples/, serve.mjs     # Ejemplo: `node web/serve.mjs` y abrir la dirección que muestra
 └── test/smoke.mjs           # Dibuja en el Chrome de la PC con cada núcleo y calidad
 bench/                       # Benchmark propio en WASM contra Three.js y sus resultados

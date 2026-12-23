@@ -12,7 +12,10 @@
 - [x] **wiel3d 0.1.0** (`web/`): el motor como paquete de npm, instalable desde GitHub.
 - [ ] 🔴 **Publicar wiel3d en npm**: falta que el autor inicie sesión con su cuenta.
 - [x] **Versión `v0.1.2`**: depth prepass y los cambios de wiel3d. `Options` tiene el campo nuevo `lazy`, que el juego agrega en `options()` de `src/main.rs`.
+- [ ] 🟡 **Próxima versión del motor**: `SceneLook` tiene el campo nuevo `waves`. Al actualizar la etiqueta, el juego tiene que agregar `waves: 0.0` en `look()` de `src/game/lighting.rs`.
 - [ ] 🔴 **wiel3d contra Three.js**: la misma batalla en los dos con 50, 200, 500 y 2.000 unidades animadas, midiendo CPU, FPS y peores cuadros. Publicar todo, también donde gane Three.js.
+- [ ] 🟡 **wiel3d: niveles de detalle en la web**: sin `meshopt` (C++), `mesh/simplify_web.rs` no simplifica y el agrupamiento es muy conservador: una pelota de 1,3 m se dibuja entera a 35 m. En `web/compare` eso hace que los objetos cuesten más GPU que en Three.js. Hace falta un simplificador en Rust.
+- [ ] 🟢 **wiel3d 0.2.0**: `scene.waves` y `waveAt` están en el código pero no publicados.
 - [ ] 🟡 **wiel3d: texturas propias** y las de los `.glb`; después animaciones, selección con el mouse y controles de cámara.
 - [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
 - [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).

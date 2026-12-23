@@ -18,6 +18,11 @@
 - Probado instalado en un proyecto vacío con Vite 7 y TypeScript, y en Chrome 159 sobre una UHD 620. No se probó en Firefox, Safari ni celulares.
 - Cambios en el motor: `Renderer::with_surface`, `Renderer::set_meshes`, `Options::lazy`, vista sRGB para los canvas y `mesh/simplify_web.rs` en lugar de `meshopt`.
 
+## El mismo mar en Wiel y en Three.js (2026-12-23, rama `feat/sea-compare`)
+- `web/compare`: una física y una escena, dos motores y un botón. Three.js 0.188 con WebGPU, instancias compactas, descarte, niveles de detalle, orden de cerca a lejos y las mismas fórmulas de luz en TSL.
+- Con la placa como límite (UHD 620, 1280 × 720) Three.js es entre 15% y 35% más rápido; Wiel usa menos CPU. Falta simplificar mallas en la web.
+- Motor: `SceneLook::waves` mueve la superficie del mar, las luces puntuales se reflejan en ella y sus bucles leen posiciones fijas del uniforme. wiel3d dibuja de cerca a lejos.
+
 ## Últimos cambios del motor (2026-12-22)
 - `Content` registra mallas, rigs, criaturas y personajes; `SceneLook` trae luz, cielo y vista; `Options` reemplaza la lectura de argumentos.
 - `submit_sprite`: humo, fuego y halos suaves. `View`: vista térmica y visión nocturna.

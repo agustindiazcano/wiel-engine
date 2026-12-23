@@ -1,6 +1,6 @@
 {
   "name": "wiel3d",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fast 3D for the web: thousands of objects with shadows, automatic detail levels and WebGPU, on a Rust engine",
   "type": "module",
   "main": "./index.js",
