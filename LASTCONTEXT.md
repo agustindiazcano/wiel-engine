@@ -2,11 +2,10 @@
 
 > **Última actualización**: 2026-12-23 (ART)
 
-## Depth prepass en PHOTOREAL (2026-12-23, rama `perf/depth-prepass`, sin unir)
+## Depth prepass en PHOTOREAL (2026-12-23, versión `v0.1.2`)
 - Las mallas instanciadas escriben primero su profundidad (`Stage::DepthPrepass` en `renderer.rs`). TOASTER no cambia. `omit prepass` lo apaga para medir.
 - Mejora de 2 a 12 % en el pase principal; en EARTH no es concluyente. Probado solo en Vulkan.
 - Para medir en la UHD 620: alternar en una misma corrida y comparar cada bloque con sus vecinos. Un control idéntico a la base llegó a diferir 6 %.
-- Siguiente paso: unir, etiquetar una versión nueva y actualizar `tag` en el juego.
 
 ## Motor y juego en repositorios separados (2026-12-23)
 - Este repo quedó solo con la librería `wiel_engine`. El juego vive en https://github.com/agustindiazcano/wiel-rts y usa la etiqueta `v0.1.1`, la primera con licencia (MIT).
