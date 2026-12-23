@@ -12,7 +12,7 @@
 - [x] **wiel3d 0.1.0** (`web/`): el motor como paquete de npm, instalable desde GitHub.
 - [ ] 🔴 **Publicar wiel3d en npm**: falta que el autor inicie sesión con su cuenta.
 - [x] **Versión `v0.1.2`**: depth prepass y los cambios de wiel3d. `Options` tiene el campo nuevo `lazy`, que el juego agrega en `options()` de `src/main.rs`.
-- [ ] 🟡 **Próxima versión del motor**: `SceneLook` tiene el campo nuevo `waves`. Al actualizar la etiqueta, el juego tiene que agregar `waves: 0.0` en `look()` de `src/game/lighting.rs`.
+- [x] **Versión `v0.1.3`**: olas y remolinos (`sea.rs`). `SceneLook` tiene los campos nuevos `waves` y `sea`: quien actualice agrega `waves: 0.0, sea: None`.
 - [ ] 🔴 **wiel3d contra Three.js**: la misma batalla en los dos con 50, 200, 500 y 2.000 unidades animadas, midiendo CPU, FPS y peores cuadros. Publicar todo, también donde gane Three.js.
 - [x] **wiel3d: niveles de detalle en la web**: simplificador propio en Rust (`mesh/simplify_web.rs`), con un test que lo compara con `meshopt`.
 - [ ] 🟡 **wiel3d: costo por píxel**: en `web/compare`, con los mismos triángulos, Three.js sigue entre 3% y 38% más rápido. Falta averiguar por qué; la pista es que sin luces puntuales quedaban iguales.

@@ -14,8 +14,9 @@ struct SceneUniform {
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
     map_params: vec4<f32>,   // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = radius of the planet
-    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = height of the waves
+    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = no wave is higher
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
+    sea: array<vec4<f32>, 11>, // `Sea::pack`: x, z, phase and height of 8 waves, then whirlpools
 };
 
 @group(0) @binding(0)
@@ -241,22 +242,58 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
 // meters of water in front of it (`submerge`), so the surface only blends its reflection on top
 // and no copy of the depth buffer is needed. Rivers use the same surface, opaque.
 
-// Waves that move the surface: heading times wave number, angular speed (deep water) and share of
-// the height. `waveAt` in web/npm/index.js has the same numbers, so that things can float.
-const WAVE_X: vec4<f32> = vec4<f32>(0.2271, 0.3674, 0.2886, -0.3980);
-const WAVE_Z: vec4<f32> = vec4<f32>(0.0827, -0.1713, 0.6190, 1.0934);
-const WAVE_SPEED: vec4<f32> = vec4<f32>(1.539, 1.993, 2.587, 3.377);
-const WAVE_SHARE: vec4<f32> = vec4<f32>(0.42, 0.24, 0.13, 0.06);
+// Funnel and spiral arms of a whirlpool (`Whirlpool::height` in sea.rs). `w` = center, radius, depth.
+fn whirlpool(p: vec2<f32>, w: vec4<f32>, turn: f32) -> f32 {
+    let q = p - w.xy;
+    let s = length(q) / w.z;
+    if (w.w == 0.0 || s >= 5.0) {
+        return 0.0;
+    }
+    // The angle is undefined at the very center.
+    let angle = atan2(q.y, q.x + select(0.0, 1e-5, abs(q.x) < 1e-5));
+    let arms = 0.06 * sin(3.0 * angle + 3.77 * s - turn) * smoothstep(0.15, 1.0, s);
+    return w.w * (arms - 1.0 / (1.0 + pow(max(s, 1e-4), 1.65))) * (1.0 - smoothstep(2.5, 5.0, s));
+}
 
-// x = height, yz = slope. Far away the triangles are larger than the waves, so they fade out.
+// Foam drawn out along the arms.
+fn whirlpool_foam(p: vec2<f32>, w: vec4<f32>, turn: f32) -> f32 {
+    let q = p - w.xy;
+    let s = length(q) / w.z;
+    if (w.w == 0.0 || s >= 3.2) {
+        return 0.0;
+    }
+    let arm = 0.5 + 0.5 * sin(3.0 * atan2(q.y, q.x + select(0.0, 1e-5, abs(q.x) < 1e-5)) + 3.77 * s - turn);
+    return smoothstep(0.45, 1.0, arm) * smoothstep(0.12, 0.5, s) * (1.0 - smoothstep(1.2, 3.2, s)) * clamp(w.w, 0.0, 1.0);
+}
+
+fn whirlpools(p: vec2<f32>) -> f32 {
+    return whirlpool(p, scene.sea[8], scene.sea[10].x) + whirlpool(p, scene.sea[9], scene.sea[10].y);
+}
+
+// x = height, yz = slope: `Sea::surface` in sea.rs. Far away the triangles are larger than the
+// waves, so they fade out.
 fn waves(p: vec2<f32>) -> vec3<f32> {
     if (scene.light_count.w == 0.0) {
         return vec3<f32>(0.0);
     }
-    let phase = p.x * WAVE_X + p.y * WAVE_Z - scene.camera_pos.w * WAVE_SPEED;
-    let share = WAVE_SHARE * (scene.light_count.w * (1.0 - smoothstep(120.0, 360.0, distance(p, scene.camera_pos.xz))));
-    let c = cos(phase) * share;
-    return vec3<f32>(dot(sin(phase), share), dot(c, WAVE_X), dot(c, WAVE_Z));
+    let fade = 1.0 - smoothstep(120.0, 360.0, distance(p, scene.camera_pos.xz));
+    let phase = p.x * scene.sea[0] + p.y * scene.sea[2] - scene.sea[4];
+    let height = scene.sea[6] * fade;
+    let c = cos(phase) * height;
+    var out = vec3<f32>(dot(sin(phase), height), dot(c, scene.sea[0]), dot(c, scene.sea[2]));
+    if (scene.sea[10].w > 0.0) {
+        let phase2 = p.x * scene.sea[1] + p.y * scene.sea[3] - scene.sea[5];
+        let height2 = scene.sea[7] * fade;
+        let c2 = cos(phase2) * height2;
+        out = out + vec3<f32>(dot(sin(phase2), height2), dot(c2, scene.sea[1]), dot(c2, scene.sea[3]));
+    }
+    if (scene.sea[10].z > 0.0) {
+        let h = whirlpools(p);
+        if (h != 0.0) {
+            out = out + vec3<f32>(h, (whirlpools(p + vec2<f32>(0.1, 0.0)) - h) * 10.0, (whirlpools(p + vec2<f32>(0.0, 0.1)) - h) * 10.0) * fade;
+        }
+    }
+    return out;
 }
 
 // Light scattered back by deep clear water.
@@ -367,7 +404,8 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let slope = (r1.xy - 0.5) * 0.62
         + vec2<f32>(s2.x * 0.80 + s2.y * 0.60, s2.y * 0.80 - s2.x * 0.60) * 0.20
         + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12;
-    let bend = slope - swell(p.xz, t) * clear - waves(p.xz).yz;
+    let wave = waves(p.xz).yz;
+    let bend = slope - swell(p.xz, t) * clear - wave;
     let n = normalize(vec3<f32>(bend.x, 1.0, bend.y));
 
     let l = scene.sun_dir.xyz;
@@ -398,8 +436,15 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
 
     // Whitecaps, only where the big and the small waves add up.
     let cap = smoothstep(0.80, 0.92, r1.a * 0.60 + r2.a * 0.40) * smoothstep(0.50, 0.85, r3.a) * clear;
-    col = mix(col, light * 0.90, cap * 0.60);
-    a = mix(a, 1.0, cap * 0.60);
+    // Steep water breaks.
+    let breaking = smoothstep(0.45, 1.0, length(wave)) * smoothstep(0.30, 0.62, r3.a * 0.6 + r2.a * 0.4) * clear;
+    var foam = max(cap, breaking);
+    if (scene.sea[10].z > 0.0) {
+        let arms = whirlpool_foam(p.xz, scene.sea[8], scene.sea[10].x) + whirlpool_foam(p.xz, scene.sea[9], scene.sea[10].y);
+        foam = max(foam, arms * smoothstep(0.22, 0.60, r3.a * 0.5 + r2.a * 0.5) * clear);
+    }
+    col = mix(col, light * 0.90, foam * 0.60);
+    a = mix(a, 1.0, foam * 0.60);
     col = col + mix(body, vec3<f32>(0.05), clear) * eval_point_lights(p, n);
     if (scene.light_count.w > 0.0) {
         let mirror = light_mirrors(p, r);

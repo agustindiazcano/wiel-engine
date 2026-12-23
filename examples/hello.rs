@@ -55,6 +55,7 @@ fn look() -> SceneLook {
         sky: Sky::default(),
         clear_water: false,
         waves: 0.0,
+        sea: None,
         view: View::Eye,
         scene: 0,
     }

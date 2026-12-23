@@ -23,6 +23,7 @@ pub mod mesh;
 pub mod os;
 pub mod png;
 pub mod renderer;
+pub mod sea;
 pub mod spatial;
 pub mod textures;
 pub mod types;

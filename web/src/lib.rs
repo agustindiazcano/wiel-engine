@@ -101,7 +101,7 @@ impl Engine {
             bounds: Vec::new(),
             new_meshes: false,
             batches: Vec::new(),
-            look: SceneLook { lighting, sky: Sky::default(), clear_water: false, waves: 0.0, view: View::Eye, scene: 0 },
+            look: SceneLook { lighting, sky: Sky::default(), clear_water: false, waves: 0.0, sea: None, view: View::Eye, scene: 0 },
             mode: if photoreal { GraphicsMode::Photoreal } else { GraphicsMode::Toaster },
             eye: Vec3::new(8.0, 6.0, 10.0),
             target: Vec3::ZERO,

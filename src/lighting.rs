@@ -51,6 +51,8 @@ pub struct SceneLook {
     pub clear_water: bool,
     /// Height of the waves that move the clear sea, in meters. 0 keeps the surface flat.
     pub waves: f32,
+    /// Shapes the clear sea wave by wave, with whirlpools. Replaces `waves`.
+    pub sea: Option<crate::sea::Sea>,
     pub view: View,
     /// Changes when the static world does: cached static shadows belong to one scene.
     pub scene: u32,
