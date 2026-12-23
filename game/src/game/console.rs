@@ -42,6 +42,7 @@ commands (one per line, '#' comments):
   cam orbit YAW PITCH DIST     tactical orbit (radians, meters)
   cam free                     release a locked pose
   skip                         skip the cinematic
+  seek SECONDS                 jump to a moment of the assault cinematic (map fortress)
   wait SECONDS                 let the simulation run
   frames N                     let N frames run
   screenshot PATH.png          save the next presented frame
@@ -68,7 +69,7 @@ commands (one per line, '#' comments):
   look YAW PITCH               first-person view direction (radians)
   aim N head|torso|legs        point the view or the cursor at live hostile N
   sights on|off | fire on|off  hold the right / left mouse button
-  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f m q e x z)
+  key NAME on|off              hold a key (w a s d space shift ctrl c v g h f j m q e x z)
   allies N [ROLE]              hire N soldiers: rifle|smg|gunner|medic, or one of each in turn
   mouse X Y [left|right]       move the cursor (0..1) and hold a button
   wound N | drone gun|missile | shop on|off   wound ally N, get a drone, open the shop
@@ -461,6 +462,8 @@ impl DebugConsole {
                 _ => println!("[console] usage: cam tactical|fps|pose|lens|orbit|free"),
             },
             "skip" => game.skip_cinematic(),
+            // Any moment of the assault on the island
+            "seek" => game.assault.seek(num(1).unwrap_or(0.0), &mut game.flak),
             "abshaders" => {
                 let Some(rounds) = num(1) else {
                     println!("[console] usage: abshaders ROUNDS DIR DIR..");
@@ -680,6 +683,7 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "q" => KeyCode::KeyQ,
         "e" => KeyCode::KeyE,
         "x" => KeyCode::KeyX,
+        "j" => KeyCode::KeyJ,
         "z" => KeyCode::KeyZ,
         "space" => KeyCode::Space,
         "shift" => KeyCode::ShiftLeft,

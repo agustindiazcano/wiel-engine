@@ -117,7 +117,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     lit = lit + flash_col * (flash * (0.12 + 0.40 * fres));
 
     lit = mix(submerge(lit, world_pos, max(shadow, step(n_dot_l, 0.001))), scene.fog_color.rgb, in.world_normal.w);
-    return vec4<f32>(tonemap_aces(lit), 1.0);
+    return vec4<f32>(view_filter(tonemap_aces(lit)), 1.0);
 }
 
 @fragment
@@ -131,12 +131,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Emissive fast-path (tracers, muzzle flashes, sparks)
     if (fx > 0.5) {
         let emissive = in.tint.rgb * fx;
-        return vec4<f32>(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35)), 1.0);
+        return vec4<f32>(view_filter(tonemap_aces(mix(emissive, scene.fog_color.rgb, fog_t * 0.35))), 1.0);
     }
 
     if (in.mat_id == MAT_SEABED) {
         let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-        return vec4<f32>(tonemap_aces(seabed_color(in.world_pos.xyz, shadow)), 1.0);
+        return vec4<f32>(view_filter(tonemap_aces(seabed_color(in.world_pos.xyz, shadow))), 1.0);
     }
 
     let mp = in.mat_params;
@@ -150,5 +150,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
     let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
-    return vec4<f32>(tonemap_aces(w.rgb / max(w.a, 1e-3)) * w.a, w.a);
+    return vec4<f32>(view_filter(tonemap_aces(w.rgb / max(w.a, 1e-3))) * w.a, w.a);
 }

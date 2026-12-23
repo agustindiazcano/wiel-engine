@@ -75,6 +75,7 @@ fn weapon_sound(weapon: WeaponKind) -> Option<Sfx> {
 /// Idle, attack and death voices of a hostile. The classic kinds are xenomorphs on LV-426.
 fn voices(kind: ZombieKind, map: MapId) -> [Sfx; 3] {
     match kind {
+        ZombieKind::Soldier => [Sfx::StepDirt, Sfx::Rifle, Sfx::Hurt],
         k if k.is_machine() => [Sfx::MachineIdle, Sfx::MachineAttack, Sfx::MachineDeath],
         k if k.beast().is_some() => [Sfx::BeastIdle, Sfx::BeastAttack, Sfx::BeastDeath],
         k if k.is_xeno(map) => [Sfx::XenoIdle, Sfx::XenoAttack, Sfx::XenoDeath],
@@ -247,6 +248,11 @@ impl Game {
         if let Some((ship, power)) = self.insertion.engine(sound.listener) {
             // The chop of the blades: the same engine, slower.
             sound.set_loop_at(Loop::Engine, ship, 1.2 * power * level, 26.0, 0.62);
+        } else if let Some((at, power, pitch)) = self.assault.engine(sound.listener) {
+            sound.set_loop_at(Loop::Engine, at, power * level, 60.0, pitch);
+        } else if let Some((at, thrust)) = self.jets.engine(sound.listener).filter(|j| self.vehicles.engine(sound.listener).map_or(true, |v| j.0.distance(sound.listener) < v.0.distance(sound.listener) * 2.0)) {
+            // Jets carry much farther than rotors.
+            sound.set_loop_at(Loop::Engine, at, 1.3 * thrust * level, 85.0, 1.55);
         } else if let Some((at, power, boat)) = self.vehicles.engine(sound.listener) {
             let (gain, pitch) = if boat { (0.75, 1.0 + 0.55 * power) } else { (1.2, 0.35 + 0.27 * power) };
             sound.set_loop_at(Loop::Engine, at, gain * power * level, 24.0, pitch);

@@ -56,7 +56,7 @@ impl Default for Effects {
 
 impl Effects {
     const MAX_PARTICLES: usize = 650;
-    const MAX_TRACERS: usize = 48;
+    const MAX_TRACERS: usize = 160;
 
     pub fn new() -> Self {
         Self {
@@ -94,12 +94,21 @@ impl Effects {
         }
     }
 
+    /// Green tracer of the garrison.
+    pub fn spawn_enemy_tracer(&mut self, start: Vec3, end: Vec3) {
+        self.push_tracer(start, end, [0.35, 1.0, 0.30, 2.4]);
+    }
+
     pub fn spawn_tracer(&mut self, start: Vec3, end: Vec3, hot_hit: bool) {
         let color = if hot_hit {
             [1.0, 0.72, 0.22, 2.6]
         } else {
             [1.0, 0.88, 0.42, 2.1]
         };
+        self.push_tracer(start, end, color);
+    }
+
+    fn push_tracer(&mut self, start: Vec3, end: Vec3, color: [f32; 4]) {
         let tracer = Tracer {
             start,
             end,

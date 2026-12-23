@@ -17,10 +17,6 @@ fn vnoise(p: vec2<f32>) -> f32 {
     );
 }
 
-fn is_toaster() -> bool {
-    return scene.sky_color.w < 0.5;
-}
-
 // Two octaves, rescaled to the mean and spread of the 5-octave version.
 fn fbm2(p: vec2<f32>) -> f32 {
     return 0.60 * vnoise(p) + 0.36 * vnoise(vec2<f32>(p.x * 2.4 - p.y * 1.8, p.x * 1.8 + p.y * 2.4) + vec2<f32>(3.1, 7.7));
@@ -177,5 +173,5 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     if (is_toaster()) {
         col = tonemap_aces(col);
     }
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(view_filter(col), 1.0);
 }

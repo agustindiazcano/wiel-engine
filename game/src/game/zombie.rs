@@ -9,7 +9,9 @@ use crate::game::ids::MapId;
 use crate::game::content::CreatureId;
 use crate::game::ballistics::{self, Zone};
 use crate::game::nav::Nav;
-use crate::game::world::{cell_for, World};
+use crate::game::soldier::{self, Outfit, SoldierPose};
+use crate::game::weapons::WeaponKind;
+use crate::game::world::{cell_for, Surface, World};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -25,6 +27,8 @@ pub enum ZombieKind {
     Juggernaut,
     Sentinel,
     Walker,
+    /// Human with a rifle: stops and shoots when it sees somebody.
+    Soldier,
 }
 
 impl ZombieKind {
@@ -99,6 +103,7 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
         (_, Android) => (60.0, (2.6, 3.0), 0.46, 12.0, (1.00, 1.06), 1.95),
         (_, Juggernaut) => (230.0, (1.9, 2.3), 0.80, 26.0, (1.32, 1.42), 2.60),
         (_, Sentinel) => (70.0, (5.0, 5.8), 0.60, 14.0, (1.00, 1.10), 2.40),
+        (_, Soldier) => (58.0, (3.5, 4.3), 0.42, 5.5, (0.99, 1.01), 1.98),
         (_, Walker) => (900.0, (1.7, 2.0), 2.40, 45.0, (1.00, 1.10), 4.20),
     };
     let (anim_rate, cooldown, knockback) = match kind {
@@ -113,6 +118,7 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
         Juggernaut => (1.7, 1.20, 1.0),
         Sentinel => (1.6, 0.70, 4.5),
         Walker => (0.75, 1.60, 0.2),
+        Soldier => (1.9, 0.12, 1.2),
     };
     Profile { hp, speed, radius, damage, scale, anim_rate, cooldown, knockback, head_h }
 }
@@ -122,6 +128,19 @@ fn profile(map: MapId, kind: ZombieKind) -> Profile {
 pub struct Prey {
     pub pos: Vec2,
     pub radius: f32,
+}
+
+/// How far a soldier shoots, and how many of them fight at once.
+const RIFLE_RANGE: f32 = 36.0;
+const MAX_SOLDIERS: u32 = 32;
+/// Chance that a bullet hits somebody next to the muzzle; it falls with the distance.
+const RIFLE_LUCK: f32 = 0.20;
+
+/// A bullet fired by a hostile; whoever it hits is in `bites`.
+#[derive(Copy, Clone, Debug)]
+pub struct EnemyShot {
+    pub muzzle: Vec3,
+    pub end: Vec3,
 }
 
 /// A melee hit on `Prey` number `prey`.
@@ -164,6 +183,8 @@ pub struct ZombieManager {
     walk_phase: Vec<f32>,
     hit_flash: Vec<f32>,
     attack_cooldown: Vec<f32>,
+    /// Seconds a soldier keeps its position to shoot.
+    hold_fire: Vec<f32>,
 
     alive_cached: u32,
 
@@ -181,6 +202,8 @@ pub struct ZombieManager {
     pub hold: bool,
     /// A hostile that struck somebody in the last update.
     pub last_attack: Option<(ZombieKind, Vec2)>,
+    /// Bullets fired in the last update.
+    pub shots: Vec<EnemyShot>,
 }
 
 impl Default for ZombieManager {
@@ -214,6 +237,7 @@ impl ZombieManager {
             walk_phase: Vec::with_capacity(cap),
             hit_flash: Vec::with_capacity(cap),
             attack_cooldown: Vec::with_capacity(cap),
+            hold_fire: Vec::with_capacity(cap),
 
             alive_cached: 0,
 
@@ -228,6 +252,7 @@ impl ZombieManager {
             wave_pause: 0.0,
             hold: false,
             last_attack: None,
+            shots: Vec::with_capacity(32),
         };
         mgr.start_next_wave();
         mgr
@@ -258,6 +283,8 @@ impl ZombieManager {
         self.walk_phase.clear();
         self.hit_flash.clear();
         self.attack_cooldown.clear();
+        self.hold_fire.clear();
+        self.shots.clear();
 
         self.alive_cached = 0;
 
@@ -296,6 +323,7 @@ impl ZombieManager {
         self.walk_phase.swap_remove(idx);
         self.hit_flash.swap_remove(idx);
         self.attack_cooldown.swap_remove(idx);
+        self.hold_fire.swap_remove(idx);
     }
 
     #[inline]
@@ -537,7 +565,8 @@ impl ZombieManager {
                     ZombieKind::Shambler
                 }
             }
-            MapId::EarthOutpost | MapId::Carrier | MapId::Fortress => match self.wave {
+            MapId::Fortress => ZombieKind::Soldier,
+            MapId::EarthOutpost | MapId::Carrier => match self.wave {
                 1 => ZombieKind::Shambler,
                 2 => {
                     if rng.gen_bool(0.28) {
@@ -583,6 +612,7 @@ impl ZombieManager {
             MapId::Blackstorm => &[ZombieKind::Android, ZombieKind::Juggernaut, ZombieKind::Sentinel, ZombieKind::Walker],
             MapId::Jungle => &[ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Raptor, ZombieKind::Rex],
             MapId::Antarctica => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Squid],
+            MapId::Fortress => &[ZombieKind::Soldier; 4],
             _ => &[ZombieKind::Shambler, ZombieKind::Runner, ZombieKind::Brute, ZombieKind::Warrior],
         };
         let spacing = match self.map_id {
@@ -628,6 +658,7 @@ impl ZombieManager {
         self.walk_phase.push(rng.gen_range(0.0..std::f32::consts::TAU));
         self.hit_flash.push(0.0);
         self.attack_cooldown.push(rng.gen_range(0.0..0.3));
+        self.hold_fire.push(0.0);
 
         self.alive_cached += 1;
         self.grid_stale = true;
@@ -657,6 +688,7 @@ impl ZombieManager {
         bites: &mut Vec<Bite>,
     ) {
         self.last_attack = None;
+        self.shots.clear();
         bites.clear();
         // Wave spawning cadence scales up so huge hordes flood in smoothly.
         if self.hold {
@@ -667,6 +699,10 @@ impl ZombieManager {
             let max_per_frame = 4;
             let mut spawned = 0;
             while self.spawn_timer <= 0.0 && self.to_spawn > 0 && spawned < max_per_frame {
+                if self.map_id == MapId::Fortress && self.alive_cached >= MAX_SOLDIERS {
+                    self.spawn_timer = 0.5;
+                    break;
+                }
                 self.spawn_one(world, player_pos);
                 self.to_spawn -= 1;
                 self.spawn_timer += spawn_interval;
@@ -748,7 +784,18 @@ impl ZombieManager {
             let dist_to_target = best.sqrt();
             let dir_to_target = (target_pos - pos).normalize_or(Vec2::Y);
 
-            let seek_vel = if target.is_some() {
+            let mut aiming = false;
+            if kind == ZombieKind::Soldier {
+                self.hold_fire[i] = (self.hold_fire[i] - dt).max(0.0);
+                if let Some(k) = target.filter(|_| dist_to_target < RIFLE_RANGE && self.attack_cooldown[i] <= 0.0) {
+                    self.shoot_rifle(i, pos, k, target_pos, world, bites);
+                }
+                aiming = self.hold_fire[i] > 0.0;
+            }
+
+            let seek_vel = if aiming {
+                Vec2::ZERO
+            } else if target.is_some() {
                 nav.hunt(pos, target_pos) * speed
             } else {
                 // Slow dramatic milling when nobody is left
@@ -778,7 +825,7 @@ impl ZombieManager {
             let anim_rate = pr.anim_rate;
             self.walk_phase[i] += dt * move_speed.max(0.5) * anim_rate;
 
-            let face_dir = if dist_to_target < 5.0 {
+            let face_dir = if dist_to_target < 5.0 || aiming {
                 dir_to_target
             } else if move_speed > 0.25 {
                 clamped_vel / move_speed
@@ -789,7 +836,7 @@ impl ZombieManager {
             self.yaw[i] = lerp_angle(self.yaw[i], target_yaw, yaw_blend);
 
             // Melee attack check
-            if let Some(k) = target.filter(|&k| dist_to_target <= radius + prey[k].radius + 0.42 && self.attack_cooldown[i] <= 0.0) {
+            if let Some(k) = target.filter(|&k| kind != ZombieKind::Soldier && dist_to_target <= radius + prey[k].radius + 0.42 && self.attack_cooldown[i] <= 0.0) {
                 bites.push(Bite { prey: k, damage });
                 self.attack_cooldown[i] = pr.cooldown;
                 self.last_attack = Some((kind, new_pos));
@@ -808,6 +855,34 @@ impl ZombieManager {
 
         // Re-sync grid after movement & removals so bullet raycasts right after update stay exact.
         self.rebuild_grid();
+    }
+
+    /// Soldier `i` fires at prey `k` if no wall is in between.
+    fn shoot_rifle(&mut self, i: usize, pos: Vec2, k: usize, target: Vec2, world: &World, bites: &mut Vec<Bite>) {
+        let mut rng = rand::thread_rng();
+        let on_ground = |p: Vec2| Vec3::new(p.x, terrain_height(p.x, p.y), p.y);
+        let d = target - pos;
+        let muzzle = soldier::muzzle_world(on_ground(pos), d.x.atan2(d.y), WeaponKind::AssaultRifle);
+        let chest = on_ground(target) + Vec3::Y * 1.2;
+        let to = chest - muzzle;
+        let range = to.length().max(0.1);
+        if matches!(world.trace(muzzle, to / range, range - 0.6), Some((_, Surface::Wall))) {
+            self.hold_fire[i] = 0.0;
+            self.attack_cooldown[i] = 0.35;
+            return;
+        }
+        let hit = rng.gen::<f32>() < RIFLE_LUCK * (1.0 - range / 60.0).max(0.1);
+        let end = if hit {
+            bites.push(Bite { prey: k, damage: self.damage[i] });
+            chest
+        } else {
+            let mut off = || rng.gen_range(-1.3..1.3_f32);
+            muzzle + (to + Vec3::new(off(), off() * 0.7 + 0.3, off())) * 1.25
+        };
+        self.shots.push(EnemyShot { muzzle, end });
+        self.hold_fire[i] = 1.6;
+        // Short bursts
+        self.attack_cooldown[i] = if rng.gen_bool(0.24) { rng.gen_range(0.8..2.0) } else { 0.12 };
     }
 
     /// The first living hostile that a ray reaches within `range`: index, zone and distance.
@@ -1010,7 +1085,27 @@ impl ZombieManager {
             let cull_center = Vec3::new(px, base_y + 0.9 * scale, pz);
             let cull_radius = 1.45 * scale;
 
-            if let Some(beast) = self.kind[i].beast() {
+            if self.kind[i] == ZombieKind::Soldier {
+                let vel = Vec2::new(self.vel_x[i], self.vel_z[i]);
+                let stride = if death_timer >= 0.0 { 0.0 } else { (vel.length() / 5.0).clamp(0.0, 1.2) };
+                let hurt = self.hit_flash[i];
+                soldier::submit_soldier(renderer, &SoldierPose {
+                    ground: Vec3::new(px, base_y, pz),
+                    yaw: self.yaw[i],
+                    stride,
+                    phase: self.walk_phase[i],
+                    move_angle: vel.x.atan2(vel.y) - self.yaw[i],
+                    lean: 0.09 * stride,
+                    recoil: if self.hold_fire[i] > 1.5 { 1.0 } else { 0.0 },
+                    reload: 0.0,
+                    death: death_t,
+                    weapon: WeaponKind::AssaultRifle,
+                    unarmed: None,
+                    seated: false,
+                    outfit: Outfit::Garrison,
+                    tint: [1.0 + 0.6 * hurt, 1.0 - 0.6 * hurt, 1.0 - 0.7 * hurt, 1.0],
+                });
+            } else if let Some(beast) = self.kind[i].beast() {
                 let mul = self.tint_var[i] * fade * 255.0;
                 let tint = |c: f32| (c * mul).clamp(0.0, 255.0).round() as u8;
                 let (r, g, b) = match self.kind[i] {

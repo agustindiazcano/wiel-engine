@@ -7,8 +7,11 @@ mod carbine;
 pub mod carrier;
 pub mod city;
 pub mod antarctica;
+pub mod flak;
 pub mod fortress;
+pub mod jets;
 pub mod jungle;
+pub mod landing;
 pub mod drones;
 mod dropship;
 #[cfg(test)]
@@ -166,6 +169,21 @@ fn build(id: usize) -> MeshData {
         i if i == MeshId::FortGate as usize => fortress::gate(),
         i if i == MeshId::FortBarracks as usize => fortress::barracks(),
         i if i == MeshId::Hedgehog as usize => fortress::hedgehog(),
+        i if i == MeshId::JetVtol as usize => jets::body(),
+        i if i == MeshId::JetNozzle as usize => jets::nozzle(),
+        i if i == MeshId::JetGear as usize => jets::gear(),
+        i if i == MeshId::TwinBase as usize => flak::twin_base(),
+        i if i == MeshId::TwinCradle as usize => flak::twin_cradle(),
+        i if i == MeshId::HeavyBase as usize => flak::heavy_base(),
+        i if i == MeshId::HeavyCradle as usize => flak::heavy_cradle(),
+        i if i == MeshId::RocketTruck as usize => flak::truck_base(),
+        i if i == MeshId::RocketPod as usize => flak::truck_pod(),
+        i if i == MeshId::Hovercraft as usize => landing::hovercraft(),
+        i if i == MeshId::HoverRamp as usize => landing::ramp(),
+        i if i == MeshId::Armor as usize => landing::armor(),
+        i if i == MeshId::ArmorTurret as usize => landing::armor_turret(),
+        i if i == MeshId::Parachute as usize => landing::parachute(),
+        i if i == MeshId::Cabin as usize => landing::cabin(),
         _ => unreachable!("mesh id {id} has no builder"),
     }
 }
@@ -186,7 +204,7 @@ fn traits(id: usize) -> MeshTraits {
     } else {
         MeshKind::Static
     };
-    let flat = any(&[TerrainCity, ColonyGround, Islet, Sea, Seabed, SelectRing, RiverWater, Fern, StormCloud, Tracer, Particle, HiveTendrils, BarbedWire, Rubble]);
+    let flat = any(&[TerrainCity, ColonyGround, Islet, Sea, Seabed, SelectRing, RiverWater, Fern, StormCloud, Tracer, Particle, HiveTendrils, BarbedWire, Rubble, Cabin]);
     MeshTraits {
         kind,
         organic: any(&[AlienHiveSpire, HiveArch, ResinWall, HiveTendrils]),

@@ -22,6 +22,10 @@ fn fs_character(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - dot(xy, xy), 0.01));
     let n = normalize((t * xy.x + b * xy.y) * inv + geo_n * nz);
 
+    if (is_thermal()) {
+        // Bodies are the hottest thing on the ground.
+        return vec4<f32>(vec3<f32>(0.80 + 0.20 * normalize(in.world_normal.xyz).y), 1.0);
+    }
     let v = normalize(scene.camera_pos.xyz - in.world_pos.xyz);
     return shade(in, vec4<f32>(color * 0.5, detail.r), 1.0, geo_n, n, in.mat_params, v, glare_fog(v));
 }

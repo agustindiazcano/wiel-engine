@@ -14,7 +14,7 @@ struct SceneUniform {
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
     map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = radius of the planet
-    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0
+    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = 1 through a thermal camera
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
 
@@ -164,6 +164,22 @@ fn rot_x(v: vec3<f32>, sc: vec2<f32>) -> vec3<f32> {
 
 fn rot_y(v: vec3<f32>, sc: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(v.x * sc.y + v.z * sc.x, v.y, -v.x * sc.x + v.z * sc.y);
+}
+
+fn is_toaster() -> bool {
+    return scene.sky_color.w < 0.5;
+}
+
+fn is_thermal() -> bool {
+    return scene.light_count.z > 0.5;
+}
+
+// Last step of every pixel: a thermal camera only sees shades of gray.
+fn view_filter(col: vec3<f32>) -> vec3<f32> {
+    if (!is_thermal()) {
+        return col;
+    }
+    return vec3<f32>(pow(dot(col, vec3<f32>(0.34, 0.50, 0.16)), 0.85) * 0.82);
 }
 
 fn tonemap_aces(x: vec3<f32>) -> vec3<f32> {

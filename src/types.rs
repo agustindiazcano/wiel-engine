@@ -282,6 +282,37 @@ impl CreatureInstance {
     }
 }
 
+/// Soft puff of smoke, fire or spray that faces the camera. 32 bytes.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct Sprite {
+    pub pos: [f32; 3],
+    /// Radius in meters.
+    pub size: f32,
+    /// Color and opacity.
+    pub color: [u8; 4],
+    /// Rotation, which also picks the shape of the billows.
+    pub turn: f32,
+    /// 0 for smoke, 1 for the hottest fire. Negative: a plain glow of that strength.
+    pub heat: f32,
+    /// 0 whole, 1 dissolved.
+    pub erosion: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<Sprite>() == 32);
+
+impl Sprite {
+    pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Unorm8x4, 2 => Float32x3];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Sprite>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBS,
+        }
+    }
+}
+
 /// Camera, atmosphere, time-of-day, and dynamic tactical lighting uniform sent once per frame.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -298,7 +329,7 @@ pub struct SceneUniform {
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
     pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = angular radius of the planet
-    pub light_count: [f32; 4],    // x = active point lights, yzw = reserved
+    pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = thermal view
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
 }

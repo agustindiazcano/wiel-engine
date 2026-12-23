@@ -201,7 +201,26 @@ pub enum MeshId {
     FortGate = 131,
     FortBarracks = 132,
     Hedgehog = 133,
-    COUNT = 134,
+    // Vertical takeoff fighter and its parts.
+    JetVtol = 134,
+    JetNozzle = 135,
+    JetGear = 136,
+    // Anti-aircraft guns: bases and the parts that aim.
+    TwinBase = 137,
+    TwinCradle = 138,
+    HeavyBase = 139,
+    HeavyCradle = 140,
+    RocketTruck = 141,
+    RocketPod = 142,
+    // Landing force.
+    Hovercraft = 143,
+    HoverRamp = 144,
+    Armor = 145,
+    ArmorTurret = 146,
+    Parachute = 147,
+    /// Inside of a tiltrotor.
+    Cabin = 148,
+    COUNT = 149,
 }
 
 impl MeshId {

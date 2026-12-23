@@ -20,7 +20,7 @@ use crate::math::Frustum;
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Vertex, CreatureInstance, MAX_POINT_LIGHTS,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -54,6 +54,8 @@ const SHADOW_FILTER_MARGIN: f32 = 0.25;
 /// Pebbles and small debris do not cast shadows: they are thinner than a few shadow texels.
 const MIN_CASTER_RADIUS: f32 = 0.60;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
+/// Soft sprites per frame; the ones submitted later are dropped.
+pub const MAX_SPRITES: usize = 1024;
 /// Holds a typical frame of instances, HUD vertices and the scene uniform.
 const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
 struct BloomResources {
@@ -104,6 +106,8 @@ pub struct ScenePipelines {
     sky: wgpu::RenderPipeline,
     /// Blends over the opaque scene, without writing depth.
     water: wgpu::RenderPipeline,
+    /// Soft smoke and fire, after the water.
+    sprites: wgpu::RenderPipeline,
 }
 
 /// Writes per-frame data through the staging belt, which reuses its mapped chunks.
@@ -336,6 +340,9 @@ pub struct Renderer {
     characters: Option<Characters>,
     /// Console switch that forces the procedural soldiers.
     pub procedural_soldiers: bool,
+
+    sprites: Vec<Sprite>,
+    sprite_buffer: wgpu::Buffer,
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -737,6 +744,12 @@ impl Renderer {
             shader_dir,
             &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
         );
+        let sprite_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sprite_buffer"),
+            size: (MAX_SPRITES * std::mem::size_of::<Sprite>()) as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
@@ -794,6 +807,8 @@ impl Renderer {
             creatures,
             characters,
             procedural_soldiers: false,
+            sprites: Vec::with_capacity(MAX_SPRITES),
+            sprite_buffer,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
@@ -860,6 +875,7 @@ impl Renderer {
         if let Some(c) = &mut self.characters {
             c.clear();
         }
+        self.sprites.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.frustum = frustum;
@@ -931,7 +947,7 @@ impl Renderer {
                 look.sky.space.is_some() as u32 as f32,
                 look.sky.space.unwrap_or(0.0),
             ],
-            light_count: [0.0, look.clear_water as u32 as f32, 0.0, 0.0],
+            light_count: [0.0, look.clear_water as u32 as f32, look.thermal as u32 as f32, 0.0],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
         };
         self.light_len = 0;
@@ -1132,6 +1148,13 @@ impl Renderer {
         (visible, level, shadow)
     }
 
+    /// Queues a soft puff. They are drawn back to front over everything else.
+    pub fn submit_sprite(&mut self, sprite: Sprite) {
+        if self.sprites.len() < MAX_SPRITES && self.frustum.contains_sphere(Vec3::from(sprite.pos), sprite.size) {
+            self.sprites.push(sprite);
+        }
+    }
+
     /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
     pub fn submit_hud_rect(&mut self, x01: f32, y01: f32, w01: f32, h01: f32, color: [f32; 4]) {
         let x0 = x01 * 2.0 - 1.0;
@@ -1215,6 +1238,8 @@ impl Renderer {
         if total_packed > 0 {
             self.ensure_instance_capacity(total_packed);
         }
+        let eye = self.camera_pos;
+        self.sprites.sort_unstable_by(|a, b| Vec3::from(b.pos).distance_squared(eye).total_cmp(&Vec3::from(a.pos).distance_squared(eye)));
         if !self.hud_vertices.is_empty() {
             self.ensure_hud_capacity(self.hud_vertices.len());
         }
@@ -1254,6 +1279,7 @@ impl Renderer {
         let mut uploader = Uploader { belt: &mut self.belt, device: &self.device, encoder: &mut encoder };
         uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        uploader.write(&self.sprite_buffer, self.sprites.len(), [self.sprites.as_slice()]);
         uploader.write(&self.hud_buffer, self.hud_vertices.len(), [self.hud_vertices.as_slice()]);
         self.creatures.iter_mut().for_each(|b| b.upload(&mut uploader));
         self.belt.finish();
@@ -1421,6 +1447,14 @@ impl Renderer {
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                 self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
+                draw_calls += 1;
+            }
+
+            if !self.sprites.is_empty() {
+                main_pass.set_pipeline(&pipes.sprites);
+                main_pass.set_vertex_buffer(0, self.sprite_buffer.slice(..));
+                main_pass.draw(0..4, 0..self.sprites.len() as u32);
+                triangles += 2 * self.sprites.len() as u32;
                 draw_calls += 1;
             }
 
@@ -2012,6 +2046,7 @@ fn run_fullscreen_pass<'e>(
 
 struct SceneModules {
     statics: wgpu::ShaderModule,
+    sprites: wgpu::ShaderModule,
     /// One per rig.
     creatures: Vec<wgpu::ShaderModule>,
 }
@@ -2022,6 +2057,7 @@ fn scene_modules(device: &wgpu::Device, mode: GraphicsMode, rigs: &[Rig], dir: O
     let statics = shaders::assemble_from(dir, &[shader_file!("common.wgsl"), shader_file!("vs_static.wgsl"), fragment_stage(mode)]);
     SceneModules {
         statics: shaders::module(device, label, statics),
+        sprites: shaders::module(device, label, wgsl!(in dir; "common.wgsl", "sprite.wgsl")),
         creatures: rigs.iter().map(|r| shaders::module(device, label, r.module(mode, dir))).collect(),
     }
 }
@@ -2040,6 +2076,7 @@ fn scene_pipelines(
         statics: geo(&modules.statics, InstanceRaw::desc()),
         creatures: modules.creatures.iter().map(|m| geo(m, CreatureInstance::desc())).collect(),
         sky: create_sky_pipeline(device, layout, sky, format),
+        sprites: create_sprite_pipeline(device, layout, &modules.sprites, format),
         water: geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), true),
     }
 }
@@ -2181,6 +2218,46 @@ fn create_sky_pipeline(
     })
 }
 
+/// Camera-facing quads: tested against the depth of the scene and never written to it.
+fn create_sprite_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sprite_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_sprite"),
+            buffers: &[Sprite::desc()],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_sprite"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 fn create_hud_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -2268,6 +2345,7 @@ mod shader_tests {
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
+            wgsl!("common.wgsl", "sprite.wgsl"),
             wgsl!("shadow_restore.wgsl"),
         ];
         for source in &modules {

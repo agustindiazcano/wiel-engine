@@ -63,6 +63,8 @@ pub enum CharacterId {
     ScientistM,
     ScientistF,
     Worker,
+    /// The marine with an olive drab uniform, made at start-up.
+    Garrison,
 }
 
 impl From<CharacterId> for CharacterIndex {
@@ -83,9 +85,30 @@ macro_rules! character {
 const CHARACTERS: [CharacterFiles; 5] =
     [character!("officer"), character!("marine"), character!("scientist_m"), character!("scientist_f"), character!("worker")];
 
+/// Olive drab instead of camouflage; skin keeps its color.
+fn olive([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+    let saturation = (hi - lo) / hi.max(1e-3);
+    if r > g && g > b && (0.28..0.75).contains(&saturation) && hi > 0.22 && (g - b) < (r - b) * 0.72 {
+        return [r, g, b];
+    }
+    // Little contrast is left, so the camouflage reads as plain worn cloth.
+    let l = 0.22 + 0.26 * (0.30 * r + 0.59 * g + 0.11 * b);
+    [l * 1.02, l * 1.03, l * 0.66]
+}
+
+fn characters() -> &'static [CharacterFiles] {
+    static ALL: std::sync::OnceLock<Vec<CharacterFiles>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let marine = CHARACTERS[CharacterId::Marine as usize];
+        let garrison = CharacterFiles { textures: Vec::leak(marine.recolored(olive)), ..marine };
+        CHARACTERS.into_iter().chain([garrison]).collect()
+    })
+}
+
 /// `meshes` come from `build_all_meshes`.
 pub fn content(meshes: &[OptimizedMesh]) -> Content<'_> {
-    Content { meshes, rigs: &RIGS, creatures: &CREATURES, characters: &CHARACTERS }
+    Content { meshes, rigs: &RIGS, creatures: &CREATURES, characters: characters() }
 }
 
 #[cfg(test)]
@@ -105,7 +128,7 @@ mod tests {
 
     #[test]
     fn embedded_characters_are_complete() {
-        for files in &CHARACTERS {
+        for files in characters() {
             files.validate().unwrap();
         }
     }
@@ -113,7 +136,7 @@ mod tests {
     /// The bind pose stands on the ground, and its joints match the skeleton that poses it.
     #[test]
     fn bind_pose_matches_the_shared_skeleton() {
-        for files in &CHARACTERS {
+        for files in characters() {
             let p = files.parse().unwrap();
             let joint = |b: Bone| p.inverse_bind[b as usize].inverse().transform_point3(Vec3::ZERO);
             let hips = Vec3::Y * (THIGH + SHIN + BOOT);

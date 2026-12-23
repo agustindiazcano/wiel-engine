@@ -1,5 +1,6 @@
 pub mod allies;
 pub mod arrival;
+pub mod assault;
 pub mod ballistics;
 pub mod blackstorm;
 pub mod cinematic;
@@ -8,13 +9,16 @@ pub mod console;
 pub mod content;
 pub mod drones;
 pub mod effects;
+pub mod flak;
 pub mod hud;
 pub mod ids;
 pub mod insertion;
+pub mod jets;
 pub mod lighting;
 pub mod menu;
 pub mod models;
 pub mod nav;
+pub mod ordnance;
 pub mod player;
 pub mod shop;
 pub mod soldier;
@@ -22,6 +26,7 @@ pub mod sound;
 #[cfg(test)]
 mod terrain_tests;
 pub mod sea_route;
+pub mod track;
 pub mod vehicles;
 pub mod weapons;
 pub mod world;
@@ -39,13 +44,17 @@ use toaster_engine::types::{GraphicsMode, InstanceRaw, RenderStats, TimeOfDay};
 use crate::game::ids::{MapId, MeshId};
 use crate::game::blackstorm::StormDirector;
 use crate::game::arrival::Arrival;
+use crate::game::assault::Assault;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
 use crate::game::civilians::{Civilians, Incident, Outbreak, Stage};
 use crate::game::ballistics::Zone;
 use crate::game::allies::{AllyManager, AllyShot, Leader};
 use crate::game::drones::{DroneKind, Drones, BLAST_DAMAGE, BLAST_RADIUS};
 use crate::game::effects::Effects;
+use crate::game::flak::Flak;
 use crate::game::insertion::Insertion;
+use crate::game::jets::Jets;
+use crate::game::ordnance::Ordnance;
 use crate::game::menu::{MenuAction, PauseMenu};
 use crate::game::nav::Nav;
 use crate::game::player::{Drive, Player};
@@ -53,6 +62,7 @@ use crate::game::shop::{ShopAction, ShopMenu, MEDKIT_COST, XP_AMOUNT, XP_COST};
 use crate::game::sound::bank::Sfx;
 use crate::game::sound::Soundscape;
 use crate::game::vehicles::{Controls, Vehicles};
+use crate::game::weapons::WeaponKind;
 use crate::game::world::{fortress, refinery, Surface, World};
 
 use crate::game::zombie::{Bite, BulletHit, Prey, ZombieKind, ZombieManager};
@@ -98,6 +108,12 @@ pub struct Game {
     pub cinematic: DropshipCinematic,
     /// Helicopters that bring the squad to the maps on Earth.
     pub insertion: Insertion,
+    pub jets: Jets,
+    pub ordnance: Ordnance,
+    pub flak: Flak,
+    pub assault: Assault,
+    /// Aircraft that the anti-aircraft guns see.
+    air_targets: Vec<Vec3>,
     pub vehicles: Vehicles,
     /// Opening of LV-2, from the mothership to the refinery.
     pub arrival: Arrival,
@@ -161,7 +177,12 @@ impl Game {
             cinematic: DropshipCinematic::new(),
             insertion: Insertion::new(),
             vehicles: Vehicles::default(),
+            jets: Jets::default(),
+            ordnance: Ordnance::default(),
+            flak: Flak::default(),
+            air_targets: Vec::with_capacity(8),
             arrival: Arrival::new(),
+            assault: Assault::new(),
             storm: StormDirector::new(),
             sound: Soundscape::new(),
             god_mode: false,
@@ -195,7 +216,7 @@ impl Game {
 
     /// Any scripted sequence (dropship insertion or Operation Blackstorm) is playing.
     pub fn cinematic_active(&self) -> bool {
-        self.cinematic.active || self.storm.active || self.arrival.active || self.insertion.active
+        self.cinematic.active || self.storm.active || self.arrival.active || self.insertion.active || self.assault.active
     }
 
     pub fn map_id(&self) -> MapId {
@@ -213,11 +234,12 @@ impl Game {
             MapId::Fortress => crate::game::models::GroundProfile::Fortress,
             _ => crate::game::models::GroundProfile::Rolling,
         });
-        if map == MapId::NeonCity {
-            // The square is built for the night: neon, sirens and lit windows.
+        let nocturnal = |m: MapId| matches!(m, MapId::NeonCity | MapId::Fortress);
+        if nocturnal(map) {
+            // Built for the night: neon and sirens, or tracers and fires.
             self.menu.time_of_day = TimeOfDay::Night;
-        } else if self.world.map_id == MapId::NeonCity {
-            // That night belongs to the square, not to the next map.
+        } else if nocturnal(self.world.map_id) {
+            // That night belongs to those maps, not to the next one.
             self.menu.time_of_day = TimeOfDay::Day;
         }
         self.world = World::generate(map);
@@ -250,6 +272,11 @@ impl Game {
             self.drones.reset();
             self.arrival.start();
         }
+        if map == MapId::Fortress {
+            self.allies.reset();
+            self.flak.reset(map);
+            self.assault.start();
+        }
     }
 
     /// Places the player and a 4-marine squad on the ramp, marching into a firing arc.
@@ -271,6 +298,12 @@ impl Game {
             // Start in a column on the ramp so they visibly walk out of the bay.
             ally.pos = foot + Vec2::new(if k % 2 == 0 { -0.6 } else { 0.6 }, -0.4 - k as f32 * 0.5);
         }
+    }
+
+    fn land_on_beach(&mut self) {
+        self.player.position = fortress::BEACH;
+        self.player.yaw = 0.0;
+        self.allies.spawn_platoon(fortress::BEACH);
     }
 
     /// The squad jumps out of the helicopters and spreads around them.
@@ -304,6 +337,9 @@ impl Game {
         self.allies.reset();
         self.drones.reset();
         self.vehicles.reset(self.world.map_id, &mut self.allies);
+        self.jets.reset(self.world.map_id);
+        self.ordnance.clear();
+        self.flak.reset(self.world.map_id);
         self.zombies.reset();
         self.effects.reset();
         self.effects.acid_blood = self.world.map_id == MapId::AlienHive;
@@ -312,6 +348,11 @@ impl Game {
         self.cinematic.settle();
         self.insertion.settle();
         self.arrival.settle();
+        let fortress = self.world.map_id == MapId::Fortress;
+        self.assault.settle(fortress);
+        if fortress {
+            Assault::ruined().for_each(|k| self.flak.destroy(k));
+        }
         self.storm.settle(self.world.map_id == MapId::Blackstorm);
         self.camera.cinematic = None;
         self.select_drag_start = None;
@@ -334,9 +375,7 @@ impl Game {
             }
         }
         if self.world.map_id == MapId::Fortress {
-            self.player.position = fortress::BEACH;
-            self.player.yaw = 0.0;
-            self.allies.spawn_platoon(fortress::BEACH);
+            self.land_on_beach();
         }
         if !self.allies.allies.is_empty() {
             for ally in &mut self.allies.allies {
@@ -372,6 +411,7 @@ impl Game {
             ZombieKind::Juggernaut => (70, 55),
             ZombieKind::Sentinel => (30, 24),
             ZombieKind::Walker => (260, 200),
+            ZombieKind::Soldier => (20, 16),
         }
     }
 
@@ -502,6 +542,23 @@ impl Game {
             return;
         }
 
+        // Assault on the island (SPACE / ENTER skips)
+        if self.assault.active {
+            let skip = self.input.is_key_just_pressed(KeyCode::Space)
+                || self.input.is_key_just_pressed(KeyCode::Enter)
+                || std::mem::take(&mut self.pending_skip);
+            self.elapsed += dt;
+            let event = self.update_assault(dt, skip);
+            if event == CinematicEvent::Finished {
+                self.land_on_beach();
+                self.camera.target = self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0);
+            }
+            self.effects.update(dt);
+            self.camera.update(dt);
+            self.input.end_frame();
+            return;
+        }
+
         // Dropship insertion cinematic (SPACE / ENTER skips)
         if self.cinematic.active || self.arrival.active || self.insertion.active {
             let skip = self.input.is_key_just_pressed(KeyCode::Space)
@@ -609,6 +666,14 @@ impl Game {
         }
 
         self.update_vehicles(dt);
+        if self.jets.any() {
+            if self.input.is_key_just_pressed(KeyCode::KeyJ) {
+                self.jets.toggle();
+                self.sound.click();
+            }
+            self.jets.update(dt, &mut self.effects);
+            self.player.position = self.assault.push_out(self.jets.push_out(self.player.position, self.player.radius), self.player.radius);
+        }
         let was_dashing = self.player.dash_timer > 0.0;
 
         // Player update (movement, aiming, weapons, firing)
@@ -670,6 +735,7 @@ impl Game {
             self.player.hp = (self.player.hp + healed).min(self.player.max_hp);
         }
         self.drones.update(dt, self.player.world_pos(), self.player.yaw, &self.zombies, &self.world, &mut self.nav, &mut self.ally_shots_buf, &mut self.effects);
+        self.assault.support(dt, &self.zombies, &self.world, &mut self.ally_shots_buf);
         for i in 0..self.drones.launched.len() {
             self.sound.play(Sfx::Dash, self.drones.launched[i]);
         }
@@ -692,6 +758,12 @@ impl Game {
             self.nav.update_prey(dt, self.prey.iter().map(|p| p.pos));
         }
         self.zombies.update(dt, self.player.position, &self.prey, &self.world, &self.nav, &mut self.bites);
+        for i in 0..self.zombies.shots.len() {
+            let s = self.zombies.shots[i];
+            self.effects.spawn_enemy_tracer(s.muzzle, s.end);
+            self.effects.spawn_muzzle_flash(s.muzzle, Vec2::new(s.end.x - s.muzzle.x, s.end.z - s.muzzle.z).normalize_or(Vec2::Y));
+            self.sound.gunshot(WeaponKind::AssaultRifle, s.muzzle);
+        }
         let mut dmg_taken = 0.0;
         for i in 0..self.bites.len() {
             let bite = self.bites[i];
@@ -742,6 +814,7 @@ impl Game {
             self.effects.blow_snow(if self.camera.is_command() { self.camera.target } else { self.player.world_pos() });
         }
 
+        self.update_assault(dt, false);
         // Particles & tracers physics
         self.effects.update(dt);
 
@@ -770,7 +843,7 @@ impl Game {
 
     pub fn render(&mut self, renderer: &mut Renderer) -> RenderStats {
         // Shadows and light follow what the opening shows, far from the player.
-        let target = if let Some((_, look)) = self.camera.cinematic.filter(|_| self.arrival.active) {
+        let target = if let Some((_, look)) = self.camera.cinematic.filter(|_| self.arrival.active || self.assault.active) {
             look
         } else if self.camera.is_command() { self.camera.target } else { self.player.world_pos() + Vec3::new(0.0, 0.9, 0.0) };
         let eye = self.camera.eye_position();
@@ -792,7 +865,7 @@ impl Game {
         if std::mem::take(&mut self.world_changed) {
             renderer.invalidate_static_shadows();
         }
-        let look = lighting::look(self.menu.time_of_day, self.world.map_id, self.storm.storm, self.storm.flash, self.arrival.space());
+        let look = lighting::look(self.menu.time_of_day, self.world.map_id, self.storm.storm, self.storm.flash, self.arrival.space(), self.assault.thermal());
         renderer.begin_frame(
             eye,
             target,
@@ -816,12 +889,18 @@ impl Game {
         }
         self.insertion.render(renderer);
         self.vehicles.render(renderer);
+        if !self.assault.active {
+            self.jets.render(renderer);
+        }
+        self.assault.render(renderer);
+        self.flak.render(renderer);
+        self.ordnance.render(renderer, self.assault.thermal());
         self.storm.render(renderer);
         self.zombies.render(renderer);
         self.allies.render(renderer);
         self.drones.render(renderer);
         self.civilians.render(renderer);
-        if self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() && self.vehicles.driving.map_or(true, |v| !self.vehicles.list[v].kind.flies() && !self.camera.is_fps()) {
+        if !self.assault.active && self.cinematic.marines_visible() && self.arrival.marines_visible() && !self.insertion.player_hidden() && self.vehicles.driving.map_or(true, |v| !self.vehicles.list[v].kind.flies() && !self.camera.is_fps()) {
             self.player.render(renderer, &self.camera);
         }
         if self.camera.is_command() && self.player_selected && self.player.alive {
@@ -832,7 +911,7 @@ impl Game {
         self.effects.render(renderer);
         self.render_order_marker(renderer);
         if !self.hide_hud {
-            if !self.arrival.active {
+            if !self.arrival.active && !self.assault.active {
                 self.effects.submit_hud(
                     renderer,
                     &self.camera,
@@ -1040,7 +1119,49 @@ impl Game {
     }
 
     /// A missile goes off at `at`.
+    /// The landing on the island and the fire around it.
+    fn update_assault(&mut self, dt: f32, skip: bool) -> CinematicEvent {
+        let event = self.assault.update(dt, skip, &mut self.camera, &mut self.effects, &mut self.ordnance, &mut self.flak);
+        self.air_targets.clear();
+        if self.assault.active {
+            self.assault.targets(&mut self.air_targets);
+        } else {
+            self.air_targets.extend(self.jets.flying());
+            if self.flak.alive() > 0 {
+                self.jets.evade(dt, &mut self.ordnance);
+            }
+        }
+        self.update_barrage(dt);
+        for i in 0..self.assault.noises.len() {
+            let (sfx, at) = self.assault.noises[i];
+            self.sound.play(sfx, at);
+        }
+        event
+    }
+
+    /// Guns, shells and rockets in the sky, with their noise. `air_targets` is what they shoot at.
+    fn update_barrage(&mut self, dt: f32) {
+        self.flak.update(dt, &self.air_targets, &mut self.ordnance);
+        self.ordnance.update(dt);
+        for i in 0..self.flak.noises.len() {
+            let (sfx, at) = self.flak.noises[i];
+            self.sound.play(sfx, at);
+        }
+        for i in 0..self.ordnance.bursts.len() {
+            let b = self.ordnance.bursts[i];
+            self.sound.play(Sfx::Boom, b.pos);
+            if b.size >= 1.0 {
+                let ear = self.camera.eye_position();
+                self.camera.add_shake(0.5 * (1.0 - (ear.distance(b.pos) / 90.0).min(1.0)), 0.3);
+            }
+        }
+    }
+
     fn explode(&mut self, at: Vec3) {
+        if self.flak.blast(at, BLAST_RADIUS + 1.5) > 0 {
+            self.ordnance.explosion(at, 1.4);
+            self.player.add_reward(80, 60);
+        }
         self.effects.spawn_explosion(at);
         self.sound.play(Sfx::Boom, at);
         let near = 1.0 - (at.distance(self.player.world_pos()) / 30.0).min(1.0);
@@ -1369,6 +1490,20 @@ impl Game {
             draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * lb]);
             return;
         }
+        if self.assault.active {
+            if self.assault.thermal() {
+                self.assault.gunship_hud(renderer, self.screen_w / self.screen_h);
+                return;
+            }
+            let lb = self.assault.letterbox();
+            renderer.submit_hud_rect(0.0, 0.0, 1.0, 1.0, [0.0, 0.0, 0.0, self.assault.fade()]);
+            let h = 0.11 * lb;
+            renderer.submit_hud_rect(0.0, 0.0, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            renderer.submit_hud_rect(0.0, 1.0 - h, 1.0, h, [0.0, 0.0, 0.0, 1.0]);
+            draw_text_centered(renderer, self.assault.caption(), 0.5, 1.0 - h + 0.03, 0.0105, 0.026, [0.95, 0.84, 0.60, lb]);
+            draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.035, 0.0068, 0.017, [0.70, 0.72, 0.66, 0.8 * lb]);
+            return;
+        }
         let lb = self.storm.letterbox();
         if lb > 0.0 {
             let h = 0.11 * lb;
@@ -1391,6 +1526,9 @@ impl Game {
             self.render_mission_hud(renderer);
         }
         self.render_vehicle_hud(renderer);
+        if self.jets.any() && self.vehicles.driving.is_none() && !self.camera.is_command() {
+            draw_text_centered(renderer, if self.jets.active { "J: CAZAS EN PATRULLA (ORDENAR ATERRIZAR)" } else { "J: CAZAS EN TIERRA (ORDENAR DESPEGAR)" }, 0.5, 0.900, 0.0062, 0.016, [0.62, 0.92, 1.0, 0.8]);
+        }
 
         // Box selection rectangle
         if let Some(start) = self.select_drag_start {

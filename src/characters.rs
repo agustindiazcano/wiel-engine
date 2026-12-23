@@ -88,6 +88,34 @@ impl CharacterFiles {
         parse(self.mesh)
     }
 
+    /// Color textures passed through `map` (sRGB, 0 to 1), followed by the untouched detail layers.
+    /// It edits the two colors of every BC1 block, so it needs no decoder and loses nothing else.
+    pub fn recolored(&self, map: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<u8> {
+        let mut out = self.textures.to_vec();
+        let color = layer_bytes(color_size(self.textures), 8) * LAYERS as usize;
+        let convert = |c: u16| {
+            let rgb = [(c >> 11) as f32 / 31.0, (c >> 5 & 63) as f32 / 63.0, (c & 31) as f32 / 31.0];
+            let [r, g, b] = map(rgb).map(|v| v.clamp(0.0, 1.0));
+            ((r * 31.0).round() as u16) << 11 | ((g * 63.0).round() as u16) << 5 | (b * 31.0).round() as u16
+        };
+        for block in out[..color].chunks_exact_mut(8) {
+            let (a, b) = (u16::from_le_bytes([block[0], block[1]]), u16::from_le_bytes([block[2], block[3]]));
+            let mut bits = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
+            let (mut p, mut q) = (convert(a), convert(b));
+            // The order of the two colors selects how the block is decoded, so it must not change.
+            if (a > b) != (p > q) && p != q {
+                std::mem::swap(&mut p, &mut q);
+                bits ^= if a > b { 0x5555_5555 } else { !(bits >> 1) & 0x5555_5555 };
+            } else if a > b && p == q {
+                bits = 0;
+            }
+            block[..2].copy_from_slice(&p.to_le_bytes());
+            block[2..4].copy_from_slice(&q.to_le_bytes());
+            block[4..].copy_from_slice(&bits.to_le_bytes());
+        }
+        out
+    }
+
     /// Checks sizes, index ranges and skin weights, which the GPU would not report.
     pub fn validate(&self) -> Result<(), &'static str> {
         let check = |ok: bool, error| if ok { Ok(()) } else { Err(error) };

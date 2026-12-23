@@ -28,6 +28,8 @@ pub enum Outfit {
     ScientistM,
     ScientistF,
     Worker,
+    /// Enemy soldier in olive drab.
+    Garrison,
 }
 
 impl Outfit {
@@ -39,6 +41,7 @@ impl Outfit {
             Self::ScientistM => CharacterId::ScientistM,
             Self::ScientistF => CharacterId::ScientistF,
             Self::Worker => CharacterId::Worker,
+            Self::Garrison => CharacterId::Garrison,
         }
     }
 

@@ -4,8 +4,10 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Quat, Vec2, Vec3};
 
-use super::{push_prop, push_visual, StaticProp, World};
+use super::{push_prop, push_visual, SpillLight, StaticProp, World};
+use crate::game::flak::{Gun, BATTERIES};
 use crate::game::ids::{MapId, MeshId};
+use crate::game::models::carrier::DECK_H;
 use crate::game::models::fortress::{shore, BARRACKS, CARRIER_AT, FORT, TOWER, WALL, YARD_H};
 use crate::game::models::terrain_height;
 
@@ -27,6 +29,13 @@ pub(super) fn generate() -> World {
     big(&mut props, MeshId::FortressIsle, Vec3::ZERO, 330.0);
     big(&mut props, MeshId::Seabed, Vec3::ZERO, 2400.0);
     big(&mut props, MeshId::Carrier, Vec3::new(CARRIER_AT.x, 0.0, CARRIER_AT.y), 150.0);
+
+    for (x, z, yaw) in [(-16.0, 84.0, 1.05), (-16.0, 98.0, 1.05), (17.0, 84.0, -1.05), (17.0, 98.0, -1.05), (-16.0, -50.0, 1.05), (34.0, -70.0, -1.2), (34.0, -56.0, -1.2)] {
+        push_visual(&mut props, MeshId::Jet, Vec3::new(CARRIER_AT.x + x, DECK_H, CARRIER_AT.y + z), Quat::from_rotation_y(yaw), Vec3::ONE, [1.0; 4]);
+        if let Some(p) = props.last_mut() {
+            p.radius = 9.0;
+        }
+    }
 
     // 1. Walls: each side has its towers, and a breach in the west and east ones
     let solid = Vec3::new(WALL.x / 0.88, WALL.y, WALL.z / 0.88);
@@ -87,6 +96,25 @@ pub(super) fn generate() -> World {
         push_prop(&mut props, MeshId::Sandbag, Vec2::new(x, z), yaw, Vec3::ONE, [1.0, 0.98, 0.9, 1.0], bags, false);
     }
 
+    // Anti-aircraft guns in rings of sandbags. `Flak` draws the parts that aim.
+    for (gun, p, heading) in BATTERIES {
+        let (size, ring) = match gun {
+            Gun::Twin => (Vec3::new(2.4, 1.5, 2.4), 3.4),
+            Gun::Heavy => (Vec3::new(4.0, 2.0, 4.0), 5.2),
+            Gun::Rockets => (Vec3::new(2.6, 3.0, 8.4), 0.0),
+        };
+        push_prop(&mut props, gun.base(), p, heading, Vec3::ONE, [1.0; 4], Some(size), true);
+        if let Some(prop) = props.last_mut() {
+            prop.radius = 5.4;
+        }
+        for k in 0..if ring > 0.0 { 6 } else { 0 } {
+            // Open at the back
+            let a = (k as f32 - 2.5) * 0.76;
+            let d = Quat::from_rotation_y(heading + a) * Vec3::Z;
+            push_prop(&mut props, MeshId::Sandbag, p + Vec2::new(d.x, d.z) * ring, heading + a, Vec3::ONE, [1.0, 0.98, 0.86, 1.0], bags, false);
+        }
+    }
+
     // 3. Trenches of sandbags between the fort and the beach
     for (x, z) in [(-46.0f32, -84.0f32), (-20.0, -90.0), (20.0, -90.0), (46.0, -84.0), (-32.0, -112.0), (33.0, -113.0), (0.0, -104.0), (-70.0, -92.0), (70.0, -92.0)] {
         for k in -1..=1 {
@@ -119,7 +147,7 @@ pub(super) fn generate() -> World {
         let p = Vec2::from_angle(a) * r;
         let front = p.y < -40.0 && p.x.abs() < 62.0;
         let guns = p.x.abs() > 66.0 && p.y.abs() < 24.0 || p.y > 58.0 && p.x.abs() < 52.0;
-        if front || guns || shore(p) - r < 9.0 {
+        if BATTERIES.iter().any(|b| b.1.distance(p) < 9.0) || front || guns || shore(p) - r < 9.0 {
             continue;
         }
         let s = 0.8 + (k * 7 % 5) as f32 * 0.14;
@@ -138,6 +166,9 @@ pub(super) fn generate() -> World {
 
     let mut world = World::finalize(props, ARENA, MapId::Fortress, [1.0; 4]);
     world.walk_half = WALK;
+    for (x, z) in [(-30.0, 32.0), (0.0, 32.0), (30.0, 32.0), (0.0, -42.0)] {
+        world.spill_lights.push(SpillLight { pos: Vec3::new(x, YARD_H + 4.2, z), color: [1.0, 0.72, 0.38], radius: 19.0, intensity: 1.7 });
+    }
     // Out of the barracks, through the breaches and from the trenches
     world.spawn_points = vec![
         Vec2::new(0.0, 28.0), Vec2::new(-30.0, 28.0), Vec2::new(30.0, 28.0), Vec2::new(-62.0, 0.0), Vec2::new(62.0, 0.0),

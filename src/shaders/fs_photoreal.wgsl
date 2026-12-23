@@ -193,7 +193,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
     color = color + flash_col * (max(-in.world_pos.w, 0.0) * (0.08 + 0.30 * rim));
 
     color = submerge(color, in.world_pos.xyz, max(shadow, step(n_dot_l, 0.001)));
-    return vec4<f32>(mix(color, fog_col, in.world_normal.w), 1.0);
+    return vec4<f32>(view_filter(mix(color, fog_col, in.world_normal.w)), 1.0);
 }
 
 @fragment
@@ -215,12 +215,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
     if (fx > 0.5) {
         let emissive = in.tint.rgb * (fx * 2.2);
-        return vec4<f32>(mix(emissive, fog_col, fog_t * 0.25), 1.0);
+        return vec4<f32>(view_filter(mix(emissive, fog_col, fog_t * 0.25)), 1.0);
     }
 
     if (in.mat_id == MAT_SEABED) {
         let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-        return vec4<f32>(seabed_color(world_pos, shadow), 1.0);
+        return vec4<f32>(view_filter(seabed_color(world_pos, shadow)), 1.0);
     }
 
     let geo_n = normalize(in.world_normal.xyz);
@@ -267,5 +267,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-    return water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
+    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
+    return vec4<f32>(view_filter(w.rgb), w.a);
 }

@@ -361,6 +361,19 @@ impl Vehicle {
     }
 }
 
+/// Tiltrotor with its engines from 0, up, to 1, forward.
+pub fn draw_osprey(renderer: &mut Renderer, pos: Vec3, rot: Quat, tilt: f32, spin: f32) {
+    let model = Mat4::from_rotation_translation(rot, pos);
+    let plain = |m: Mat4| InstanceRaw::new(m, [1.0; 4]);
+    renderer.submit(MeshId::Osprey, plain(model), pos + rot * Vec3::new(0.0, 2.6, -0.3), 10.2);
+    for s in [-1.0f32, 1.0] {
+        let hinge = model * Mat4::from_translation(OSPREY_HINGE * Vec3::new(s, 1.0, 1.0)) * Mat4::from_rotation_x(tilt * FULL_TILT);
+        renderer.submit(MeshId::Nacelle, plain(hinge), hinge.w_axis.truncate(), 3.0);
+        let hub = hinge * Mat4::from_translation(Vec3::Y * OSPREY_HUB) * Mat4::from_rotation_y(spin * s);
+        renderer.submit(MeshId::ProRotor, plain(hub), hub.w_axis.truncate(), OSPREY_RADIUS);
+    }
+}
+
 /// Moves `p` out of the ship, `margin` meters away.
 pub fn keep_off_hull(p: Vec2, margin: f32) -> Vec2 {
     let mut p = p;
@@ -758,15 +771,7 @@ impl Vehicles {
                     let tail = model * Mat4::from_translation(LITTLE_TAIL_ROTOR) * Mat4::from_rotation_z(-FRAC_PI_2) * Mat4::from_rotation_y(spin * 1.9) * Mat4::from_scale(Vec3::splat(0.17));
                     renderer.submit(MeshId::LittleRotor, plain(tail), at(&tail), 0.8);
                 }
-                VehicleKind::Osprey => {
-                    renderer.submit(MeshId::Osprey, plain(model), v.pos + rot * Vec3::new(0.0, 2.6, -0.3), 10.2);
-                    for s in [-1.0f32, 1.0] {
-                        let hinge = model * Mat4::from_translation(OSPREY_HINGE * Vec3::new(s, 1.0, 1.0)) * Mat4::from_rotation_x(v.tilt * FULL_TILT);
-                        renderer.submit(MeshId::Nacelle, plain(hinge), at(&hinge), 3.0);
-                        let hub = hinge * Mat4::from_translation(Vec3::Y * OSPREY_HUB) * Mat4::from_rotation_y(spin * s);
-                        renderer.submit(MeshId::ProRotor, plain(hub), at(&hub), OSPREY_RADIUS);
-                    }
-                }
+                VehicleKind::Osprey => draw_osprey(renderer, v.pos, rot, v.tilt, spin),
                 VehicleKind::Boat => renderer.submit(MeshId::AssaultBoat, plain(model), v.pos + Vec3::Y, 6.4),
             }
             if v.selected {

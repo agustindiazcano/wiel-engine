@@ -8,7 +8,7 @@ use crate::game::ids::MapId;
 
 /// Look of the frame. `storm` (0 clear, 1 scorched) and `flash` only matter on BLACKSTORM; `space`
 /// is the angular radius (sine) of the planet while the scene is in orbit.
-pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: Option<f32>) -> SceneLook {
+pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: Option<f32>, thermal: bool) -> SceneLook {
     let storm = if map == MapId::Blackstorm { storm.clamp(0.0, 1.0) } else { 0.0 };
     let mut lighting = lighting_preset(time_of_day, map);
     if map == MapId::Blackstorm {
@@ -17,10 +17,15 @@ pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: O
     if space.is_some() {
         lighting = space_preset();
     }
+    if thermal {
+        // Even light and no haze: the sensor sees through the night.
+        lighting = Lighting { sun_dir: Vec3::new(0.35, 0.85, -0.40).normalize(), sun_color: [0.34; 3], ambient: 0.55, sky_color: [0.36; 3], ground_color: [0.22; 3], fog_color: [0.10; 3], fog_start: 700.0, fog_end: 3000.0, flashlight: 0.0 };
+    }
     SceneLook {
         lighting,
         sky: Sky { time_of_day, alien: map == MapId::AlienHive, scorched: storm, space },
         clear_water: matches!(map, MapId::Carrier | MapId::Fortress),
+        thermal,
         scene: map as u32,
     }
 }
@@ -242,15 +247,15 @@ fn lighting_preset(time_of_day: TimeOfDay, map_id: MapId) -> Lighting {
                 flashlight: 0.3,
             },
             TimeOfDay::Night => Lighting {
-                sun_dir: Vec3::new(-0.42, 0.62, 0.66).normalize(),
-                sun_color: [0.26, 0.36, 0.56],
-                ambient: 0.24,
-                sky_color: [0.10, 0.16, 0.28],
-                ground_color: [0.03, 0.05, 0.08],
-                fog_color: [0.035, 0.055, 0.10],
-                fog_start: 180.0,
-                fog_end: 1000.0,
-                flashlight: 1.0,
+                sun_dir: Vec3::new(0.46, 0.60, -0.62).normalize(),
+                sun_color: [0.20, 0.29, 0.48],
+                ambient: 0.62,
+                sky_color: [0.055, 0.085, 0.16],
+                ground_color: [0.030, 0.038, 0.055],
+                fog_color: [0.020, 0.030, 0.058],
+                fog_start: 170.0,
+                fog_end: 900.0,
+                flashlight: 0.6,
             },
         },
         // LV-2: thin ochre air by day, cold and industrial by night.
