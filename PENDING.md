@@ -47,10 +47,13 @@
 - [x] **LOST VALLEY** (`map jungle`): selva con río, templo, manadas de raptores y rex.
 - [x] **ANTARCTICA** (`map antarctica`): estación polar, lago helado, infectados y calamares.
 - [x] **Motor y juego en paquetes separados**: librería `toaster_engine` y `game/` (`toaster_game`), con ejemplo mínimo en `examples/hello.rs`.
+- [x] **FORTRESS ISLAND** (`map fortress`): asalto nocturno con cinemática de 162 s, cazas de despegue vertical, antiaéreos, V-22, aerodeslizadores, AC-130 y paracaidistas.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).
 - [ ] 🔴 **Mapas grandes a gusto del autor**: probar a mano el manejo de las tres aeronaves y la lancha (también desde `V`), y la dificultad de selva y Antártida con 16 soldados.
+- [ ] 🔴 **FORTRESS ISLAND a gusto del autor**: tomas y ritmo de la cinemática, y dificultad de la batalla con soldados que disparan.
+- [ ] 🟢 **Cazas piloteables**: hoy vuelan solos; `J` solo los manda a volar o a aterrizar.
 - [ ] 🔴 **Mudar el juego a su repositorio**: los paquetes ya están separados; falta que el autor pase el repo.
 - [ ] 🟡 **Publicar el motor como librería**: elegir licencia, revisar la API pública y documentarla, etiquetar la versión 0.1.0.
 - [ ] 🟢 **Paquete web del motor** (propuesto): WASM + API en JavaScript dentro del repo del motor, después de separar el juego.

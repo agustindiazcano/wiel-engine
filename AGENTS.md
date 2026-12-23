@@ -16,7 +16,7 @@ Dos paquetes en un workspace. El motor no conoce al juego: nada de `src/` puede 
 src/                         # Librería `toaster_engine`
 ├── lib.rs               # Fachada y re-exports del motor
 ├── content.rs           # Lo que registra un juego: mallas, rigs, criaturas y personajes
-├── lighting.rs          # Luz, niebla y cielo de un cuadro (los elige el juego)
+├── lighting.rs          # Luz, niebla, vista térmica y cielo de un cuadro (los elige el juego)
 ├── types.rs             # Contratos POD (Vertex, InstanceRaw, SceneUniform, HudVertex, MeshIndex)
 ├── math.rs              # Transform, Aabb, Ray, Frustum (wgpu clip-space [0,1])
 ├── camera.rs            # Cámara táctica estilo Men of War (órbita, zoom, raycast)
@@ -43,6 +43,7 @@ src/                         # Librería `toaster_engine`
     ├── creature_vs.wgsl # Vértices de criaturas; usa el animate() del rig que registra el juego
     ├── fs_toaster.wgsl  # 1 fetch de textura + PCF 3x3 (early-out) + hemisférica + niebla + ACES
     ├── fs_photoreal.wgsl# PBR GGX + POM + PCF Poisson 25 (early-out)
+    ├── sprite.wgsl      # Humo, fuego y halos suaves (`submit_sprite`), después del agua
     ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
     ├── shadow_restore.wgsl # Arranca el mapa de sombras desde la caché estática
     ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
@@ -56,12 +57,17 @@ game/                        # Paquete `toaster_game` (ejecutable)
 │   ├── lighting.rs          # Luz y cielo de cada mapa
 │   ├── models.rs            # MeshId -> generador y propiedades (LOD, sombra, agua) + tests de presupuesto y winding
 │   ├── models/              # assets (glTF embebidos), soldier, officer, carbine, weapons, zombie, xeno, props, dropship, terrain,
-│   │                        #   vehicles, carrier, jungle, antarctica, city, beasts, refinery, drones
+│   │                        #   vehicles, carrier, jungle, antarctica, city, beasts, refinery, drones, fortress, flak, jets, landing
 │   ├── shaders/             # anim_zombie, anim_xeno, anim_beast (animate() de cada rig)
 │   ├── mod.rs               # Orquestación de juego, controles y loop
-│   ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE, BLACKSTORM, LV-2, OPEN SEA, LOST VALLEY y ANTARCTICA (world/city.rs, blackstorm.rs, refinery.rs, carrier.rs, jungle.rs, antarctica.rs)
+│   ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE, BLACKSTORM, LV-2, OPEN SEA, LOST VALLEY, ANTARCTICA y FORTRESS ISLAND (world/city.rs, blackstorm.rs, refinery.rs, carrier.rs, jungle.rs, antarctica.rs, fortress.rs)
 │   ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
 │   ├── arrival.rs           # Cinemática de LV-2: nave nodriza, colonia, refinería
+│   ├── assault.rs           # Asalto nocturno a FORTRESS ISLAND (162 s): tomas, actores, AC-130 y paracaidistas; después, blindados de apoyo
+│   ├── jets.rs              # Cazas de despegue vertical y su circuito (OPEN SEA y FORTRESS ISLAND)
+│   ├── flak.rs              # Baterías antiaéreas
+│   ├── ordnance.rs          # Trazadoras, cohetes, misiles, contramedidas, explosiones y humo
+│   ├── track.rs             # Trayectorias suaves por puntos con tiempo
 │   ├── insertion.rs         # Llegada del escuadrón en dos helicópteros (`plan` por mapa)
 │   ├── vehicles.rs          # Black Hawk, Little Bird, V-22 y lancha: manejo, piloto automático y escuadra a bordo (OPEN SEA)
 │   ├── sea_route.rs         # Rutas de la lancha alrededor del portaaviones y las islas
@@ -77,7 +83,7 @@ game/                        # Paquete `toaster_game` (ejecutable)
 │   ├── soldier.rs           # Pose de marine compartida (IK de brazos, pies al suelo) + brazos FPS
 │   ├── sound.rs / sound/bank.rs # Eventos del juego -> sonidos; síntesis de efectos y ambientes
 │   ├── player.rs            # Movimiento WASD, apuntado, disparo, dash
-│   ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute), IA y separación
+│   ├── zombie.rs            # Oleadas de zombies (Shambler, Runner, Brute) y soldados con fusil, IA y separación
 │   └── effects.rs           # Trazadoras emisivas, partículas con rebote y HUD táctico 2D
 ├── assets/models/           # .glb generados (embebidos con include_bytes!), stl/, REFERENCES.md
 ├── assets/characters/       # Personajes convertidos
@@ -91,7 +97,7 @@ docs/
 El ejecutable acepta comandos entre frames. Correrlo desde `game/`: las rutas `sandbox/...` son relativas a esa carpeta. Toda respuesta sale por stdout con prefijo `[console]`.
 - `toaster_game.exe --script sandbox/gfx_tour.txt` ejecuta un script (una orden por línea, `#` comenta).
 - `--console` lee órdenes de stdin en vivo; `--exit-after-script` cierra al terminar; `--novsync` destapa FPS para medir.
-- Órdenes clave: `map earth|lv426|city|blackstorm|lv2|carrier|jungle|antarctica`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
+- Órdenes clave: `map earth|lv426|city|blackstorm|lv2|carrier|jungle|antarctica|fortress`, `gfx toaster|photoreal`, `tod day|sunset|night`, `cam pose EX EY EZ TX TY TZ`,
   `cam fps|tactical|free`, `wait S`, `frames N`, `screenshot ruta.png` (lectura directa de la GPU),
   `stats`, `bench S`, `god on`, `freeze on`, `fixeddt 0.016`, `spawn N`, `weapon 1-5`, `allies N`, `select all`, `order X Z`, `skip`, `quit`. `help` lista todo.
 - Modelos: `outfit marine|officer`, `tpose on|off`, `inspect on|off` (solo el arma), `yaw R`, `hud on|off`, `cam lens FOV NEAR`. `sandbox/officer_tour.txt` captura al oficial en T-pose, primeros planos y armado; `sandbox/carbine_tour.txt` captura su carabina.
@@ -104,8 +110,9 @@ El ejecutable acepta comandos entre frames. Correrlo desde `game/`: las rutas `s
 - `dumpscene DIR` exporta el cuadro actual (geometría, texturas, instancias) y `bench/realmap` lo compara con Three.js en la GPU real; método y límites en su README.
 - `cargo build --profile iter` compila en ~15 s para iterar; las cifras finales salen de `--release`.
 - `sandbox/lv2_tour.txt` recorre LV-2. `aim N head|torso|legs`, `sights on|off`, `fire`, `key`, `mouse X Y [left|right]`, `cam command`, `allies N [rifle|smg|gunner|medic]`, `wound N` y `drone gun|missile` prueban combate y escuadrón.
-- Sin argumentos el juego abre en LV-2; `earth`, `lv426`, `city`, `blackstorm`, `lv2`, `carrier`, `jungle` o `antarctica` eligen otro mapa. Con `--script` o cualquier otro argumento arranca en EARTH.
+- Sin argumentos el juego abre en LV-2; `earth`, `lv426`, `city`, `blackstorm`, `lv2`, `carrier`, `jungle`, `antarctica` o `fortress` eligen otro mapa. Con `--script` o cualquier otro argumento arranca en EARTH.
 - `sandbox/city_tour.txt`, `blackstorm_tour.txt`, `carrier_tour.txt`, `jungle_tour.txt` y `antarctica_tour.txt` recorren esos mapas; `sandbox/bench_big_maps.txt` mide los cuatro mapas grandes.
+- `sandbox/fortress_tour.txt` captura cada toma del asalto; `seek S` salta a cualquier segundo de esa cinemática. `J` manda los cazas a volar o a aterrizar.
 - Vehículos en modo comando (`V`): click elige, click derecho envía (o hace subir a los soldados si apunta a un vehículo), `Z` carga o descarga, `H` frena.
 - Vehículos en OPEN SEA: `X` sube o baja, `Z` embarca o desembarca la escuadra, `W/S` avanza, `A/D` gira, `Q/E` ladea, `Espacio` sube y `Shift` baja.
 - Scripts incluidos: `sandbox/gfx_tour.txt` (regresión visual de ambos mapas y modos), `sandbox/models_tour.txt`
