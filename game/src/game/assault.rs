@@ -46,7 +46,7 @@ const LAST: f32 = 131.0;
 const DROP: f32 = 135.0;
 pub const END: f32 = 162.0;
 /// Start of every shot.
-const SHOTS: [f32; 28] = [0.0, 6.0, 12.0, 18.0, BARRAGE, 29.5, 35.5, 38.5, 41.0, STRIKE, 51.0, 56.5, FORT, 69.0, 76.0, 82.0, BEACH, 94.0, 99.5, 105.5, 111.5, GUNSHIP, LAST, DROP, 138.5, 144.0, 152.0, 157.0];
+const SHOTS: [f32; 29] = [0.0, 6.0, 12.0, 18.0, BARRAGE, 29.5, 35.5, 38.5, 41.0, STRIKE, 51.0, 56.5, FORT, 69.0, 76.0, 82.0, BEACH, 94.0, 99.5, 105.5, 111.5, GUNSHIP, LAST, DROP, 138.5, 143.6, 147.5, 153.5, 158.0];
 /// The tiltrotors take off again after the sequence, and are gone by the second time.
 const LIFT_OFF: f32 = END + 3.0;
 const GONE: f32 = END + 26.0;
@@ -89,11 +89,11 @@ const OUTBOUND: [Knot; 6] = [
     halt(LIFT_OFF, 0.0, YARD_H, 0.0), halt(LIFT_OFF + 5.5, 0.0, 34.0, 0.0), pass(LIFT_OFF + 9.0, 0.0, 40.0, 38.0), pass(LIFT_OFF + 13.0, 30.0, 52.0, 190.0),
     pass(LIFT_OFF + 18.0, 90.0, 62.0, 440.0), pass(GONE, 170.0, 70.0, 700.0),
 ];
-/// Two more tiltrotors cross the beach towards +X: altitude, speed, time over x = 0 and lanes.
-const DROP_ALT: f32 = 92.0;
+/// Four more tiltrotors, in two pairs, cross the beach towards +X: altitude, speed, time over x = 0 and lanes.
+const DROP_ALT: f32 = 60.0;
 const DROP_SPEED: f32 = 20.0;
 const DROP_OVER: f32 = 146.0;
-const DROP_LANES: [(f32, f32, f32); 2] = [(-101.0, 0.0, 0.0), (-119.0, 7.0, 1.0)];
+const DROP_LANES: [(f32, f32, f32); 4] = [(-101.0, 0.0, 0.0), (-121.0, 5.0, 0.9), (-96.0, 2.0, 4.6), (-117.0, 7.0, 5.4)];
 /// First jump of each aircraft, seconds between jumps and jumpers.
 const JUMP: f32 = 141.6;
 const JUMP_GAP: f32 = 0.42;
@@ -572,7 +572,7 @@ impl Assault {
         if (BARRAGE - 1.0..FORT).contains(&t) {
             out.extend((0..3).filter_map(|k| jet(t, k)).map(|j| j.pos));
         }
-        out.extend((0..2).filter_map(|k| dropper(t, k)).map(|d| d.0).filter(|_| t < DROP + 16.0));
+        out.extend((0..DROP_LANES.len()).filter_map(|k| dropper(t, k)).map(|d| d.0).filter(|_| t < DROP + 16.0));
         out.extend((0..3).filter_map(|k| osprey(t, k)).map(|o| o.0).filter(|p| p.y > 26.0 && t < 74.0));
     }
 
@@ -584,7 +584,7 @@ impl Assault {
         let t = self.t;
         let jets = (0..3).filter_map(|k| jet(t, k)).filter(|j| j.thrust > 0.1).map(|j| (j.pos, 1.3 * j.thrust, 1.55));
         let rotors = (0..3).filter_map(|k| osprey(t, k)).map(|o| (o.0, 1.3, 0.62));
-        let drops = (0..2).filter(|_| self.active).filter_map(|k| dropper(t, k)).map(|o| (o.0, 1.4, 0.62));
+        let drops = (0..DROP_LANES.len()).filter(|_| self.active).filter_map(|k| dropper(t, k)).map(|o| (o.0, 1.4, 0.62));
         let crafts = (0..2).filter(|_| (BEACH..RAMP_OPEN + 2.0).contains(&t)).map(|k| (craft(t, k).0, 1.3, 0.85));
         jets.chain(rotors).chain(crafts).chain(drops).min_by(|a, b| a.0.distance_squared(ear).total_cmp(&b.0.distance_squared(ear)))
     }
@@ -796,8 +796,8 @@ impl Assault {
                 }
             }
         }
-        if (142.5..148.5).contains(&t) && beat(0.26) {
-            for (p, r) in (0..2).filter_map(|k| dropper(t, k)) {
+        if (142.5..152.0).contains(&t) && beat(0.26) {
+            for (p, r) in (0..DROP_LANES.len()).filter_map(|k| dropper(t, k)) {
                 ord.countermeasures(p, r, Vec3::X * DROP_SPEED);
             }
         }
@@ -1072,12 +1072,21 @@ impl Assault {
                 let shake = v((t * 31.0).sin(), (t * 43.0).sin(), 0.0) * 0.006;
                 (p + r * (v(0.42, 2.34, 3.4 - 1.5 * k) + shake), p + r * v(-0.05, 1.45 - 0.25 * k, -8.0))
             }
-            // From the beach: they pass overhead and the canopies come down
-            25 => (v(80.0 - 5.0 * k, 3.2, -139.0), v(-42.0, 50.0 - 17.0 * k, -103.0)),
+            // Behind the ramp: they jump one after another and the canopies open
+            25 => {
+                let p = dropper(t, 0).map_or(Vec3::ZERO, |d| d.0);
+                (p + v(-31.0 - 5.0 * k, 5.0 - 3.0 * k, 21.0 - 3.0 * k), p + v(-10.0 - 6.0 * k, -1.5 - 4.0 * k, -3.0))
+            }
+            // From the beach: the second pair flies over the camera while its men fall behind it
+            26 => {
+                let p = dropper(t, 2).map_or(Vec3::ZERO, |d| d.0);
+                let hold = smooth(0.55, 1.0, k);
+                (v(74.0 - 3.0 * k, 3.4, -140.0), v((p.x - 14.0).min(-6.0) - 14.0 * hold, p.y - 7.0 - 21.0 * hold, -106.0))
+            }
             // Among the canopies
-            26 => (v(-78.0 + 14.0 * k, 47.0 - 17.0 * k, -142.0 + 4.0 * k), v(-18.0, 27.0 - 11.0 * k, -96.0)),
+            27 => (v(-78.0 + 14.0 * k, 47.0 - 17.0 * k, -142.0 + 4.0 * k), v(-18.0, 27.0 - 11.0 * k, -96.0)),
             // The first ones touch the ground in front of the burning fort
-            27 => (v(-66.0 + 10.0 * k, 5.2 + 5.0 * k, -128.0), v(-16.0, 13.0 - 1.0 * k, -84.0)),
+            28 => (v(-66.0 + 10.0 * k, 5.2 + 5.0 * k, -128.0), v(-16.0, 13.0 - 1.0 * k, -84.0)),
             // Thermal camera of the gunship, circling high over the slope
             21 => gunship(t),
             // The whole battle from the air
@@ -1104,7 +1113,7 @@ impl Assault {
             t if t < BEACH => "TRES V-22 DESEMBARCAN EN LA FORTALEZA",
             t if t < LAST => "AERODESLIZADORES EN LA PLAYA",
             t if t < DROP => "LA GUARNICION RESISTE",
-            t if t < 157.0 => "PARACAIDISTAS SOBRE LA PLAYA",
+            t if t < 158.0 => "PARACAIDISTAS SOBRE LA PLAYA",
             _ => "FORTRESS ISLAND  -  TOMAR LA ISLA",
         }
     }
@@ -1182,7 +1191,7 @@ impl Assault {
             if t < 18.0 || self.thermal() || k > 1 && t > 52.0 || k == 1 && t > DROP {
                 continue;
             }
-            let hunted = if t < FORT { jet(t.max(BARRAGE), k % 3).map(|j| j.pos) } else { dropper(t, k).map(|d| d.0) };
+            let hunted = if t < FORT { jet(t.max(BARRAGE), k % 3).map(|j| j.pos) } else { dropper(t, k % 4).map(|d| d.0) };
             let sweep = Vec3::new((t * 0.42 + k as f32 * 1.7).sin() * 95.0, 80.0, -60.0 + (t * 0.31 + k as f32).cos() * 85.0);
             let goal = hunted.map_or(sweep, |p| p.lerp(sweep, 0.35));
             let dir = (goal - lamp).normalize_or(Vec3::Y);
@@ -1247,7 +1256,7 @@ impl Assault {
             return;
         }
         let inside = self.inside();
-        for k in 0..2 {
+        for k in 0..DROP_LANES.len() {
             let Some((p, rot)) = dropper(t, k) else { continue };
             if inside && k == 0 {
                 let m = Mat4::from_rotation_translation(rot, p);
@@ -1348,7 +1357,7 @@ mod tests {
     #[test]
     fn paratroopers_leave_by_the_ramp_and_land_on_the_island() {
         set_ground_profile(GroundProfile::Fortress);
-        for (k, n) in (0..2).flat_map(|k| (0..JUMPERS).map(move |n| (k, n))) {
+        for (k, n) in (0..DROP_LANES.len()).flat_map(|k| (0..JUMPERS).map(move |n| (k, n))) {
             let mut last: Option<Jumper> = None;
             for i in 0..((END - DROP) / 0.02) as i32 {
                 let t = DROP + i as f32 * 0.02;

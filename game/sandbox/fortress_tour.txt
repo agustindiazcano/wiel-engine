@@ -126,6 +126,18 @@ seek 157.4
 wait 2.6
 screenshot sandbox/out/fortress_31.png
 frames 2
+seek 142
+wait 2.6
+screenshot sandbox/out/fortress_drop_1.png
+frames 2
+seek 144.5
+wait 2.6
+screenshot sandbox/out/fortress_drop_2.png
+frames 2
+seek 147.5
+wait 2.6
+screenshot sandbox/out/fortress_drop_3.png
+frames 2
 skip
 wait 25
 cam pose 0 14 -168 0 6 -70
