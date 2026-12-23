@@ -876,8 +876,8 @@ impl ZombieManager {
             bites.push(Bite { prey: k, damage: self.damage[i] });
             chest
         } else {
-            let mut off = || rng.gen_range(-1.3..1.3_f32);
-            muzzle + (to + Vec3::new(off(), off() * 0.7 + 0.3, off())) * 1.25
+            let mut off = || rng.gen_range(-2.3..2.3_f32);
+            muzzle + (to + Vec3::new(off(), off() * 0.7 + 0.3, off())) * 1.5
         };
         self.shots.push(EnemyShot { muzzle, end });
         self.hold_fire[i] = 1.6;

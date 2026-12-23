@@ -63,7 +63,7 @@ game/                        # Paquete `toaster_game` (ejecutable)
 │   ├── world.rs             # Mapas: EARTH OUTPOST, LV-426, NEON SQUARE, BLACKSTORM, LV-2, OPEN SEA, LOST VALLEY, ANTARCTICA y FORTRESS ISLAND (world/city.rs, blackstorm.rs, refinery.rs, carrier.rs, jungle.rs, antarctica.rs, fortress.rs)
 │   ├── cinematic.rs         # Cinemática de aterrizaje del dropship en LV-426
 │   ├── arrival.rs           # Cinemática de LV-2: nave nodriza, colonia, refinería
-│   ├── assault.rs           # Asalto nocturno a FORTRESS ISLAND (162 s): tomas, actores, AC-130 y paracaidistas; después, blindados de apoyo
+│   ├── assault.rs           # Asalto nocturno a FORTRESS ISLAND (182 s): tomas, actores, AC-130, visión nocturna y térmica, paracaidistas; después, blindados de apoyo
 │   ├── jets.rs              # Cazas de despegue vertical y su circuito (OPEN SEA y FORTRESS ISLAND)
 │   ├── flak.rs              # Baterías antiaéreas
 │   ├── ordnance.rs          # Trazadoras, cohetes, misiles, contramedidas, explosiones y humo

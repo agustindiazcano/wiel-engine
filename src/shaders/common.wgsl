@@ -14,7 +14,7 @@ struct SceneUniform {
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
     map_params: vec4<f32>,   // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = radius of the planet
-    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = 1 through a thermal camera
+    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision)
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
 
@@ -171,13 +171,18 @@ fn is_toaster() -> bool {
 }
 
 fn is_thermal() -> bool {
-    return scene.light_count.z > 0.5;
+    return scene.light_count.z == 1.0;
 }
 
-// Last step of every pixel: a thermal camera only sees shades of gray.
+// Last step of every pixel: a thermal camera only sees shades of gray, and night goggles amplify
+// the little light there is.
 fn view_filter(col: vec3<f32>) -> vec3<f32> {
-    if (!is_thermal()) {
+    if (scene.light_count.z == 0.0) {
         return col;
+    }
+    if (!is_thermal()) {
+        let v = pow(dot(col, vec3<f32>(0.30, 0.55, 0.15)) * 1.45, 0.74);
+        return vec3<f32>(0.10, 0.92, 0.26) * v + vec3<f32>(0.55, 0.35, 0.45) * max(v - 0.95, 0.0);
     }
     return vec3<f32>(pow(dot(col, vec3<f32>(0.34, 0.50, 0.16)), 0.85) * 0.82);
 }

@@ -47,7 +47,7 @@
 - [x] **LOST VALLEY** (`map jungle`): selva con río, templo, manadas de raptores y rex.
 - [x] **ANTARCTICA** (`map antarctica`): estación polar, lago helado, infectados y calamares.
 - [x] **Motor y juego en paquetes separados**: librería `toaster_engine` y `game/` (`toaster_game`), con ejemplo mínimo en `examples/hello.rs`.
-- [x] **FORTRESS ISLAND** (`map fortress`): asalto nocturno con cinemática de 162 s, cazas de despegue vertical, antiaéreos, V-22, aerodeslizadores, AC-130 y paracaidistas.
+- [x] **FORTRESS ISLAND** (`map fortress`): asalto nocturno con cinemática de 182 s, cazas de despegue vertical, antiaéreos, V-22, aerodeslizadores, AC-130, tomas en primera persona y paracaidistas.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).

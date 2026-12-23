@@ -4,10 +4,10 @@
 
 ## FORTRESS ISLAND (2026-12-22, rama `feat/fortress-island`, sin unir; sale de `refactor/engine-crate`)
 - Mapa nuevo (`map fortress`), de noche: isla con fortaleza, playa y el portaaviones frente a la costa. Lo defienden soldados que disparan (`ZombieKind::Soldier`).
-- Cinemática de 162 s en `game/assault.rs`. Todo es función del tiempo: `SHOTS` tiene el inicio de cada toma y `shot` las cámaras. Los actores salen de `cast`.
+- Cinemática de 182 s en `game/assault.rs`. Todo es función del tiempo: `SHOTS` tiene el inicio de cada toma y `shot` las cámaras. Los actores salen de `cast`.
 - Cazas de despegue vertical en `game/jets.rs`; en OPEN SEA y en la isla vuelan solos y `J` los llama. Nadie los puede derribar.
 - El uniforme de la guarnición es el del marine recoloreado al arrancar (`CharacterFiles::recolored`).
-- Motor: `submit_sprite` (humo, fuego y halos) y `SceneLook::thermal` (cámara térmica).
+- Motor: `submit_sprite` (humo, fuego y halos) y `SceneLook::view` (vista térmica y visión nocturna).
 - Los otros 8 mapas dan las mismas capturas que antes, salvo los cazas nuevos en OPEN SEA.
 - FPS promedio a 1280x720, `--novsync`, una corrida, UHD 620: cinemática en TOASTER de 65 a 130 según la toma y en PHOTOREAL 49 a 51 (dos tomas); jugando después, 93 en TOASTER.
 - Siguiente paso: que el autor mire la cinemática y pruebe la batalla.

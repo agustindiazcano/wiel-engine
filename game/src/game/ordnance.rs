@@ -117,7 +117,7 @@ impl Ordnance {
     /// Tracer that flies for `life` seconds. `size` 1 is a 23 mm shell.
     pub fn shell(&mut self, pos: Vec3, vel: Vec3, life: f32, size: f32, color: [f32; 3]) {
         if self.shells.len() < MAX_SHELLS {
-            self.shells.push(Shell { pos, vel, life, len: 4.5 * size, thick: 1.5 * size, color });
+            self.shells.push(Shell { pos, vel, life, len: 2.4 * size, thick: 1.5 * size, color });
         }
     }
 
@@ -336,6 +336,9 @@ impl Ordnance {
             let far = if zoomed { 0.8 } else { 1.0 + s.pos.distance(renderer.camera_pos()) * 0.012 };
             let m = Mat4::from_scale_rotation_translation(Vec3::new(s.thick * far, s.thick * far, s.len / 1.8), rot, s.pos);
             renderer.submit(MeshId::Tracer, InstanceRaw::new(m, [s.color[0], s.color[1], s.color[2], 1.7]), s.pos, s.len * 0.5 + 1.5 + far);
+            if !zoomed {
+                glow(renderer, s.pos, 0.17 * s.thick * far, s.color.map(|c| (c * 255.0) as u8), 0.8);
+            }
         }
         for r in &self.rockets {
             let rot = Quat::from_rotation_arc(Vec3::Z, r.vel.normalize_or(Vec3::Z));

@@ -1,4 +1,4 @@
-//! Night assault on the fortress island, a sequence of two minutes and a half: fighters take off, the island shoots
+//! Night assault on the fortress island, a sequence of three minutes: fighters take off, the island shoots
 //! back, missiles silence its guns, tiltrotors land marines in the fort and hovercraft on the
 //! beach, and paratroopers jump over it. Everything is a function of time, so any shot can be watched on its own.
 //! Afterwards the landing craft stay and the armored vehicles support the squad.
@@ -10,6 +10,7 @@ use rand::Rng;
 
 use toaster_engine::camera::TacticalCamera;
 use toaster_engine::font::draw_text_centered;
+use toaster_engine::lighting::View;
 use toaster_engine::renderer::Renderer;
 use toaster_engine::types::InstanceRaw;
 
@@ -42,11 +43,14 @@ const FORT: f32 = 62.0;
 const BEACH: f32 = 88.0;
 /// Fifteen seconds through the thermal camera of a gunship.
 const GUNSHIP: f32 = 116.0;
-const LAST: f32 = 131.0;
-const DROP: f32 = 135.0;
-pub const END: f32 = 162.0;
+/// Ten seconds through the night goggles of a marine, and ten through the thermal sight of another.
+const GOGGLES: f32 = 131.0;
+const SCOPE: f32 = 141.0;
+const LAST: f32 = 151.0;
+const DROP: f32 = 155.0;
+pub const END: f32 = 182.0;
 /// Start of every shot.
-const SHOTS: [f32; 29] = [0.0, 6.0, 12.0, 18.0, BARRAGE, 29.5, 35.5, 38.5, 41.0, STRIKE, 51.0, 56.5, FORT, 69.0, 76.0, 82.0, BEACH, 94.0, 99.5, 105.5, 111.5, GUNSHIP, LAST, DROP, 138.5, 143.6, 147.5, 153.5, 158.0];
+const SHOTS: [f32; 31] = [0.0, 6.0, 12.0, 18.0, BARRAGE, 29.5, 35.5, 38.5, 41.0, STRIKE, 51.0, 56.5, FORT, 69.0, 76.0, 82.0, BEACH, 94.0, 99.5, 105.5, 111.5, GUNSHIP, GOGGLES, SCOPE, LAST, DROP, DROP + 3.5, DROP + 8.6, DROP + 12.5, DROP + 18.5, DROP + 23.0];
 /// The tiltrotors take off again after the sequence, and are gone by the second time.
 const LIFT_OFF: f32 = END + 3.0;
 const GONE: f32 = END + 26.0;
@@ -92,10 +96,10 @@ const OUTBOUND: [Knot; 6] = [
 /// Four more tiltrotors, in two pairs, cross the beach towards +X: altitude, speed, time over x = 0 and lanes.
 const DROP_ALT: f32 = 60.0;
 const DROP_SPEED: f32 = 20.0;
-const DROP_OVER: f32 = 146.0;
+const DROP_OVER: f32 = DROP + 11.0;
 const DROP_LANES: [(f32, f32, f32); 4] = [(-101.0, 0.0, 0.0), (-121.0, 5.0, 0.9), (-96.0, 2.0, 4.6), (-117.0, 7.0, 5.4)];
 /// First jump of each aircraft, seconds between jumps and jumpers.
-const JUMP: f32 = 141.6;
+const JUMP: f32 = DROP + 6.6;
 const JUMP_GAP: f32 = 0.42;
 const JUMPERS: usize = 11;
 /// Edge of the ramp, from the aircraft.
@@ -171,8 +175,8 @@ pub struct Assault {
     t: f32,
     cast: Vec<Actor>,
     tanks: [Tank; 2],
-    /// Field of view to go back to after the gunship.
-    lens: Option<f32>,
+    /// Field of view and near plane to go back to after the optics.
+    lens: Option<(f32, f32)>,
     /// Sounds of the last update.
     pub noises: Vec<(Sfx, Vec3)>,
 }
@@ -224,8 +228,8 @@ fn jet(t: f32, k: usize) -> Option<JetPose> {
         return Some(JetPose { gear: false, armed: RAILS.len() - fired, ..pose });
     }
     // Two of them pass over the beach at the end.
-    if (128.0..142.0).contains(&t) && k < 2 {
-        let path = [pass(127.0, -260.0, 70.0, -330.0), pass(131.0, -70.0, 46.0, -120.0), pass(134.0, 90.0, 52.0, 90.0), pass(139.0, 330.0, 120.0, 420.0)];
+    if (LAST - 3.0..LAST + 11.0).contains(&t) && k < 2 {
+        let path = [pass(LAST - 4.0, -260.0, 70.0, -330.0), pass(LAST, -70.0, 46.0, -120.0), pass(LAST + 3.0, 90.0, 52.0, 90.0), pass(LAST + 8.0, 330.0, 120.0, 420.0)];
         let m = shifted(&path, t, Vec3::new(-24.0, 9.0, -20.0) * k as f32);
         return Some(JetPose { gear: false, armed: 2, ..JetPose::new(&m, 0.7, 0.0) });
     }
@@ -294,6 +298,52 @@ fn gunship_lens(t: f32) -> f32 {
     let s = t - GUNSHIP;
     let zoom = smooth(1.6, 2.2, s) * (1.0 - smooth(6.0, 6.5, s)) + smooth(7.2, 7.7, s) * (1.0 - smooth(10.0, 10.5, s));
     (13.0 - 4.5 * zoom).to_radians()
+}
+
+/// A marine seen from his own eyes: where he walks, and the enemies he shoots with the second of
+/// each kill.
+struct Point {
+    from: Vec2,
+    to: Vec2,
+    start: f32,
+    foes: &'static [(Vec2, f32)],
+}
+
+static POINTS: [Point; 2] = [
+    Point {
+        from: Vec2::new(-14.0, -122.0), to: Vec2::new(-11.0, -110.5), start: GOGGLES,
+        foes: &[(Vec2::new(-25.0, -92.5), 2.2), (Vec2::new(-15.5, -87.0), 3.7), (Vec2::new(-6.0, -92.0), 5.1), (Vec2::new(5.0, -86.0), 6.6), (Vec2::new(-11.0, -80.0), 8.5)],
+    },
+    Point {
+        from: Vec2::new(21.0, -122.0), to: Vec2::new(23.0, -111.5), start: SCOPE,
+        foes: &[(Vec2::new(31.0, -94.0), 1.9), (Vec2::new(17.0, -87.0), 3.2), (Vec2::new(38.0, -90.0), 4.5), (Vec2::new(22.0, -80.0), 6.0), (Vec2::new(10.0, -89.0), 7.4), (Vec2::new(15.0, -76.0), 8.9)],
+    },
+];
+
+struct Eyes {
+    eye: Vec3,
+    dir: Vec3,
+    /// Pulling the trigger.
+    firing: bool,
+    stride: f32,
+}
+
+fn eyes(t: f32) -> Option<Eyes> {
+    let p = POINTS.iter().find(|p| (p.start..p.start + 10.0).contains(&t))?;
+    let s = t - p.start;
+    let ground = |s: f32| p.from.lerp(p.to, smooth(0.0, 6.5, s));
+    let at = ground(s);
+    let stride = (ground(s + 0.05).distance(ground(s - 0.05)) / 0.1 / 3.5).min(1.0);
+    let bob = Vec3::new(0.0, 0.035 * (s * 9.0).sin().abs(), 0.0) * stride;
+    let eye = on_ground(at) + Vec3::Y * 1.62 + bob;
+    let chest = |n: usize| on_ground(p.foes[n].0) + Vec3::Y * 1.18;
+    // Turns to the next one shortly after each kill
+    let n = p.foes.iter().position(|f| s < f.1 + 0.30).unwrap_or(p.foes.len() - 1);
+    let aim = if n == 0 { chest(0) } else { chest(n - 1).lerp(chest(n), smooth(0.0, 0.50, s - p.foes[n - 1].1 - 0.30)) };
+    let firing = p.foes.iter().any(|f| (f.1 - 0.50..f.1 + 0.06).contains(&s));
+    let shake = if firing { 0.010 } else { 0.004 };
+    let sway = Vec3::new((t * 2.3).sin() + 0.6 * (t * if firing { 47.0 } else { 5.1 }).sin(), 0.8 * (t * 2.9).cos() + 0.7 * (t * if firing { 53.0 } else { 4.3 }).sin(), 0.0) * shake;
+    Some(Eyes { eye, dir: ((aim - eye).normalize_or(Vec3::Z) + sway).normalize(), firing, stride })
 }
 
 /// The guided missile that misses: it chases the second fighter and ends in one of its decoys.
@@ -380,9 +430,9 @@ fn craft(t: f32, k: usize) -> (Vec3, Quat, f32) {
 
 /// Height of the way out of hovercraft `k`: cargo deck, ramp, sand.
 fn way_out(k: usize, p: Vec2) -> f32 {
-    let (c, _, _) = craft(END, k);
-    let deck = c.y + DECK_Y;
+    let (c, rot, _) = craft(END, k);
     let out = p.y - c.z - BOW;
+    let deck = (c + rot * Vec3::new(0.0, DECK_Y, out.min(0.0) + BOW)).y;
     let ground = terrain_height(p.x, p.y);
     deck + (ground - deck) * (out / 5.0).clamp(0.0, 1.0)
 }
@@ -472,7 +522,7 @@ fn cast() -> Vec<Actor> {
         let at = v(trenches[k].0 + (i as f32 - 1.0) * 2.1, trenches[k].1 + 1.7 + 0.5 * hash(n, 4));
         let foe = on_ground(v(at.x * 0.8 + (hash(n, 9) - 0.5) * 30.0, -122.0)) + Vec3::Y * 1.2;
         all.push(Actor {
-            span: (BEACH, 1e6), base: Base::Ground, way: [at, at, at], leave: 1e6, dies: 103.0 + 51.0 * hash(n, 8), aim: foe, opens: 97.0 + hash(n, 6) * 3.0,
+            span: (BEACH, 1e6), base: Base::Ground, way: [at, at, at], leave: 1e6, dies: 103.0 + 71.0 * hash(n, 8), aim: foe, opens: 97.0 + hash(n, 6) * 3.0,
             weapon: WeaponKind::AssaultRifle, outfit: Outfit::Garrison, seed: hash(n, 11),
         });
     }
@@ -481,13 +531,13 @@ fn cast() -> Vec<Actor> {
         let x = -78.0 + 156.0 * (n as f32 + 0.7 * hash(n, 31)) / 34.0;
         let at = v(x + if x.abs() < 5.0 { 7.0 } else { 0.0 }, -70.0 - 24.0 * hash(n, 32));
         all.push(Actor {
-            span: (BEACH, 1e6), base: Base::Ground, way: [at, at, at], leave: 1e6, dies: 100.0 + 57.0 * hash(n, 33), aim: on_ground(v(x * 0.7 + (hash(n, 34) - 0.5) * 24.0, -120.0)) + Vec3::Y * 1.2,
+            span: (BEACH, 1e6), base: Base::Ground, way: [at, at, at], leave: 1e6, dies: 100.0 + 77.0 * hash(n, 33), aim: on_ground(v(x * 0.7 + (hash(n, 34) - 0.5) * 24.0, -120.0)) + Vec3::Y * 1.2,
             opens: 95.0 + hash(n, 35) * 4.0, weapon: WeaponKind::AssaultRifle, outfit: Outfit::Garrison, seed: hash(n, 36),
         });
     }
     for n in 0..40 {
         let side = if n % 2 == 0 { -1.0 } else { 1.0 };
-        let leave = 97.0 + 1.35 * n as f32;
+        let leave = 97.0 + 1.85 * n as f32;
         let gate = v(side * (0.8 + 1.4 * hash(n, 41)), -50.0);
         let bend = v(side * (3.0 + 5.0 * hash(n, 42)), -62.0);
         let post = v(side * (6.0 + 46.0 * hash(n, 43)), -84.0 - 15.0 * hash(n, 44));
@@ -511,6 +561,15 @@ fn cast() -> Vec<Actor> {
             all.push(Actor {
                 span: (leave.min(GUNSHIP), 1e6), base: Base::Ground, way: [back, post, ahead], leave, dies: hit, aim: on_ground(v(post.x, -120.0)) + Vec3::Y * 1.2,
                 opens: 0.0, weapon: WeaponKind::AssaultRifle, outfit: Outfit::Garrison, seed: hash(k, 54),
+            });
+        }
+    }
+    // The ones that the two marines hunt in first person
+    for p in &POINTS {
+        for (n, &(at, dies)) in p.foes.iter().enumerate() {
+            all.push(Actor {
+                span: (GUNSHIP, 1e6), base: Base::Ground, way: [at, at, at], leave: 1e6, dies: p.start + dies, aim: on_ground(p.to) + Vec3::Y * 1.3, opens: p.start - 1.0,
+                weapon: WeaponKind::AssaultRifle, outfit: Outfit::Garrison, seed: hash(n, 61),
             });
         }
     }
@@ -619,12 +678,15 @@ impl Assault {
             self.decoys(before, ord);
             self.shells(before, ord);
             self.gunship_rounds(before, ord);
+            self.first_person(before, effects, ord);
         }
-        if self.thermal() {
-            self.lens.get_or_insert(camera.fov_y);
-            camera.fov_y = gunship_lens(t);
-        } else if let Some(fov) = self.lens.take() {
-            camera.fov_y = fov;
+        if self.view() == View::Eye {
+            if let Some((fov, near)) = self.lens.take() {
+                (camera.fov_y, camera.near) = (fov, near);
+            }
+        } else {
+            self.lens.get_or_insert((camera.fov_y, camera.near));
+            (camera.fov_y, camera.near) = if self.thermal() { (gunship_lens(t), 0.5) } else { ((if t < SCOPE { 52.0f32 } else { 34.0 }).to_radians(), 0.07) };
         }
         if t >= END {
             self.active = false;
@@ -706,8 +768,8 @@ impl Assault {
             }
             let Some(s) = a.stance(t).filter(|s| s.burst) else { continue };
             let muzzle = soldier::muzzle_world(s.ground, s.yaw, a.weapon);
-            let miss = Vec3::new(rng.gen_range(-1.1..1.1), rng.gen_range(-0.7..0.9), rng.gen_range(-1.1..1.1));
-            let end = muzzle + (a.aim + miss - muzzle) * 1.15;
+            let miss = Vec3::new(rng.gen_range(-3.4..3.4), rng.gen_range(-1.0..2.4), rng.gen_range(-3.4..3.4));
+            let end = muzzle + (a.aim + miss - muzzle) * rng.gen_range(1.0..1.9);
             if a.outfit == Outfit::Garrison {
                 effects.spawn_enemy_tracer(muzzle, end);
             } else {
@@ -796,7 +858,7 @@ impl Assault {
                 }
             }
         }
-        if (142.5..152.0).contains(&t) && beat(0.26) {
+        if (DROP + 7.5..DROP + 17.0).contains(&t) && beat(0.26) {
             for (p, r) in (0..DROP_LANES.len()).filter_map(|k| dropper(t, k)) {
                 ord.countermeasures(p, r, Vec3::X * DROP_SPEED);
             }
@@ -832,9 +894,99 @@ impl Assault {
         }
     }
 
-    /// The view is the thermal camera of the gunship.
+    /// The view is the camera of the gunship.
     pub fn thermal(&self) -> bool {
-        self.active && (GUNSHIP..LAST).contains(&self.t)
+        self.active && (GUNSHIP..GOGGLES).contains(&self.t)
+    }
+
+    /// What the current shot is seen through.
+    pub fn view(&self) -> View {
+        match self.t {
+            _ if !self.active => View::Eye,
+            t if (GUNSHIP..GOGGLES).contains(&t) || (SCOPE..LAST).contains(&t) => View::Thermal,
+            t if (GOGGLES..SCOPE).contains(&t) => View::NightVision,
+            _ => View::Eye,
+        }
+    }
+
+    /// Bursts of the marine whose eyes we see through.
+    fn first_person(&mut self, before: f32, effects: &mut Effects, ord: &mut Ordnance) {
+        const RATE: f32 = 12.0;
+        let t = self.t;
+        let Some(e) = eyes(t).filter(|e| e.firing && (before * RATE) as u32 != (t * RATE) as u32) else { return };
+        let mut rng = rand::thread_rng();
+        let right = e.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let muzzle = e.eye + e.dir * 1.05 + right * 0.07 - Vec3::Y * 0.10;
+        let miss = Vec3::new(rng.gen_range(-0.02..0.02), rng.gen_range(-0.012..0.022), rng.gen_range(-0.02..0.02));
+        effects.spawn_tracer(muzzle, e.eye + (e.dir + miss) * 46.0, false);
+        ord.flash(muzzle + e.dir * 0.6, 9.0, 0.35);
+        self.noises.push((Sfx::Rifle, muzzle));
+    }
+
+    /// Weapon and arms of that marine, with the infrared pointer that only his goggles show.
+    fn render_first_person(&self, renderer: &mut Renderer) {
+        let t = self.t;
+        let Some(e) = eyes(t).filter(|_| self.active) else { return };
+        let right = e.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = right.cross(e.dir);
+        let view = Mat4::from_cols((-right).extend(0.0), up.extend(0.0), e.dir.extend(0.0), e.eye.extend(1.0));
+        let kick = if e.firing { 1.0 - (t * 12.0).fract() } else { 0.0 };
+        let sway = Vec3::new(0.007 * (t * 4.5).sin(), -0.008 * (t * 9.0).sin().abs(), 0.0) * e.stride;
+        let local = Mat4::from_translation(Vec3::new(-0.085, -0.165, 0.33 - 0.035 * kick) + sway) * Mat4::from_rotation_x(-0.030 * kick);
+        soldier::submit_viewmodel(renderer, view, local, WeaponKind::AssaultRifle, 0.0, Outfit::Marine, [0.72, 0.92, 1.18, 1.0]);
+        if self.view() == View::NightVision {
+            let from = e.eye + e.dir * 0.9 + right * 0.085 - up * 0.10;
+            let to = e.eye + e.dir * 42.0;
+            let d = to - from;
+            let m = Mat4::from_scale_rotation_translation(Vec3::new(0.13, 0.13, d.length() / 1.8), Quat::from_rotation_arc(Vec3::Z, d.normalize()), (from + to) * 0.5);
+            renderer.submit_uncullable(MeshId::Tracer, InstanceRaw::new(m, [0.5, 1.0, 0.6, 1.3]));
+        }
+    }
+
+    /// Overlay of the goggles, the sight or the gunship. False when the view is a normal one.
+    pub fn optics_hud(&self, renderer: &mut Renderer, aspect: f32) -> bool {
+        if self.thermal() {
+            self.gunship_hud(renderer, aspect);
+            return true;
+        }
+        let night = match self.view() {
+            View::Eye => return false,
+            v => v == View::NightVision,
+        };
+        let black = [0.0, 0.0, 0.0, 1.0];
+        // Round tube, cut out in strips
+        const STRIPS: usize = 200;
+        for k in 0..STRIPS {
+            let y = (k as f32 + 0.5) / STRIPS as f32;
+            let half = (0.53f32 * 0.53 - (y - 0.5) * (y - 0.5)).max(0.0).sqrt() / aspect * if night { 1.32 } else { 1.12 };
+            let edge = (0.5 - half).max(0.0);
+            let h = 1.0 / STRIPS as f32 + 0.0002;
+            for x in [0.0, 1.0 - edge] {
+                renderer.submit_hud_rect(x, k as f32 / STRIPS as f32, edge, h, black);
+            }
+            // Softer rim
+            for (n, a) in [(1.0f32, 0.55), (2.0, 0.28)] {
+                let w = 0.007;
+                renderer.submit_hud_rect(edge + (n - 1.0) * w, k as f32 / STRIPS as f32, w, h, [0.0, 0.0, 0.0, a]);
+                renderer.submit_hud_rect(1.0 - edge - n * w, k as f32 / STRIPS as f32, w, h, [0.0, 0.0, 0.0, a]);
+            }
+        }
+        let ink = if night { [0.55, 1.0, 0.62, 0.9] } else { [0.95, 0.95, 0.95, 0.9] };
+        if !night {
+            let (px, py) = (0.0016, 0.0016 * aspect);
+            let mut bar = |x: f32, y: f32, w: f32, h: f32| renderer.submit_hud_rect(x - w * 0.5, y - h * 0.5, w, h, [0.05, 0.05, 0.05, 0.95]);
+            for d in [-1.0f32, 1.0] {
+                bar(0.5 + d * 0.075, 0.5, 0.11, py);
+                bar(0.5, 0.5 + d * 0.075 * aspect, px, 0.11 * aspect);
+            }
+            bar(0.5, 0.5, px * 2.0, py * 2.0);
+        }
+        draw_text_centered(renderer, if night { "VISION NOCTURNA" } else { "MIRA TERMICA" }, 0.5, 0.895, 0.0095, 0.024, ink);
+        draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.045, 0.0062, 0.0155, [ink[0], ink[1], ink[2], 0.6]);
+        let start = if night { GOGGLES } else { SCOPE };
+        let blink = 1.0 - ((self.t - start).min(start + 10.0 - self.t) / 0.20).clamp(0.0, 1.0);
+        renderer.submit_hud_rect(0.0, 0.0, 1.0, 1.0, [0.0, 0.0, 0.0, blink]);
+        true
     }
 
     fn gunship_rounds(&mut self, before: f32, ord: &mut Ordnance) {
@@ -855,7 +1007,7 @@ impl Assault {
     }
 
     /// Reticle and readings of the gunship.
-    pub fn gunship_hud(&self, renderer: &mut Renderer, aspect: f32) {
+    fn gunship_hud(&self, renderer: &mut Renderer, aspect: f32) {
         use std::fmt::Write;
         let s = self.t - GUNSHIP;
         let ink = [0.92, 0.94, 0.92, 0.85];
@@ -884,18 +1036,19 @@ impl Assault {
         draw_text_centered(renderer, if firing { "FUEGO" } else { "ARMADO" }, 0.80, 0.885, 0.0085, 0.021, ink);
         draw_text_centered(renderer, "SPACE / ENTER: SKIP", 0.5, 0.965, 0.0060, 0.015, [0.8, 0.8, 0.8, 0.6]);
         // Cuts to and from the camera are a blink of static
-        let blink = 1.0 - (s.min(LAST - self.t) / 0.22).clamp(0.0, 1.0);
+        let blink = 1.0 - (s.min(GOGGLES - self.t) / 0.22).clamp(0.0, 1.0);
         renderer.submit_hud_rect(0.0, 0.0, 1.0, 1.0, [0.75, 0.75, 0.75, blink]);
     }
 
     /// Mortars and near misses, by time.
     fn shells(&mut self, before: f32, ord: &mut Ordnance) {
         const WATER: [(f32, f32, f32); 9] = [(88.6, -12.0, -395.0), (89.8, -52.0, -330.0), (90.6, 14.0, -345.0), (91.9, -14.0, -290.0), (92.7, 56.0, -270.0), (93.5, -56.0, -245.0), (95.0, 4.0, -205.0), (96.0, -58.0, -188.0), (97.2, 10.0, -178.0)];
-        const LAND: [(f32, f32, f32, f32); 34] = [
+        const LAND: [(f32, f32, f32, f32); 40] = [
             (83.2, -22.0, 27.0, 0.7), (84.6, 18.0, 30.0, 0.8), (86.0, -3.0, 30.0, 0.7), (98.0, -6.0, -128.0, 0.8), (99.0, -8.0, -138.0, 0.9), (100.6, 2.0, -118.0, 0.8), (102.0, -12.0, -124.0, 0.9), (103.6, 8.0, -128.0, 0.9),
-            (105.0, -70.0, -96.0, 0.9), (106.8, -9.0, -118.0, 0.9), (108.2, -64.0, -100.0, 1.0), (109.4, -26.0, -98.0, 0.8), (110.6, 12.0, -112.0, 0.9), (112.6, 56.0, -96.0, 0.9), (113.8, 18.0, -96.0, 0.8), (115.0, -44.0, -82.0, 1.0), (131.8, 47.0, -82.0, 1.0), (133.0, -12.0, -70.0, 1.2),
-            (134.0, 34.0, 34.0, 2.2), (136.2, -40.0, -64.0, 1.6), (137.6, 20.0, -74.0, 1.5), (140.0, -10.0, -84.0, 1.3), (142.2, 44.0, -70.0, 1.6), (144.6, -34.0, -80.0, 1.6), (145.8, 26.0, -88.0, 1.4),
-            (147.0, -62.0, -72.0, 1.7), (148.4, 6.0, -70.0, 1.9), (149.9, 52.0, -84.0, 1.5), (151.2, -20.0, -66.0, 1.8), (153.0, 32.0, -62.0, 2.0), (154.6, -46.0, -62.0, 1.8), (156.2, 12.0, -58.0, 1.9), (158.0, -28.0, 36.0, 2.8), (159.6, 24.0, -64.0, 2.0),
+            (105.0, -70.0, -96.0, 0.9), (106.8, -9.0, -118.0, 0.9), (108.2, -64.0, -100.0, 1.0), (109.4, -26.0, -98.0, 0.8), (110.6, 12.0, -112.0, 0.9), (112.6, 56.0, -96.0, 0.9), (113.8, 18.0, -96.0, 0.8), (115.0, -44.0, -82.0, 1.0), (151.8, 47.0, -82.0, 1.0), (153.0, -12.0, -70.0, 1.2),
+            (154.0, 34.0, 34.0, 2.2), (156.2, -40.0, -64.0, 1.6), (157.6, 20.0, -74.0, 1.5), (160.0, -10.0, -84.0, 1.3), (162.2, 44.0, -70.0, 1.6), (164.6, -34.0, -80.0, 1.6), (165.8, 26.0, -88.0, 1.4),
+            (167.0, -62.0, -72.0, 1.7), (168.4, 6.0, -70.0, 1.9), (169.9, 52.0, -84.0, 1.5), (171.2, -20.0, -66.0, 1.8), (173.0, 32.0, -62.0, 2.0), (174.6, -46.0, -62.0, 1.8), (176.2, 12.0, -58.0, 1.9), (178.0, -28.0, 36.0, 2.8), (179.6, 24.0, -64.0, 2.0),
+            (132.6, -36.0, -70.0, 1.3), (136.0, 14.0, -68.0, 1.4), (138.6, -24.0, -64.0, 1.6), (143.0, 44.0, -66.0, 1.4), (146.4, 4.0, -64.0, 1.7), (149.2, 40.0, -60.0, 1.6),
         ];
         let now = |at: f32| before < at && self.t >= at;
         for (at, x, z) in WATER {
@@ -1062,33 +1215,35 @@ impl Assault {
                 (a + v(9.5 - 1.5 * k, 2.3 + 0.5 * k, -4.0 - 1.5 * k), a + v(-3.0, 2.1, 7.0))
             }
             // Paratroopers: the aircraft come in over the sea
-            23 => {
+            25 => {
                 let p = dropper(t, 0).map_or(Vec3::ZERO, |d| d.0);
                 (p + v(30.0 - 14.0 * k, 5.0 - 2.0 * k, -34.0 + 4.0 * k), p + v(1.0, 1.5, 5.0))
             }
             // Inside the cabin, towards the open ramp
-            24 => {
+            26 => {
                 let (p, r) = dropper(t, 0).unwrap_or((Vec3::ZERO, Quat::IDENTITY));
                 let shake = v((t * 31.0).sin(), (t * 43.0).sin(), 0.0) * 0.006;
                 (p + r * (v(0.42, 2.34, 3.4 - 1.5 * k) + shake), p + r * v(-0.05, 1.45 - 0.25 * k, -8.0))
             }
             // Behind the ramp: they jump one after another and the canopies open
-            25 => {
+            27 => {
                 let p = dropper(t, 0).map_or(Vec3::ZERO, |d| d.0);
                 (p + v(-31.0 - 5.0 * k, 5.0 - 3.0 * k, 21.0 - 3.0 * k), p + v(-10.0 - 6.0 * k, -1.5 - 4.0 * k, -3.0))
             }
             // From the beach: the second pair flies over the camera while its men fall behind it
-            26 => {
+            28 => {
                 let p = dropper(t, 2).map_or(Vec3::ZERO, |d| d.0);
                 let hold = smooth(0.55, 1.0, k);
                 (v(74.0 - 3.0 * k, 3.4, -140.0), v((p.x - 14.0).min(-6.0) - 14.0 * hold, p.y - 7.0 - 21.0 * hold, -106.0))
             }
             // Among the canopies
-            27 => (v(-78.0 + 14.0 * k, 47.0 - 17.0 * k, -142.0 + 4.0 * k), v(-18.0, 27.0 - 11.0 * k, -96.0)),
+            29 => (v(-78.0 + 14.0 * k, 47.0 - 17.0 * k, -142.0 + 4.0 * k), v(-18.0, 27.0 - 11.0 * k, -96.0)),
             // The first ones touch the ground in front of the burning fort
-            28 => (v(-66.0 + 10.0 * k, 5.2 + 5.0 * k, -128.0), v(-16.0, 13.0 - 1.0 * k, -84.0)),
+            30 => (v(-66.0 + 10.0 * k, 5.2 + 5.0 * k, -128.0), v(-16.0, 13.0 - 1.0 * k, -84.0)),
             // Thermal camera of the gunship, circling high over the slope
             21 => gunship(t),
+            // Through the eyes of a marine
+            22 | 23 => eyes(t).map_or((Vec3::ZERO, Vec3::Z), |e| (e.eye, e.eye + e.dir * 10.0)),
             // The whole battle from the air
             _ => (v(-84.0 + 12.0 * k, 35.0 + 6.0 * k, -166.0 + 6.0 * k), v(4.0, 8.0, -72.0)),
         }
@@ -1113,7 +1268,7 @@ impl Assault {
             t if t < BEACH => "TRES V-22 DESEMBARCAN EN LA FORTALEZA",
             t if t < LAST => "AERODESLIZADORES EN LA PLAYA",
             t if t < DROP => "LA GUARNICION RESISTE",
-            t if t < 158.0 => "PARACAIDISTAS SOBRE LA PLAYA",
+            t if t < DROP + 23.0 => "PARACAIDISTAS SOBRE LA PLAYA",
             _ => "FORTRESS ISLAND  -  TOMAR LA ISLA",
         }
     }
@@ -1127,8 +1282,14 @@ impl Assault {
             for j in (0..3).filter_map(|k| jet(t, k)) {
                 draw_jet(renderer, &j);
             }
+            self.render_first_person(renderer);
+            let me = eyes(t);
             for a in &self.cast {
-                if let Some(s) = a.stance(t) {
+                // Friends keep out of the line of fire of the marine whose eyes we use.
+                if let Some(s) = a.stance(t).filter(|s| me.as_ref().map_or(true, |e| {
+                    let d = s.ground + Vec3::Y * 1.6 - e.eye;
+                    a.outfit == Outfit::Garrison || d.length() > if d.normalize_or(Vec3::Y).dot(e.dir) > 0.88 { 16.0 } else { 2.6 }
+                })) {
                     let moving = s.moving as i32 as f32;
                     soldier::submit_soldier(renderer, &SoldierPose {
                         ground: s.ground, yaw: s.yaw, stride: 0.9 * moving, phase: s.walked * 1.9 + a.seed * 6.0, move_angle: 0.0, lean: 0.09 * moving,
@@ -1235,7 +1396,7 @@ impl Assault {
             }
         }
         // Flares: born high, they sink slowly
-        for (k, born) in [70.0f32, 86.0, 131.0, 137.0, 141.0, 148.0, 154.0].into_iter().enumerate() {
+        for (k, born) in [70.0f32, 86.0, 129.0, 139.0, LAST, DROP + 7.0, DROP + 17.0].into_iter().enumerate() {
             let s = t - born;
             if !(0.0..17.0).contains(&s) {
                 continue;
@@ -1295,7 +1456,7 @@ impl Assault {
 
     /// The camera rides in the cabin.
     fn inside(&self) -> bool {
-        self.active && (SHOTS[24]..SHOTS[25]).contains(&self.t)
+        self.active && (DROP + 3.5..DROP + 8.6).contains(&self.t)
     }
 }
 
@@ -1307,7 +1468,7 @@ mod tests {
     #[test]
     fn nothing_jumps_between_cuts_and_aircraft_stay_over_the_ground() {
         set_ground_profile(GroundProfile::Fortress);
-        let cut = |t: f32| SHOTS.iter().any(|s| (t - s).abs() < 0.03) || (t - FORT - 2.0).abs() < 0.03 || (t - 128.0).abs() < 0.03 || (t - 142.0).abs() < 0.03;
+        let cut = |t: f32| SHOTS.iter().any(|s| (t - s).abs() < 0.03) || (t - FORT - 2.0).abs() < 0.03 || (t - LAST + 3.0).abs() < 0.03 || (t - LAST - 11.0).abs() < 0.03;
         const DT: f32 = 0.02;
         for k in 0..3 {
             for i in 0..((GONE / DT) as i32) {

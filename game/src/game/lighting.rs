@@ -2,13 +2,13 @@
 
 use glam::Vec3;
 
-use toaster_engine::lighting::{Lighting, SceneLook, Sky};
+use toaster_engine::lighting::{Lighting, SceneLook, Sky, View};
 use toaster_engine::types::TimeOfDay;
 use crate::game::ids::MapId;
 
 /// Look of the frame. `storm` (0 clear, 1 scorched) and `flash` only matter on BLACKSTORM; `space`
 /// is the angular radius (sine) of the planet while the scene is in orbit.
-pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: Option<f32>, thermal: bool) -> SceneLook {
+pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: Option<f32>, view: View) -> SceneLook {
     let storm = if map == MapId::Blackstorm { storm.clamp(0.0, 1.0) } else { 0.0 };
     let mut lighting = lighting_preset(time_of_day, map);
     if map == MapId::Blackstorm {
@@ -17,7 +17,7 @@ pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: O
     if space.is_some() {
         lighting = space_preset();
     }
-    if thermal {
+    if view == View::Thermal {
         // Even light and no haze: the sensor sees through the night.
         lighting = Lighting { sun_dir: Vec3::new(0.35, 0.85, -0.40).normalize(), sun_color: [0.34; 3], ambient: 0.55, sky_color: [0.36; 3], ground_color: [0.22; 3], fog_color: [0.10; 3], fog_start: 700.0, fog_end: 3000.0, flashlight: 0.0 };
     }
@@ -25,7 +25,7 @@ pub fn look(time_of_day: TimeOfDay, map: MapId, storm: f32, flash: f32, space: O
         lighting,
         sky: Sky { time_of_day, alien: map == MapId::AlienHive, scorched: storm, space },
         clear_water: matches!(map, MapId::Carrier | MapId::Fortress),
-        thermal,
+        view,
         scene: map as u32,
     }
 }

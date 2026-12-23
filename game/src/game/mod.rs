@@ -865,7 +865,7 @@ impl Game {
         if std::mem::take(&mut self.world_changed) {
             renderer.invalidate_static_shadows();
         }
-        let look = lighting::look(self.menu.time_of_day, self.world.map_id, self.storm.storm, self.storm.flash, self.arrival.space(), self.assault.thermal());
+        let look = lighting::look(self.menu.time_of_day, self.world.map_id, self.storm.storm, self.storm.flash, self.arrival.space(), self.assault.view());
         renderer.begin_frame(
             eye,
             target,
@@ -1491,8 +1491,7 @@ impl Game {
             return;
         }
         if self.assault.active {
-            if self.assault.thermal() {
-                self.assault.gunship_hud(renderer, self.screen_w / self.screen_h);
+            if self.assault.optics_hud(renderer, self.screen_w / self.screen_h) {
                 return;
             }
             let lb = self.assault.letterbox();

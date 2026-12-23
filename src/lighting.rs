@@ -32,14 +32,24 @@ pub struct Sky {
     pub space: Option<f32>,
 }
 
+/// What the scene is seen through.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Eye = 0,
+    /// Black and white, with bright people.
+    Thermal = 1,
+    /// Amplified light in shades of green.
+    NightVision = 2,
+}
+
 #[derive(Copy, Clone, Debug)]
 pub struct SceneLook {
     pub lighting: Lighting,
     pub sky: Sky,
     /// Tints everything below y = 0 by the meters of water over it.
     pub clear_water: bool,
-    /// Black and white view of a thermal camera, where people glow.
-    pub thermal: bool,
+    pub view: View,
     /// Changes when the static world does: cached static shadows belong to one scene.
     pub scene: u32,
 }

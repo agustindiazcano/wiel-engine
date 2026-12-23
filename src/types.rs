@@ -329,7 +329,7 @@ pub struct SceneUniform {
     pub flash_dir: [f32; 4],      // xyz = player aim dir normalized, w = flashlight strength (0..1)
     pub inv_view_proj: [[f32; 4]; 4], // sky ray reconstruction
     pub map_params: [f32; 4],     // x = 1 on LV-426, y = BLACKSTORM sky (0 clear, 1 scorched), z = in space, w = angular radius of the planet
-    pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = thermal view
+    pub light_count: [f32; 4],    // x = active point lights, y = clear sea, z = view (0 eye, 1 thermal, 2 night vision)
     /// Per light: [pos.xyz, radius] then [color.rgb, intensity].
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
 }

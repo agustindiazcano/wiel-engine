@@ -9,7 +9,7 @@ use std::time::Instant;
 use toaster_engine::camera::TacticalCamera;
 use toaster_engine::content::Content;
 use toaster_engine::glam::{Mat4, Quat, Vec3};
-use toaster_engine::lighting::{Lighting, SceneLook, Sky};
+use toaster_engine::lighting::{Lighting, SceneLook, Sky, View};
 use toaster_engine::mesh::builder::{v3, MeshBuilder};
 use toaster_engine::mesh::grid::grid;
 use toaster_engine::mesh::{optimize, MeshKind, MeshTraits, OptimizedMesh};
@@ -54,7 +54,7 @@ fn look() -> SceneLook {
         },
         sky: Sky::default(),
         clear_water: false,
-        thermal: false,
+        view: View::Eye,
         scene: 0,
     }
 }

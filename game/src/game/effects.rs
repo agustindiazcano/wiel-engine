@@ -9,10 +9,16 @@ use crate::game::models::{terrain_ceiling, terrain_height};
 use toaster_engine::renderer::Renderer;
 use toaster_engine::types::InstanceRaw;
 use crate::game::ids::{MapId, MeshId};
+use crate::game::ordnance::glow;
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;
 
+
+/// Flight of a bullet as it is seen: slower than the real one, so a burst reads as a string of
+/// separate glowing rounds. The hit itself is instant.
+const BULLET_SPEED: f32 = 135.0;
+const BULLET_LEN: f32 = 1.1;
 
 #[derive(Clone, Debug)]
 pub struct Tracer {
@@ -56,7 +62,7 @@ impl Default for Effects {
 
 impl Effects {
     const MAX_PARTICLES: usize = 650;
-    const MAX_TRACERS: usize = 160;
+    const MAX_TRACERS: usize = 320;
 
     pub fn new() -> Self {
         Self {
@@ -109,17 +115,18 @@ impl Effects {
     }
 
     fn push_tracer(&mut self, start: Vec3, end: Vec3, color: [f32; 4]) {
+        let life = (start.distance(end) / BULLET_SPEED).max(0.02);
         let tracer = Tracer {
             start,
             end,
-            life: 0.075,
-            max_life: 0.075,
+            life,
+            max_life: life,
             color,
         };
         if self.tracers.len() < Self::MAX_TRACERS {
             self.tracers.push(tracer);
         } else if let Some(oldest) = self.tracers.iter_mut().min_by(|a, b| a.life.total_cmp(&b.life)) {
-            // All tracers live equally long, so the least life left is the oldest.
+            // The one closest to its end.
             *oldest = tracer;
         }
     }
@@ -433,7 +440,7 @@ impl Effects {
 
     pub fn render(&self, renderer: &mut Renderer) {
         renderer.push_point_light(self.blast.0 + Vec3::Y * 0.6, 14.0, [1.0, 0.58, 0.24], 4.5 * self.blast.1);
-        // Glowing bullet tracers oriented from start -> end
+        // Rounds in flight
         for t in &self.tracers {
             let delta = t.end - t.start;
             let len = delta.length();
@@ -441,24 +448,14 @@ impl Effects {
                 continue;
             }
             let dir = delta / len;
-            let mid = (t.start + t.end) * 0.5;
-            let rot = Quat::from_rotation_arc(Vec3::Z, dir);
-            let frac = (t.life / t.max_life).clamp(0.0, 1.0);
-            // Tracer mesh spans -0.9..+0.9 along Z (length 1.8) with base radius ~0.046.
-            let thickness = 0.85 + 0.65 * frac;
-            let model = Mat4::from_scale_rotation_translation(
-                Vec3::new(thickness, thickness, len / 1.8),
-                rot,
-                mid,
-            );
-            // Keep alpha > 1.0 while alive so renderer treats tracers as emissive.
-            let emissive_alpha = 1.15 + (t.color[3] - 1.0) * frac;
-            renderer.submit(
-                MeshId::Tracer,
-                InstanceRaw::new(model, [t.color[0], t.color[1], t.color[2], emissive_alpha]),
-                mid,
-                len * 0.5 + 0.5,
-            );
+            let pos = t.start + delta * (1.0 - (t.life / t.max_life).clamp(0.0, 1.0));
+            // Seen from far away they grow a little, or they would flicker between pixels.
+            let far = 1.0 + pos.distance(renderer.camera_pos()) * 0.010;
+            // Tracer mesh spans -0.9..+0.9 along Z with base radius ~0.046.
+            let model = Mat4::from_scale_rotation_translation(Vec3::new(0.62 * far, 0.62 * far, BULLET_LEN / 1.8), Quat::from_rotation_arc(Vec3::Z, dir), pos);
+            renderer.submit(MeshId::Tracer, InstanceRaw::new(model, t.color), pos, BULLET_LEN + far);
+            let c = [t.color[0], t.color[1], t.color[2]].map(|v| (v * 255.0) as u8);
+            glow(renderer, pos, 0.10 * far, c, 1.0);
         }
 
         // Particles (blood, concrete sparks, dust, muzzle flecks, flames)
