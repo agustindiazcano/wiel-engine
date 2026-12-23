@@ -4,9 +4,10 @@
 use glam::{Quat, Vec2, Vec3};
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::mesh::refinery::HANGAR;
+use crate::game::models::refinery::HANGAR;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::MeshId;
 use crate::game::cinematic::{draw_dropship, CinematicEvent};
 use crate::game::effects::Effects;
 use crate::game::soldier::{self, Outfit, SoldierPose};

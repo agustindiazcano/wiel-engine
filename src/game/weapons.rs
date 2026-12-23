@@ -1,4 +1,4 @@
-use crate::engine::types::MeshId;
+use crate::game::ids::MeshId;
 
 #[repr(usize)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 use crate::engine::math::Ray;
-use crate::engine::mesh::{raycast_ground, terrain_ceiling, terrain_height};
+use crate::game::models::{raycast_ground, terrain_ceiling, terrain_height};
 use glam::Vec3;
 
 /// `terrain_height` without its flat-center early-out.
@@ -50,4 +50,13 @@ fn a_ray_lands_on_the_ground() {
         assert!((p.y - terrain_height(p.x, p.z)).abs() < 1e-2, "{p}");
     }
     assert!(raycast_ground(&Ray { origin: Vec3::new(0.0, 9.0, 0.0), dir: Vec3::Y }, 200.0).is_none());
+}
+
+#[test]
+fn ground_stays_above_the_shadow_floor() {
+    for i in -700..=700 {
+        for j in -700..=700 {
+            assert!(terrain_height(i as f32 * 0.1, j as f32 * 0.1) >= crate::engine::renderer::GROUND_FLOOR);
+        }
+    }
 }

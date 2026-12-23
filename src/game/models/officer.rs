@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use super::soldier::{BOOT, SHIN};
 use crate::engine::types::*;
 
@@ -1079,7 +1079,7 @@ pub fn shin() -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::mesh::soldier::{self, FOREARM, PALM, THIGH, UPPER_ARM};
+    use crate::game::models::soldier::{self, FOREARM, PALM, THIGH, UPPER_ARM};
 
     fn bounds(m: &MeshData) -> (Vec3, Vec3) {
         m.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.position.into()), hi.max(v.position.into())))

@@ -7,9 +7,10 @@ use rand::{Rng, SeedableRng};
 
 use super::{Siren, SirenKind, SpillLight, StaticProp, World};
 use crate::engine::math::{Aabb, Transform};
-use crate::engine::mesh::refinery::{HALL, HALL_H, WALL, WALLS};
-use crate::engine::mesh::terrain_height;
-use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::game::models::refinery::{HALL, HALL_H, WALL, WALLS};
+use crate::game::models::terrain_height;
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::{MapId, MeshId};
 
 /// Pad of our dropship (nose to -Z, ramp toward the warehouse) and end of its ramp.
 pub const PAD: Vec2 = Vec2::new(0.0, -34.0);

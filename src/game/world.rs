@@ -3,10 +3,11 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::engine::math::{Aabb, Transform};
-use crate::engine::mesh::{grass_cover, terrain_height};
+use crate::game::models::{grass_cover, terrain_height};
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::{MapId, MeshId};
 
 mod blackstorm;
 mod carrier;
@@ -647,7 +648,7 @@ impl World {
 
     /// Closest ground to `p` for somebody on foot, `margin` meters away from any edge.
     pub fn foothold(&self, p: Vec2, margin: f32) -> Vec2 {
-        if self.map_id == MapId::Carrier { crate::engine::mesh::carrier::footing(p, margin) } else { p }
+        if self.map_id == MapId::Carrier { crate::game::models::carrier::footing(p, margin) } else { p }
     }
 
     /// Resolves a horizontal circle against arena boundaries and nearby static prop colliders.

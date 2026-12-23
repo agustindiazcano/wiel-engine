@@ -249,7 +249,7 @@ impl Nav {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::types::MapId;
+    use crate::game::ids::MapId;
 
     /// An open grid with a wall along x = 0 that leaves a gap at the north end.
     fn walled() -> Nav {

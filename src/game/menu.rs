@@ -3,7 +3,8 @@ use winit::keyboard::KeyCode;
 use crate::engine::font::{draw_text_centered, measure_width};
 use crate::engine::input::InputState;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{GraphicsMode, MapId, TimeOfDay};
+use crate::engine::types::{GraphicsMode, TimeOfDay};
+use crate::game::ids::MapId;
 
 const ITEM_COUNT: usize = 7;
 const EXIT_INDEX: usize = ITEM_COUNT - 1;

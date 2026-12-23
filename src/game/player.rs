@@ -4,9 +4,10 @@ use winit::keyboard::KeyCode;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::input::InputState;
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::MeshId;
 use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::weapons::{Inventory, WeaponKind};
 use crate::game::world::World;

@@ -2,9 +2,10 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::MeshId;
 use crate::game::soldier::{self, Outfit, SoldierPose};
 use crate::game::nav::Nav;
 use crate::game::weapons::WeaponKind;
@@ -848,7 +849,7 @@ fn lerp_col(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::types::MapId;
+    use crate::game::ids::MapId;
 
     #[test]
     fn medic_revives_the_wounded_and_heals_the_player() {

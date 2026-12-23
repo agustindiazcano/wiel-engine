@@ -9,7 +9,7 @@
 //! - 64..=79 six-legged siege walker
 //!
 //! Pivot coordinates used here are mirrored in `anim_beast.wgsl`; keep them in sync.
-use super::flat::*;
+use crate::engine::mesh::flat::*;
 use glam::vec3 as v;
 
 impl MeshBuilder {

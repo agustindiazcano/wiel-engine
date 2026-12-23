@@ -4,8 +4,8 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use super::{push_prop, push_visual, StaticProp, World};
-use crate::engine::mesh::jungle::{river, SIZE, TEMPLE};
-use crate::engine::types::{MapId, MeshId};
+use crate::game::models::jungle::{river, SIZE, TEMPLE};
+use crate::game::ids::{MapId, MeshId};
 use crate::game::insertion::Insertion;
 
 const ARENA: f32 = 84.0;
@@ -84,7 +84,7 @@ pub(super) fn generate() -> World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::mesh::{set_ground_profile, GroundProfile};
+    use crate::game::models::{set_ground_profile, GroundProfile};
 
     #[test]
     fn dinosaurs_reach_the_clearing_from_every_side() {

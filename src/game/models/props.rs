@@ -4,7 +4,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use glam::{Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 /// 1: unit cube with neutral concrete material (tinted by instance).

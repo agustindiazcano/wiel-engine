@@ -7,9 +7,10 @@
 //! Everything is analytic in `t`: no per-frame allocation, skip simply jumps `t` to the end.
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{CreatureInstance, InstanceRaw, MeshId};
+use crate::engine::types::{CreatureInstance, InstanceRaw};
+use crate::game::ids::MeshId;
 use crate::game::content::CreatureId;
 use crate::engine::TacticalCamera;
 use crate::game::world::MACHINE_CITY_Z;

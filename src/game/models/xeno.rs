@@ -5,7 +5,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 const HI: Rgb = [0.95, 0.95, 0.97];

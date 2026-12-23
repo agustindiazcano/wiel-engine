@@ -1,9 +1,10 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::MeshId;
 use crate::game::effects::Effects;
 use crate::game::world::{DROPSHIP_PAD, DROPSHIP_YAW};
 

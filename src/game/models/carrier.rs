@@ -3,7 +3,7 @@
 
 use glam::{Quat, Vec2, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 pub const DECK_H: f32 = 13.0;

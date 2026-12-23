@@ -12,7 +12,7 @@ use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::engine::frame_clock::FrameClock;
-use crate::engine::mesh::build_all_meshes;
+use crate::game::models::build_all_meshes;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::RenderStats;
 use crate::game::console::DebugConsole;
@@ -63,7 +63,7 @@ impl ApplicationHandler for App {
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
         // `lv426`, `city`... start on that map. A game without arguments opens with LV-2.
         let playing = std::env::args().len() == 1;
-        if let Some(map) = map_from_args().or(playing.then_some(crate::engine::types::MapId::Refinery)) {
+        if let Some(map) = map_from_args().or(playing.then_some(crate::game::ids::MapId::Refinery)) {
             game.switch_map(map);
         }
         game.start_sound();
@@ -293,8 +293,8 @@ fn main() {
 }
 
 /// Optional start map from the command line (`earth`, `lv426`, `city`, `blackstorm`, `lv2`, `carrier`, `antarctica`, `jungle`).
-fn map_from_args() -> Option<crate::engine::types::MapId> {
-    use crate::engine::types::MapId;
+fn map_from_args() -> Option<crate::game::ids::MapId> {
+    use crate::game::ids::MapId;
     std::env::args().find_map(|a| match a.to_ascii_lowercase().as_str() {
         "earth" => Some(MapId::EarthOutpost),
         "lv426" => Some(MapId::AlienHive),

@@ -3,7 +3,7 @@
 
 use glam::Quat;
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 fn steel() -> Rgb {

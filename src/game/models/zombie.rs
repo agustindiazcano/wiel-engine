@@ -3,7 +3,7 @@
 
 use glam::{Mat4, Quat};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 pub fn build(lod: u8) -> MeshData {

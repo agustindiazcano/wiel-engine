@@ -3,7 +3,8 @@
 use glam::Vec3;
 
 use crate::engine::lighting::{Lighting, SceneLook, Sky};
-use crate::engine::types::{MapId, TimeOfDay};
+use crate::engine::types::TimeOfDay;
+use crate::game::ids::MapId;
 
 /// Look of the frame. `storm` (0 clear, 1 scorched) and `flash` only matter on BLACKSTORM; `space`
 /// is the angular radius (sine) of the planet while the scene is in orbit.

@@ -5,8 +5,8 @@ pub mod bank;
 use glam::{Vec2, Vec3};
 
 use crate::engine::audio::{Audio, Play, RATE};
-use crate::engine::mesh::terrain_height;
-use crate::engine::types::MapId;
+use crate::game::models::terrain_height;
+use crate::game::ids::MapId;
 use crate::game::hud;
 use crate::game::sound::bank::{Loop, Sfx};
 use crate::game::weapons::WeaponKind;

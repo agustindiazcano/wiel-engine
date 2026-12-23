@@ -3,9 +3,10 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rand::Rng;
 
-use crate::engine::mesh::{drones as model, terrain_height};
+use crate::game::models::{drones as model, terrain_height};
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::MeshId;
 use crate::game::allies::AllyShot;
 use crate::game::ballistics::Zone;
 use crate::game::effects::Effects;
@@ -212,7 +213,7 @@ impl Drones {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::types::MapId;
+    use crate::game::ids::MapId;
 
     #[test]
     fn drones_follow_shoot_and_launch() {

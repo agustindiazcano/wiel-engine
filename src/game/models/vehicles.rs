@@ -3,7 +3,7 @@
 
 use glam::{Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 /// Where the feet of each passenger go, the first ones next to the doors.

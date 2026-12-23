@@ -5,9 +5,10 @@ use rand::Rng;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::font::{draw_text, draw_text_centered, StackText};
-use crate::engine::mesh::{terrain_ceiling, terrain_height};
+use crate::game::models::{terrain_ceiling, terrain_height};
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::{MapId, MeshId};
 use crate::game::allies::{AllyManager, Vital};
 use crate::game::player::Player;
 use crate::game::zombie::ZombieManager;

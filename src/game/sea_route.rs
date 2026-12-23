@@ -3,7 +3,7 @@
 
 use glam::Vec2;
 
-use crate::engine::mesh::carrier::{DECK, ISLETS};
+use crate::game::models::carrier::{DECK, ISLETS};
 
 const RING: usize = 8;
 const NODES: usize = DECK.len() * 4 + ISLETS.len() * RING + 2;

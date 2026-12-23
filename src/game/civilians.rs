@@ -4,7 +4,7 @@ use glam::{Vec2, Vec3};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::game::allies::make_room;
 use crate::game::nav::Nav;
@@ -299,7 +299,7 @@ impl Outbreak {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::types::MapId;
+    use crate::game::ids::MapId;
 
     #[test]
     fn nothing_happens_until_somebody_enters() {

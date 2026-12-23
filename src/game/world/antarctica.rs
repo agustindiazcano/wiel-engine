@@ -4,9 +4,9 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use super::{push_prop, SpillLight, StaticProp, World};
-use crate::engine::mesh::antarctica::{lake, MODULE};
-use crate::engine::mesh::terrain_height;
-use crate::engine::types::{MapId, MeshId};
+use crate::game::models::antarctica::{lake, MODULE};
+use crate::game::models::terrain_height;
+use crate::game::ids::{MapId, MeshId};
 use crate::game::insertion::Insertion;
 
 const ARENA: f32 = 84.0;
@@ -91,7 +91,7 @@ pub(super) fn generate() -> World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::mesh::{set_ground_profile, GroundProfile};
+    use crate::game::models::{set_ground_profile, GroundProfile};
 
     #[test]
     fn the_infected_reach_the_landing_from_every_side() {

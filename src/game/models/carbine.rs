@@ -6,9 +6,9 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use glam::{Mat4, Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use super::officer::{curve, disc, rect, round_poly, slab, torus};
-use super::plate::pierced;
+use crate::engine::mesh::plate::pierced;
 use super::weapons::{bore, curved_mag};
 use crate::engine::types::*;
 

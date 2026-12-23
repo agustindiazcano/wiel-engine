@@ -7,11 +7,12 @@ use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::math::Ray;
-use crate::engine::mesh::carrier::{off_shore, DECK, DECK_H, HELI_SPOTS, TOWER, TOWER_H};
-use crate::engine::mesh::terrain_height;
-use crate::engine::mesh::vehicles::*;
+use crate::game::models::carrier::{off_shore, DECK, DECK_H, HELI_SPOTS, TOWER, TOWER_H};
+use crate::game::models::terrain_height;
+use crate::game::models::vehicles::*;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::{MapId, MeshId};
 use crate::game::allies::{AllyManager, Ride};
 use crate::game::effects::Effects;
 use crate::game::insertion::{draw_helicopter, rotor_wash};
@@ -791,8 +792,8 @@ impl Vehicles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::mesh::carrier::{footing, ISLETS};
-    use crate::engine::mesh::{set_ground_profile, GroundProfile};
+    use crate::game::models::carrier::{footing, ISLETS};
+    use crate::game::models::{set_ground_profile, GroundProfile};
 
     const DT: f32 = 1.0 / 60.0;
 

@@ -3,11 +3,12 @@
 use crate::engine::characters::CharacterFiles;
 use crate::engine::content::{CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::engine::mesh::OptimizedMesh;
-use crate::engine::types::{MeshId, MeshIndex};
+use crate::engine::types::MeshIndex;
+use crate::game::ids::MeshId;
 
 macro_rules! rig {
     ($file:literal) => {
-        Rig { file: $file, source: include_str!(concat!("../engine/shaders/", $file)) }
+        Rig { file: $file, source: include_str!(concat!("shaders/", $file)) }
     };
 }
 
@@ -93,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::engine::characters::Bone;
-    use crate::engine::mesh::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
+    use crate::game::models::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
 
     #[test]
     fn rigs_validate() {

@@ -4,9 +4,9 @@ use glam::{Quat, Vec2, Vec3};
 
 use super::{push_prop, push_visual, StaticProp, World};
 use crate::engine::math::Aabb;
-use crate::engine::mesh::carrier::{DECK_H, ISLETS, TOWER, TOWER_H};
-use crate::engine::mesh::terrain_height;
-use crate::engine::types::{MapId, MeshId};
+use crate::game::models::carrier::{DECK_H, ISLETS, TOWER, TOWER_H};
+use crate::game::models::terrain_height;
+use crate::game::ids::{MapId, MeshId};
 
 /// How far the vehicles can go.
 pub const ARENA: f32 = 620.0;

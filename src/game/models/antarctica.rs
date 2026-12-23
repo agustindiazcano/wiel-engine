@@ -3,8 +3,8 @@
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
-use super::builder::*;
-use super::terrain::grid;
+use crate::engine::mesh::builder::*;
+use crate::engine::mesh::grid::grid;
 use crate::engine::types::*;
 
 pub const SIZE: f32 = 230.0;

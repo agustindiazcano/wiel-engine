@@ -5,8 +5,8 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use super::{push_prop, push_visual, NeonSign, SpillLight, StaticProp, World};
-use crate::engine::mesh::terrain_height;
-use crate::engine::types::{MapId, MeshId};
+use crate::game::models::terrain_height;
+use crate::game::ids::{MapId, MeshId};
 
 /// Machine-city skyline position (north), also used by the cinematic camera.
 pub const MACHINE_CITY_Z: f32 = 118.0;

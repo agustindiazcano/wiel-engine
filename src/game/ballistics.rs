@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::engine::types::MapId;
+use crate::game::ids::MapId;
 use crate::game::zombie::ZombieKind;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

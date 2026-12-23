@@ -23,7 +23,8 @@ use crate::engine::gpu_timer::{PASSES, PASS_NAMES};
 use crate::engine::renderer::{FrameTimings, Renderer, SKIP_NAMES};
 use crate::game::ballistics::Zone;
 use crate::game::soldier::Outfit;
-use crate::engine::types::{GraphicsMode, MapId, MeshId, RenderStats, TimeOfDay};
+use crate::engine::types::{GraphicsMode, RenderStats, TimeOfDay};
+use crate::game::ids::{MapId, MeshId};
 use crate::game::weapons::WeaponKind;
 use crate::game::Game;
 
@@ -520,7 +521,7 @@ impl DebugConsole {
                 // Cached shadow casters are only listed on the frame that redraws them.
                 renderer.invalidate_static_shadows();
                 let dir = PathBuf::from(parts.get(1).copied().unwrap_or("scene_dump"));
-                renderer.dump_request = Some((dir, crate::engine::mesh::build_all_meshes()));
+                renderer.dump_request = Some((dir, crate::game::models::build_all_meshes()));
                 self.wait_frames = 1;
                 return true;
             }

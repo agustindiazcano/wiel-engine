@@ -4,10 +4,11 @@
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::engine::camera::TacticalCamera;
-use crate::engine::mesh::terrain_height;
-use crate::engine::mesh::vehicles::{HELI_MAST, HELI_SEATS, HELI_TAIL_ROTOR, ROTOR_RADIUS};
+use crate::game::models::terrain_height;
+use crate::game::models::vehicles::{HELI_MAST, HELI_SEATS, HELI_TAIL_ROTOR, ROTOR_RADIUS};
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MapId, MeshId};
+use crate::engine::types::InstanceRaw;
+use crate::game::ids::{MapId, MeshId};
 use crate::game::cinematic::CinematicEvent;
 use crate::game::effects::Effects;
 use crate::game::soldier::{self, Outfit, SoldierPose};

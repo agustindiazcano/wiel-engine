@@ -9,9 +9,11 @@ pub mod content;
 pub mod drones;
 pub mod effects;
 pub mod hud;
+pub mod ids;
 pub mod insertion;
 pub mod lighting;
 pub mod menu;
+pub mod models;
 pub mod nav;
 pub mod player;
 pub mod shop;
@@ -30,10 +32,11 @@ use winit::keyboard::KeyCode;
 
 use crate::engine::camera::TacticalCamera;
 use crate::engine::input::InputState;
-use crate::engine::mesh::{raycast_ground, terrain_height};
+use crate::game::models::{raycast_ground, terrain_height};
 use crate::engine::renderer::Renderer;
 use crate::engine::font::{draw_text_centered};
-use crate::engine::types::{GraphicsMode, InstanceRaw, MapId, MeshId, RenderStats, TimeOfDay};
+use crate::engine::types::{GraphicsMode, InstanceRaw, RenderStats, TimeOfDay};
+use crate::game::ids::{MapId, MeshId};
 use crate::game::blackstorm::StormDirector;
 use crate::game::arrival::Arrival;
 use crate::game::cinematic::{CinematicEvent, DropshipCinematic};
@@ -201,13 +204,13 @@ impl Game {
 
     /// Rebuilds the battlefield for `map` and (on LV-426) plays the dropship insertion.
     pub fn switch_map(&mut self, map: MapId) {
-        crate::engine::mesh::set_ground_profile(match map {
-            MapId::NeonCity => crate::engine::mesh::GroundProfile::City,
-            MapId::Refinery => crate::engine::mesh::GroundProfile::Refinery,
-            MapId::Carrier => crate::engine::mesh::GroundProfile::Carrier,
-            MapId::Antarctica => crate::engine::mesh::GroundProfile::Antarctica,
-            MapId::Jungle => crate::engine::mesh::GroundProfile::Jungle,
-            _ => crate::engine::mesh::GroundProfile::Rolling,
+        crate::game::models::set_ground_profile(match map {
+            MapId::NeonCity => crate::game::models::GroundProfile::City,
+            MapId::Refinery => crate::game::models::GroundProfile::Refinery,
+            MapId::Carrier => crate::game::models::GroundProfile::Carrier,
+            MapId::Antarctica => crate::game::models::GroundProfile::Antarctica,
+            MapId::Jungle => crate::game::models::GroundProfile::Jungle,
+            _ => crate::game::models::GroundProfile::Rolling,
         });
         if map == MapId::NeonCity {
             // The square is built for the night: neon, sirens and lit windows.

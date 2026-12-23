@@ -3,7 +3,7 @@
 
 use glam::{Quat, Vec3};
 
-use super::builder::*;
+use crate::engine::mesh::builder::*;
 use crate::engine::types::*;
 
 /// Warehouse half size (x, z), wall height and height of the part that stays when the roof hides.

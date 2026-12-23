@@ -47,8 +47,8 @@ const LOD_ERROR_PX: [f32; 2] = [1.5, 0.8];
 /// Instances whose bounding radius covers less than this fraction of the distance are skipped
 /// (about 3 px at 720p).
 const MIN_ANGULAR_RADIUS: f32 = 0.009;
-/// Below the lowest terrain point: nothing under it receives a shadow.
-const GROUND_FLOOR: f32 = -0.2;
+/// Nothing under this height receives a shadow. Keep the terrain above it.
+pub const GROUND_FLOOR: f32 = -0.2;
 /// Reach of the shadow filter around the exact shadow of a caster.
 const SHADOW_FILTER_MARGIN: f32 = 0.25;
 /// Pebbles and small debris do not cast shadows: they are thinner than a few shadow texels.
@@ -2260,9 +2260,8 @@ mod shader_tests {
 mod shadow_tests {
     use glam::{Mat4, Vec3};
 
-    use super::{shadow_in_view, snap_shadow_center, GROUND_FLOOR, SHADOW_CELL};
+    use super::{shadow_in_view, snap_shadow_center, SHADOW_CELL};
     use crate::engine::math::Frustum;
-    use crate::engine::mesh::terrain_height;
 
     /// Looks straight down at a 20 m square of ground around the origin.
     fn top_down() -> Frustum {
@@ -2283,15 +2282,6 @@ mod shadow_tests {
         assert!(casts(-10.9, 5.0), "sphere touches the edge");
         let side = Vec3::new(0.0, 1.0, 14.0);
         assert!(!shadow_in_view(&top_down(), sun, side, 1.0), "beside the view");
-    }
-
-    #[test]
-    fn ground_floor_is_below_the_terrain() {
-        for i in -700..=700 {
-            for j in -700..=700 {
-                assert!(terrain_height(i as f32 * 0.1, j as f32 * 0.1) >= GROUND_FLOOR);
-            }
-        }
     }
 
     #[test]

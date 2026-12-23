@@ -1,10 +1,11 @@
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
-use crate::engine::mesh::terrain_height;
+use crate::game::models::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{CreatureInstance, MapId};
+use crate::engine::types::CreatureInstance;
+use crate::game::ids::MapId;
 use crate::game::content::CreatureId;
 use crate::game::ballistics::{self, Zone};
 use crate::game::nav::Nav;
