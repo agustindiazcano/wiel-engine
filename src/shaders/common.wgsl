@@ -14,7 +14,7 @@ struct SceneUniform {
     flash_dir: vec4<f32>,    // xyz = player aim dir normalized, w = flashlight strength
     inv_view_proj: mat4x4<f32>,
     map_params: vec4<f32>,   // x = 1 on an alien world, y = storm (0 clear, 1 scorched), z = in space, w = radius of the planet
-    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision)
+    light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = height of the waves
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
 };
 
@@ -240,6 +240,24 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
 // meters of water in front of it (`submerge`), so the surface only blends its reflection on top
 // and no copy of the depth buffer is needed. Rivers use the same surface, opaque.
 
+// Waves that move the surface: heading times wave number, angular speed (deep water) and share of
+// the height. `waveAt` in web/npm/index.js has the same numbers, so that things can float.
+const WAVE_X: vec4<f32> = vec4<f32>(0.2271, 0.3674, 0.2886, -0.3980);
+const WAVE_Z: vec4<f32> = vec4<f32>(0.0827, -0.1713, 0.6190, 1.0934);
+const WAVE_SPEED: vec4<f32> = vec4<f32>(1.539, 1.993, 2.587, 3.377);
+const WAVE_SHARE: vec4<f32> = vec4<f32>(0.42, 0.24, 0.13, 0.06);
+
+// x = height, yz = slope. Far away the triangles are larger than the waves, so they fade out.
+fn waves(p: vec2<f32>) -> vec3<f32> {
+    if (scene.light_count.w == 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let phase = p.x * WAVE_X + p.y * WAVE_Z - scene.camera_pos.w * WAVE_SPEED;
+    let share = WAVE_SHARE * (scene.light_count.w * (1.0 - smoothstep(120.0, 360.0, distance(p, scene.camera_pos.xz))));
+    let c = cos(phase) * share;
+    return vec3<f32>(dot(sin(phase), share), dot(c, WAVE_X), dot(c, WAVE_Z));
+}
+
 // Light scattered back by deep clear water.
 const SCATTER: vec3<f32> = vec3<f32>(0.010, 0.115, 0.170);
 
@@ -284,10 +302,14 @@ fn caustics(p: vec2<f32>, t: f32) -> f32 {
 
 // Color of a surface seen through the water above it.
 fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
-    if (p.y >= 0.0 || scene.light_count.y == 0.0) {
+    // The waves never reach their nominal height.
+    if (p.y >= scene.light_count.w || scene.light_count.y == 0.0) {
         return lit;
     }
-    let depth = -p.y;
+    let depth = waves(p.xz).x - p.y;
+    if (depth <= 0.0) {
+        return lit;
+    }
     let t = scene.camera_pos.w;
     let vy = normalize(scene.camera_pos.xyz - p).y;
     // Down for the light, up along the refracted ray for the eye.
@@ -344,13 +366,14 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let slope = (r1.xy - 0.5) * 0.62
         + vec2<f32>(s2.x * 0.80 + s2.y * 0.60, s2.y * 0.80 - s2.x * 0.60) * 0.20
         + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12;
-    let bend = slope - swell(p.xz, t) * clear;
+    let bend = slope - swell(p.xz, t) * clear - waves(p.xz).yz;
     let n = normalize(vec3<f32>(bend.x, 1.0, bend.y));
 
     let l = scene.sun_dir.xyz;
     var r = reflect(-v, n);
     r.y = abs(r.y);
-    let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    // Crests seen edge-on would shine as thin lines.
+    let f = 1.0 - clamp(dot(n, v), min(scene.light_count.w, 0.16), 1.0);
     let f2 = f * f;
     // A rough sea mirrors less than flat water at grazing angles.
     let fres = 0.022 + 0.72 * f2 * f2 * f;
@@ -376,33 +399,92 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let cap = smoothstep(0.80, 0.92, r1.a * 0.60 + r2.a * 0.40) * smoothstep(0.50, 0.85, r3.a) * clear;
     col = mix(col, light * 0.90, cap * 0.60);
     a = mix(a, 1.0, cap * 0.60);
-    let spill = eval_point_lights(p, n);
-    col = col + mix(body, vec3<f32>(0.05), clear) * spill;
+    col = col + mix(body, vec3<f32>(0.05), clear) * eval_point_lights(p, n);
+    if (scene.light_count.w > 0.0) {
+        let mirror = light_mirrors(p, r);
+        col = col + mirror;
+        a = max(a, clamp(mirror.r + mirror.g + mirror.b, 0.0, 1.0));
+    }
 
     let fog = fog_factor(dist);
     return vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog));
 }
 
-// Diffuse-only wrapped point lights with a smooth window falloff (zero contribution at radius).
-// The loop bound is uniform, so maps without lights (count = 0) pay a single compare.
-fn eval_point_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+// The loops over the point lights are written out in groups of four, with constant indices: some
+// integrated GPUs read a uniform with a computed index from memory, for every light of every pixel.
+// Slots without a light have radius 0 and stop at the first comparison.
+
+// What one light adds to a point: diffuse, wrapped, with a smooth window (zero at its radius).
+fn point_light(pr: vec4<f32>, ci: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let to_l = pr.xyz - p;
+    let d2 = dot(to_l, to_l);
+    let r2 = pr.w * pr.w;
+    if (d2 >= r2) {
+        return vec3<f32>(0.0);
+    }
+    let q = d2 / r2;
+    let win = 1.0 - q;
+    let wrap = clamp((dot(n, to_l) * inverseSqrt(max(d2, 1e-8)) + 0.25) / 1.25, 0.0, 1.0);
+    return ci.rgb * (ci.w * win * win * wrap / (1.0 + 10.0 * q));
+}
+
+fn eval_point_lights(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let count = scene.light_count.x;
     var acc = vec3<f32>(0.0);
-    let count = min(u32(scene.light_count.x), MAX_POINT_LIGHTS);
-    for (var i = 0u; i < count; i = i + 1u) {
-        let pr = scene.point_lights[i * 2u];
-        let ci = scene.point_lights[i * 2u + 1u];
-        let to_l = pr.xyz - world_pos;
-        let d2 = dot(to_l, to_l);
-        let r2 = pr.w * pr.w;
-        if (d2 >= r2) {
-            continue;
-        }
-        let d = sqrt(d2);
-        let l = to_l / max(d, 1e-4);
-        let win = 1.0 - d2 / r2;
-        let atten = win * win / (1.0 + 10.0 * d2 / r2);
-        let wrap = clamp((dot(n, l) + 0.25) / 1.25, 0.0, 1.0);
-        acc = acc + ci.rgb * (ci.w * atten * wrap);
+    if (count > 0.0) {
+        acc += point_light(scene.point_lights[0], scene.point_lights[1], p, n);
+        acc += point_light(scene.point_lights[2], scene.point_lights[3], p, n);
+        acc += point_light(scene.point_lights[4], scene.point_lights[5], p, n);
+        acc += point_light(scene.point_lights[6], scene.point_lights[7], p, n);
+    }
+    if (count > 4.0) {
+        acc += point_light(scene.point_lights[8], scene.point_lights[9], p, n);
+        acc += point_light(scene.point_lights[10], scene.point_lights[11], p, n);
+        acc += point_light(scene.point_lights[12], scene.point_lights[13], p, n);
+        acc += point_light(scene.point_lights[14], scene.point_lights[15], p, n);
+    }
+    if (count > 8.0) {
+        acc += point_light(scene.point_lights[16], scene.point_lights[17], p, n);
+        acc += point_light(scene.point_lights[18], scene.point_lights[19], p, n);
+        acc += point_light(scene.point_lights[20], scene.point_lights[21], p, n);
+        acc += point_light(scene.point_lights[22], scene.point_lights[23], p, n);
+    }
+    return acc;
+}
+
+// Mirror image of one light on moving water, along the reflection `r`. One dot product rules out
+// most lights, since each one shines on few pixels.
+fn light_mirror(pr: vec4<f32>, ci: vec4<f32>, p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
+    let to_l = pr.xyz - p;
+    let d2 = dot(to_l, to_l);
+    let along = dot(r, to_l);
+    if (along <= 0.0 || along * along <= 0.93 * d2) {
+        return vec3<f32>(0.0);
+    }
+    // cos^180
+    return ci.rgb * (ci.w * pow(along * along / d2, 90.0) / (1.0 + d2 * 0.004));
+}
+
+fn light_mirrors(p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
+    let count = scene.light_count.x;
+    var acc = vec3<f32>(0.0);
+    if (count > 0.0) {
+        acc += light_mirror(scene.point_lights[0], scene.point_lights[1], p, r);
+        acc += light_mirror(scene.point_lights[2], scene.point_lights[3], p, r);
+        acc += light_mirror(scene.point_lights[4], scene.point_lights[5], p, r);
+        acc += light_mirror(scene.point_lights[6], scene.point_lights[7], p, r);
+    }
+    if (count > 4.0) {
+        acc += light_mirror(scene.point_lights[8], scene.point_lights[9], p, r);
+        acc += light_mirror(scene.point_lights[10], scene.point_lights[11], p, r);
+        acc += light_mirror(scene.point_lights[12], scene.point_lights[13], p, r);
+        acc += light_mirror(scene.point_lights[14], scene.point_lights[15], p, r);
+    }
+    if (count > 8.0) {
+        acc += light_mirror(scene.point_lights[16], scene.point_lights[17], p, r);
+        acc += light_mirror(scene.point_lights[18], scene.point_lights[19], p, r);
+        acc += light_mirror(scene.point_lights[20], scene.point_lights[21], p, r);
+        acc += light_mirror(scene.point_lights[22], scene.point_lights[23], p, r);
     }
     return acc;
 }
