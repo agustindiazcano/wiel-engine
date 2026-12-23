@@ -26,7 +26,7 @@ const num = (s, k) => +(s.match(new RegExp(k + '=([\\d.]+)'))?.[1] ?? NaN);
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json' };
 const srv = http.createServer((q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]);
-  const root = /^\/(scene|node_modules)\//.test(p) ? WORK : p.startsWith('/shaders/') ? path.join(REPO, 'src') : HERE;
+  const root = /^\/(scene|node_modules)\//.test(p) ? WORK : p.startsWith('/shaders/') ? ENGINE_SRC : HERE;
   const f = path.join(root, p === '/' ? 'index.html' : p);
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' });
