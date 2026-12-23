@@ -9,5 +9,11 @@
 - [ ] 🟡 **Revisar y documentar la API pública** antes de recomendarla a terceros.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.
 - [ ] 🟡 **Pausas aisladas de 200 ms en la GPU**: aparecieron por ráfagas y no se reprodujeron; si vuelven, medir con `Options::gpu_timing`.
-- [ ] 🟢 **Paquete web** (propuesto): WASM + API en JavaScript.
+- [x] **wiel3d 0.1.0** (`web/`): el motor como paquete de npm, instalable desde GitHub.
+- [ ] 🔴 **Publicar wiel3d en npm**: falta que el autor inicie sesión con su cuenta.
+- [ ] 🟡 **Próxima versión del motor**: `Options` tiene el campo nuevo `lazy`. Al actualizar la etiqueta, el juego tiene que agregarlo en `options()` de `src/main.rs`.
+- [ ] 🔴 **wiel3d contra Three.js**: la misma batalla en los dos con 50, 200, 500 y 2.000 unidades animadas, midiendo CPU, FPS y peores cuadros. Publicar todo, también donde gane Three.js.
+- [ ] 🟡 **wiel3d: texturas propias** y las de los `.glb`; después animaciones, selección con el mouse y controles de cámara.
+- [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
+- [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).
 - [ ] 🟢 **Sonido fuera de Windows**.

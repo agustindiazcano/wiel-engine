@@ -1,0 +1,19 @@
+{
+  "name": "wiel3d",
+  "version": "0.1.0",
+  "description": "Fast 3D for the web: thousands of objects with shadows, automatic detail levels and WebGPU, on a Rust engine",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./slim": { "types": "./index.d.ts", "default": "./slim.js" }
+  },
+  "files": ["index.js", "slim.js", "index.d.ts", "core"],
+  "sideEffects": false,
+  "keywords": ["3d", "webgpu", "webgl", "wasm", "rust", "engine", "game", "instancing"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/agustindiazcano/wiel-engine.git", "directory": "web" },
+  "homepage": "https://github.com/agustindiazcano/wiel-engine/tree/main/web",
+  "bugs": "https://github.com/agustindiazcano/wiel-engine/issues"
+}

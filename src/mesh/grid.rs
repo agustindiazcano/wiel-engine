@@ -12,7 +12,7 @@ pub const CHUNK_QUADS: usize = 16;
 /// 160 x 160 quads over `size` meters, for a mesh of `MeshKind::Terrain`. Indices are grouped by
 /// chunk (row-major). Vertex colors carry the macro ground variation; the tiled material carries
 /// everything below 3 m. `color` receives the position and the normal.
-pub fn grid(size: f32, mat: u8, height: fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
+pub fn grid(size: f32, mat: u8, height: impl Fn(f32, f32) -> f32, color: impl Fn(f32, f32, f32, Vec3) -> Rgb) -> MeshData {
     let n = CHUNKS * CHUNK_QUADS;
     let step = size / n as f32;
     let eps = 0.5_f32;
