@@ -1956,10 +1956,20 @@ dependencies = [
  "glam",
  "gltf",
  "meshopt",
- "pollster",
  "rand",
  "wgpu",
  "windows-sys 0.52.0",
+ "winit",
+]
+
+[[package]]
+name = "toaster_game"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "pollster",
+ "rand",
+ "toaster_engine",
  "winit",
 ]
 

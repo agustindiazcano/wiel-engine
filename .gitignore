@@ -5,7 +5,7 @@
 Thumbs.db
 *.profraw
 *.profdata
-sandbox/out/
+game/sandbox/out/
 __pycache__/
 .pytest_cache/
 .venv/
