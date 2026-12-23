@@ -3,7 +3,7 @@
 > **Última actualización**: 2026-12-23 (ART)
 
 ## Motor y juego en repositorios separados (2026-12-23)
-- Este repo quedó solo con la librería `wiel_engine`. El juego vive en https://github.com/agustindiazcano/wiel-rts y usa la etiqueta `v0.1.0`.
+- Este repo quedó solo con la librería `wiel_engine`. El juego vive en https://github.com/agustindiazcano/wiel-rts y usa la etiqueta `v0.1.1`, la primera con licencia (MIT).
 - El motor se llamaba Toaster Engine (`toaster_engine`). `TOASTER` sigue siendo el modo gráfico rápido.
 - El historial del juego anterior a la separación está en este repo: `git log -- game src/game`.
 - `bench/realmap`, que mide el juego contra Three.js, se mudó al juego.
@@ -16,4 +16,4 @@
 - Los docs de rendimiento citan mapas y rutas de cuando el juego estaba acá.
 
 ## Siguiente paso
-- Elegir la licencia y revisar la API pública (ver `PENDING.md`).
+- Revisar la API pública (ver `PENDING.md`).

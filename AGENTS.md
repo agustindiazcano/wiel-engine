@@ -10,7 +10,7 @@
 
 **Cómo decidir dónde va un cambio**: si le serviría a otro juego distinto, va en el motor. Si no, va en el juego.
 
-**Cómo llega un cambio del motor al juego**: se sube acá, se sube la versión en `Cargo.toml`, se crea la etiqueta (`v0.1.1`) y el juego actualiza `tag` en su `Cargo.toml`. Para probar los dos juntos sin publicar, ver "Trabajar con el motor local" en el `AGENTS.md` del juego.
+**Cómo llega un cambio del motor al juego**: se sube acá, se sube la versión en `Cargo.toml`, se crea la etiqueta (por ejemplo `v0.1.2`) y el juego actualiza `tag` en su `Cargo.toml`. Para probar los dos juntos sin publicar, ver "Trabajar con el motor local" en el `AGENTS.md` del juego.
 
 ## Protocolo Obligatorio de Inicio y Cierre de Sesión
 1. **Al iniciar CUALQUIER sesión**: leer [PENDING.md](PENDING.md) y [LASTCONTEXT.md](LASTCONTEXT.md) antes de planificar o tocar código.

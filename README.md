@@ -7,7 +7,7 @@ Este repositorio es **solo el motor**, como librería. El juego que lo usa es [W
 ## Usarlo
 ```toml
 [dependencies]
-wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine", tag = "v0.1.0" }
+wiel_engine = { git = "https://github.com/agustindiazcano/wiel-engine", tag = "v0.1.1" }
 ```
 
 La escena mínima está en [examples/hello.rs](examples/hello.rs):
@@ -16,7 +16,7 @@ cargo run --release --example hello              # abre una ventana; Tab cambia 
 cargo run --release --example hello -- foto.png  # dibuja un cuadro sin ventana
 ```
 
-La API todavía puede cambiar entre versiones: conviene fijar un `tag`. El repositorio aún no tiene licencia.
+La API todavía puede cambiar entre versiones: conviene fijar un `tag`.
 
 ## Filosofía del Motor
 - **Forward Rendering liviano en `wgpu`**: soporte nativo para DirectX 12, Vulkan y fallback OpenGL sin la sobrecarga de pipelines deferred ni raytracing.
@@ -31,6 +31,9 @@ La API todavía puede cambiar entre versiones: conviene fijar un `tag`. El repos
 
 - Un compilador de C++ (lo necesita `meshopt`); en Windows, las Build Tools de Visual Studio.
 - El sonido funciona solo en Windows; en otros sistemas el motor corre en silencio.
+
+## Licencia
+[MIT](LICENSE): se puede usar en proyectos libres o comerciales manteniendo el aviso de autoría.
 
 ## Documentación
 - [AGENTS.md](AGENTS.md): qué va en el motor y qué en el juego, arquitectura y reglas.
