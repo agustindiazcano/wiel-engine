@@ -7,7 +7,7 @@ Este repositorio es **solo el motor**, como librería. El juego que lo usa es [W
 ## Para la web: wiel3d
 El mismo motor como librería de JavaScript y TypeScript, con WebGPU y WebGL2: ver [web/npm/README.md](web/npm/README.md).
 ```sh
-npm install https://github.com/agustindiazcano/wiel-engine/releases/download/wiel3d-v0.1.0/wiel3d-0.1.0.tgz
+npm install https://github.com/agustindiazcano/wiel-engine/releases/download/wiel3d-v0.2.0/wiel3d-0.2.0.tgz
 ```
 
 ## Para Rust
