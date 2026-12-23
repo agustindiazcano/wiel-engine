@@ -9,7 +9,8 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
-use crate::engine::types::{InstanceRaw, MeshId, ZombieInstanceRaw};
+use crate::engine::types::{CreatureInstance, InstanceRaw, MeshId};
+use crate::game::content::CreatureId;
 use crate::engine::TacticalCamera;
 use crate::game::world::MACHINE_CITY_Z;
 
@@ -329,12 +330,12 @@ impl StormDirector {
                     let x = (c as f32 - 2.0) * 3.2 + ((r * 7 + c * 3) % 5) as f32 * 0.15;
                     let z = head + r as f32 * 3.0;
                     let y = terrain_height(x, z);
-                    let inst = ZombieInstanceRaw {
+                    let inst = CreatureInstance {
                         pos_scale: [x, y, z, 1.03],
                         anim_params: [std::f32::consts::PI, walk + (r + c) as f32 * 0.9, 0.0],
                         color: [236, 240, 255, 0],
                     };
-                    renderer.submit_beast(MeshId::Android, inst, Vec3::new(x, y + 1.0, z), 3.0);
+                    renderer.submit_creature(CreatureId::Android, inst, Vec3::new(x, y + 1.0, z), 3.0);
                 }
             }
         }

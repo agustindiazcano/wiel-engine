@@ -303,18 +303,18 @@ fn f32_to_f16(v: f32) -> u16 {
     sign | half
 }
 
-/// Compact 32-byte GPU-animated zombie instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
+/// Compact 32-byte GPU-animated creature instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub struct ZombieInstanceRaw {
+pub struct CreatureInstance {
     pub pos_scale: [f32; 4],   // @location(3) Float32x4: xyz = world base pos, w = uniform scale
     pub anim_params: [f32; 3], // @location(4) Float32x3: x = yaw (rad), y = walk_phase (rad), z = death_t (0..1)
     pub color: [u8; 4],        // @location(5) Unorm8x4: rgb = linear tint, a = hit_flash (0..255 -> 0..1)
 }
 
-const _: () = assert!(std::mem::size_of::<ZombieInstanceRaw>() == 32);
+const _: () = assert!(std::mem::size_of::<CreatureInstance>() == 32);
 
-impl ZombieInstanceRaw {
+impl CreatureInstance {
     pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
         3 => Float32x4,
         4 => Float32x3,
@@ -323,7 +323,7 @@ impl ZombieInstanceRaw {
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ZombieInstanceRaw>() as wgpu::BufferAddress,
+            array_stride: std::mem::size_of::<CreatureInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &Self::ATTRIBS,
         }

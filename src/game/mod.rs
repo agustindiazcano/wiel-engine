@@ -5,6 +5,7 @@ pub mod blackstorm;
 pub mod cinematic;
 pub mod civilians;
 pub mod console;
+pub mod content;
 pub mod drones;
 pub mod effects;
 pub mod hud;

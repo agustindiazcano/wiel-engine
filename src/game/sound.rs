@@ -76,7 +76,7 @@ fn weapon_sound(weapon: WeaponKind) -> Option<Sfx> {
 fn voices(kind: ZombieKind, map: MapId) -> [Sfx; 3] {
     match kind {
         k if k.is_machine() => [Sfx::MachineIdle, Sfx::MachineAttack, Sfx::MachineDeath],
-        k if k.beast_mesh().is_some() => [Sfx::BeastIdle, Sfx::BeastAttack, Sfx::BeastDeath],
+        k if k.beast().is_some() => [Sfx::BeastIdle, Sfx::BeastAttack, Sfx::BeastDeath],
         k if k.is_xeno(map) => [Sfx::XenoIdle, Sfx::XenoAttack, Sfx::XenoDeath],
         _ => [Sfx::ZombieIdle, Sfx::ZombieAttack, Sfx::ZombieDeath],
     }

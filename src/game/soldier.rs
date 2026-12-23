@@ -3,10 +3,11 @@
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-use crate::engine::characters::{CharacterId, Frame, BONES};
+use crate::engine::characters::{Frame, BONES};
 use crate::engine::mesh::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
 use crate::engine::renderer::Renderer;
 use crate::engine::types::{InstanceRaw, MeshId};
+use crate::game::content::CharacterId;
 use crate::game::weapons::WeaponKind;
 
 const HIP_HEIGHT: f32 = THIGH + SHIN + BOOT;

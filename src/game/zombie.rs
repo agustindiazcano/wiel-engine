@@ -4,7 +4,8 @@ use rand::Rng;
 use crate::engine::mesh::terrain_height;
 use crate::engine::renderer::Renderer;
 use crate::engine::spatial::SpatialGrid;
-use crate::engine::types::{MapId, MeshId, ZombieInstanceRaw};
+use crate::engine::types::{CreatureInstance, MapId};
+use crate::game::content::CreatureId;
 use crate::game::ballistics::{self, Zone};
 use crate::game::nav::Nav;
 use crate::game::world::{cell_for, World};
@@ -27,15 +28,15 @@ pub enum ZombieKind {
 
 impl ZombieKind {
     /// Rig drawn by the beast pipeline, if this kind is not a classic zombie / xenomorph.
-    pub fn beast_mesh(self) -> Option<MeshId> {
+    pub fn beast(self) -> Option<CreatureId> {
         match self {
-            Self::Raptor => Some(MeshId::Raptor),
-            Self::Rex => Some(MeshId::Rex),
-            Self::Squid => Some(MeshId::Squid),
-            Self::Android => Some(MeshId::Android),
-            Self::Juggernaut => Some(MeshId::Juggernaut),
-            Self::Sentinel => Some(MeshId::Sentinel),
-            Self::Walker => Some(MeshId::Walker),
+            Self::Raptor => Some(CreatureId::Raptor),
+            Self::Rex => Some(CreatureId::Rex),
+            Self::Squid => Some(CreatureId::Squid),
+            Self::Android => Some(CreatureId::Android),
+            Self::Juggernaut => Some(CreatureId::Juggernaut),
+            Self::Sentinel => Some(CreatureId::Sentinel),
+            Self::Walker => Some(CreatureId::Walker),
             _ => None,
         }
     }
@@ -43,7 +44,7 @@ impl ZombieKind {
     /// Drawn as a xenomorph instead of an infected human on this map.
     pub fn is_xeno(self, map: MapId) -> bool {
         let infected = map == MapId::Refinery && self == Self::Shambler;
-        matches!(map, MapId::AlienHive | MapId::Refinery) && !infected && self.beast_mesh().is_none()
+        matches!(map, MapId::AlienHive | MapId::Refinery) && !infected && self.beast().is_none()
     }
 
     /// Machines spark instead of bleeding.
@@ -367,7 +368,7 @@ impl ZombieManager {
         let right = Vec3::new(cos, 0.0, -sin);
         let scale = self.scale[i];
         let runner = self.kind[i].is_xeno(self.map_id) && self.kind[i] == ZombieKind::Runner;
-        let beast = self.kind[i].beast_mesh().is_some();
+        let beast = self.kind[i].beast().is_some();
         let head = profile(self.map_id, self.kind[i]).head_h;
         let height = if runner { 0.61 } else if beast { head * 0.55 } else { 1.04 };
         let reach = if beast { (head / 1.9).max(1.0) } else { 1.0 };
@@ -1008,7 +1009,7 @@ impl ZombieManager {
             let cull_center = Vec3::new(px, base_y + 0.9 * scale, pz);
             let cull_radius = 1.45 * scale;
 
-            if let Some(mesh) = self.kind[i].beast_mesh() {
+            if let Some(beast) = self.kind[i].beast() {
                 let mul = self.tint_var[i] * fade * 255.0;
                 let tint = |c: f32| (c * mul).clamp(0.0, 255.0).round() as u8;
                 let (r, g, b) = match self.kind[i] {
@@ -1025,12 +1026,12 @@ impl ZombieManager {
                     ZombieKind::Squid => 2.2,
                     _ => 2.0,
                 };
-                let inst = ZombieInstanceRaw {
+                let inst = CreatureInstance {
                     pos_scale: [px, base_y, pz, scale],
                     anim_params: [self.yaw[i], self.walk_phase[i], death_t],
                     color: [tint(r), tint(g), tint(b), flash],
                 };
-                renderer.submit_beast(mesh, inst, cull_center, cull_radius * reach);
+                renderer.submit_creature(beast, inst, cull_center, cull_radius * reach);
             } else if self.kind[i].is_xeno(self.map_id) {
                 let kind = self.kind[i];
                 let (base_r, base_g, base_b) = match kind {
@@ -1051,12 +1052,12 @@ impl ZombieManager {
                 } else {
                     scale
                 };
-                let inst = ZombieInstanceRaw {
+                let inst = CreatureInstance {
                     pos_scale: [px, base_y, pz, packed_scale],
                     anim_params: [self.yaw[i], self.walk_phase[i], death_t],
                     color: [r, g, b, flash],
                 };
-                renderer.submit_xenomorph(inst, cull_center, cull_radius);
+                renderer.submit_creature(CreatureId::Xenomorph, inst, cull_center, cull_radius);
             } else {
                 let (base_r, base_g, base_b) = match self.kind[i] {
                     ZombieKind::Shambler => (0.80_f32, 0.86_f32, 0.70_f32),
@@ -1073,12 +1074,12 @@ impl ZombieManager {
                 let g = (base_g * mul).clamp(0.0, 255.0).round() as u8;
                 let b = (base_b * mul).clamp(0.0, 255.0).round() as u8;
 
-                let inst = ZombieInstanceRaw {
+                let inst = CreatureInstance {
                     pos_scale: [px, base_y, pz, scale],
                     anim_params: [self.yaw[i], self.walk_phase[i], death_t],
                     color: [r, g, b, flash],
                 };
-                renderer.submit_zombie(inst, cull_center, cull_radius);
+                renderer.submit_creature(CreatureId::Infected, inst, cull_center, cull_radius);
             }
         }
     }

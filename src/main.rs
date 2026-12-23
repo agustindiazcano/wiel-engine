@@ -16,6 +16,7 @@ use crate::engine::mesh::build_all_meshes;
 use crate::engine::renderer::Renderer;
 use crate::engine::types::RenderStats;
 use crate::game::console::DebugConsole;
+use crate::game::content::content;
 use crate::game::Game;
 
 struct AppState {
@@ -58,7 +59,7 @@ impl ApplicationHandler for App {
         );
         let size = window.inner_size();
         let meshes = build_all_meshes();
-        let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &meshes));
+        let renderer = pollster::block_on(Renderer::new(Some(window.clone()), &content(&meshes)));
         let mut game = Game::new(size.width.max(1) as f32, size.height.max(1) as f32);
         // `lv426`, `city`... start on that map. A game without arguments opens with LV-2.
         let playing = std::env::args().len() == 1;
@@ -254,7 +255,7 @@ impl ApplicationHandler for App {
 fn run_headless() {
     assert!(std::env::args().any(|a| a == "--script"), "--headless requires --script");
     let mut console = DebugConsole::from_args();
-    let mut renderer = pollster::block_on(Renderer::new(None, &build_all_meshes()));
+    let mut renderer = pollster::block_on(Renderer::new(None, &content(&build_all_meshes())));
     let (w, h) = renderer.size();
     let mut game = Game::new(w as f32, h as f32);
     if let Some(map) = map_from_args() {

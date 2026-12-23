@@ -6,20 +6,21 @@ mod scene_dump;
 use glam::{Mat4, Vec3};
 use wgpu::util::StagingBelt;
 
-use crate::engine::shaders;
+use crate::engine::shaders::{self, shader_file};
 use crate::wgsl;
 
 use crate::engine::gpu_timer::GpuTimer;
 use winit::window::Window;
 
 use crate::engine::geometry::{GeometryArena, GpuMesh};
-use crate::engine::characters::{CharacterId, Characters, Frame, Targets, BONES};
+use crate::engine::characters::{Characters, Frame, Targets, BONES};
+use crate::engine::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::engine::lighting::SceneLook;
 use crate::engine::math::Frustum;
 use crate::engine::textures::ProceduralTextures;
 use crate::engine::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::engine::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshId, MeshIndex, RenderStats, SceneUniform, Vertex, ZombieInstanceRaw, MAX_POINT_LIGHTS,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Vertex, CreatureInstance, MAX_POINT_LIGHTS,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -55,10 +56,6 @@ const MIN_CASTER_RADIUS: f32 = 0.60;
 const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 /// Holds a typical frame of instances, HUD vertices and the scene uniform.
 const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
-/// Beast rigs in draw order, starting at `MeshId::Raptor`.
-const BEASTS: [MeshId; 7] =
-    [MeshId::Raptor, MeshId::Rex, MeshId::Squid, MeshId::Android, MeshId::Juggernaut, MeshId::Sentinel, MeshId::Walker];
-
 struct BloomResources {
     hdr_view: wgpu::TextureView,
     bloom_a_view: wgpu::TextureView,
@@ -102,9 +99,8 @@ fn pick_lod(lods: &[Lod], max_error_sq: f32) -> usize {
 /// Forward pipelines of one graphics mode (static meshes, creatures, sky).
 pub struct ScenePipelines {
     statics: wgpu::RenderPipeline,
-    zombie: wgpu::RenderPipeline,
-    xeno: wgpu::RenderPipeline,
-    beast: wgpu::RenderPipeline,
+    /// One per rig.
+    creatures: Vec<wgpu::RenderPipeline>,
     sky: wgpu::RenderPipeline,
     /// Blends over the opaque scene, without writing depth.
     water: wgpu::RenderPipeline,
@@ -137,27 +133,29 @@ impl Uploader<'_> {
 /// far ones use the levels of the LOD mesh, and casters its shadow level. One buffer:
 /// `[near | far levels | shadow]`.
 struct CreatureBatch {
+    rig: usize,
     label: &'static str,
     mesh_near: usize,
     mesh_far: usize,
-    near: Vec<ZombieInstanceRaw>,
-    far: [Vec<ZombieInstanceRaw>; MAX_LODS],
-    shadow: Vec<ZombieInstanceRaw>,
+    near: Vec<CreatureInstance>,
+    far: [Vec<CreatureInstance>; MAX_LODS],
+    shadow: Vec<CreatureInstance>,
     buffer: wgpu::Buffer,
     capacity: usize,
 }
 
 impl CreatureBatch {
-    fn new(device: &wgpu::Device, label: &'static str, mesh_near: MeshId, mesh_far: MeshId) -> Self {
+    fn new(device: &wgpu::Device, creature: &Creature) -> Self {
         let cap = INITIAL_CREATURE_CAPACITY;
         Self {
-            label,
-            mesh_near: mesh_near as usize,
-            mesh_far: mesh_far as usize,
+            rig: creature.rig,
+            label: creature.label,
+            mesh_near: creature.near.0,
+            mesh_far: creature.far.0,
             near: Vec::with_capacity(cap),
             far: std::array::from_fn(|_| Vec::with_capacity(cap)),
             shadow: Vec::with_capacity(cap),
-            buffer: create_creature_buffer(device, label, cap),
+            buffer: create_creature_buffer(device, creature.label, cap),
             capacity: cap,
         }
     }
@@ -285,9 +283,8 @@ pub struct Renderer {
 
     // Pipelines
     shadow_pipeline: wgpu::RenderPipeline,
-    zombie_shadow_pipeline: wgpu::RenderPipeline,
-    xeno_shadow_pipeline: wgpu::RenderPipeline,
-    beast_shadow_pipeline: wgpu::RenderPipeline,
+    /// One per rig.
+    creature_shadow_pipelines: Vec<wgpu::RenderPipeline>,
     toaster: ScenePipelines,
     photoreal: ScenePipelines,
     bloom_bright_pipeline: wgpu::RenderPipeline,
@@ -314,15 +311,12 @@ pub struct Renderer {
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
 
-    // GPU-animated creatures
-    zombies: CreatureBatch,
-    xenos: CreatureBatch,
+    // GPU-animated creatures, in the order of `Content::creatures`
+    rigs: Vec<Rig>,
+    creatures: Vec<CreatureBatch>,
     characters: Option<Characters>,
     /// Console switch that forces the procedural soldiers.
     pub procedural_soldiers: bool,
-
-    /// Dinosaurs, squids and machines, one batch per species in `BEASTS` order.
-    beasts: [CreatureBatch; BEASTS.len()],
 
     // Dynamic 2D HUD batching
     hud_vertices: Vec<HudVertex>,
@@ -346,7 +340,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub async fn new(window: Option<Arc<Window>>, meshes: &[OptimizedMesh]) -> Self {
+    pub async fn new(window: Option<Arc<Window>>, content: &Content<'_>) -> Self {
+        let meshes = content.meshes;
         let win_size = window.as_ref().map_or_else(
             || crate::engine::arg_size().unwrap_or(winit::dpi::PhysicalSize::new(1280, 720)),
             |w| w.inner_size(),
@@ -630,8 +625,8 @@ impl Renderer {
         let hud_shader = shader("hud_shader", wgsl!("hud.wgsl"));
 
         let shader_dir = crate::engine::arg_value("--shader-dir");
-        let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, shader_dir.as_deref());
-        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, shader_dir.as_deref());
+        let toaster_shaders = scene_modules(&device, GraphicsMode::Toaster, content.rigs, shader_dir.as_deref());
+        let photoreal_shaders = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir.as_deref());
 
         let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow_pipeline_layout"),
@@ -647,10 +642,8 @@ impl Renderer {
         let shadow_pipe = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
             create_geometry_pipeline(&device, &shadow_pipeline_layout, module, instances, None)
         };
-        let shadow_pipeline = shadow_pipe(&toaster_shaders[0], InstanceRaw::desc());
-        let zombie_shadow_pipeline = shadow_pipe(&toaster_shaders[1], ZombieInstanceRaw::desc());
-        let xeno_shadow_pipeline = shadow_pipe(&toaster_shaders[2], ZombieInstanceRaw::desc());
-        let beast_shadow_pipeline = shadow_pipe(&toaster_shaders[3], ZombieInstanceRaw::desc());
+        let shadow_pipeline = shadow_pipe(&toaster_shaders.statics, InstanceRaw::desc());
+        let creature_shadow_pipelines = toaster_shaders.creatures.iter().map(|m| shadow_pipe(m, CreatureInstance::desc())).collect();
 
         let toaster = scene_pipelines(&device, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
         let photoreal = scene_pipelines(&device, &scene_pipeline_layout, &photoreal_shaders, &sky_shader, hdr_format);
@@ -717,12 +710,11 @@ impl Renderer {
         let arena = GeometryArena::new(&device, meshes, downlevel.contains(wgpu::DownlevelFlags::BASE_VERTEX));
 
         let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
-        let zombies = CreatureBatch::new(&device, "zombie_instances", MeshId::ZombieUnified, MeshId::ZombieLod);
-        let xenos = CreatureBatch::new(&device, "xeno_instances", MeshId::XenomorphUnified, MeshId::XenomorphLod);
-        let beasts = BEASTS.map(|m| CreatureBatch::new(&device, "beast_instances", m, m));
+        let creatures = content.creatures.iter().map(|c| CreatureBatch::new(&device, c)).collect();
         let characters = Characters::new(
             &device,
             &queue,
+            content.characters,
             &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
         );
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
@@ -760,9 +752,7 @@ impl Renderer {
             shadow_bind_group,
             scene_bind_group,
             shadow_pipeline,
-            zombie_shadow_pipeline,
-            xeno_shadow_pipeline,
-            beast_shadow_pipeline,
+            creature_shadow_pipelines,
             toaster,
             photoreal,
             bloom_bright_pipeline,
@@ -780,9 +770,8 @@ impl Renderer {
             shadow_batches: Vec::with_capacity(meshes.len()),
             instance_buffer,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
-            zombies,
-            xenos,
-            beasts,
+            rigs: content.rigs.to_vec(),
+            creatures,
             characters,
             procedural_soldiers: false,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
@@ -847,9 +836,7 @@ impl Renderer {
         for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters) {
             bucket.clear();
         }
-        self.zombies.clear();
-        self.xenos.clear();
-        self.beasts.iter_mut().for_each(CreatureBatch::clear);
+        self.creatures.iter_mut().for_each(CreatureBatch::clear);
         if let Some(c) = &mut self.characters {
             c.clear();
         }
@@ -960,7 +947,7 @@ impl Renderer {
     pub fn add_shader_variant(&mut self, dir: &str) {
         let sky = shaders::module(&self.device, "sky_variant", wgsl!(in Some(dir); "common.wgsl", "sky.wgsl"));
         let build = |mode, format| {
-            let modules = scene_modules(&self.device, mode, Some(dir));
+            let modules = scene_modules(&self.device, mode, &self.rigs, Some(dir));
             scene_pipelines(&self.device, &self.scene_layout, &modules, &sky, format)
         };
         let set = [build(GraphicsMode::Toaster, self.config.format), build(GraphicsMode::Photoreal, self.hdr_format)];
@@ -1071,16 +1058,16 @@ impl Renderer {
     }
 
     /// Joint offsets of a textured character, or `None` when the procedural soldier must be used.
-    pub fn character_frame(&self, id: CharacterId) -> Option<Frame> {
-        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.frame(id))
+    pub fn character_frame(&self, id: impl Into<CharacterIndex>) -> Option<Frame> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.frame(id.into().0))
     }
 
     /// Joints of the T-pose stored with a textured character.
-    pub fn character_bind_pose(&self, id: CharacterId) -> Option<[Mat4; BONES]> {
-        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.bind_pose(id))
+    pub fn character_bind_pose(&self, id: impl Into<CharacterIndex>) -> Option<[Mat4; BONES]> {
+        self.characters.as_ref().filter(|_| !self.procedural_soldiers).map(|c| c.bind_pose(id.into().0))
     }
 
-    pub fn submit_character(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+    pub fn submit_character(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
         let visible = radius <= 0.0 || self.frustum.contains_sphere(center, radius);
         if !visible {
             self.culled_count += 1;
@@ -1089,27 +1076,23 @@ impl Renderer {
         let distance = center.distance(self.camera_pos);
         let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
         if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
-            c.push(id, bones, tint, visible.then_some(lod), shadow, false);
+            c.push(id.into().0, bones, tint, visible.then_some(lod), shadow, false);
         }
     }
 
     /// First-person arms: only the arm triangles, never culled, without a shadow.
-    pub fn submit_character_arms(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4]) {
+    pub fn submit_character_arms(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4]) {
         if let Some(c) = &mut self.characters {
-            c.push(id, bones, tint, Some(0), false, true);
+            c.push(id.into().0, bones, tint, Some(0), false, true);
         }
     }
 
-    pub fn submit_zombie(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
-        let mesh = self.zombies.mesh_far;
+    /// Queues a GPU-animated creature.
+    pub fn submit_creature(&mut self, id: impl Into<CreatureIndex>, inst: CreatureInstance, center: Vec3, radius: f32) {
+        let id = id.into().0;
+        let mesh = self.creatures[id].mesh_far;
         let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
-        push_creature(&mut self.zombies, inst, visible, level, shadow);
-    }
-
-    pub fn submit_xenomorph(&mut self, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
-        let mesh = self.xenos.mesh_far;
-        let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
-        push_creature(&mut self.xenos, inst, visible, level, shadow);
+        push_creature(&mut self.creatures[id], inst, visible, level, shadow);
     }
 
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
@@ -1127,16 +1110,6 @@ impl Renderer {
         });
         let shadow = in_shadow_box(self.shadow_center, center, radius) && self.shadow_reaches_view(center, radius);
         (visible, level, shadow)
-    }
-
-    /// Queues a GPU-animated beast rig (one of `BEASTS`).
-    pub fn submit_beast(&mut self, mesh: MeshId, inst: ZombieInstanceRaw, center: Vec3, radius: f32) {
-        let Some(k) = BEASTS.iter().position(|&m| m == mesh) else {
-            debug_assert!(false, "not a beast mesh: {mesh:?}");
-            return;
-        };
-        let (visible, level, shadow) = self.classify_creature(mesh as usize, inst.pos_scale[3], center, radius);
-        push_creature(&mut self.beasts[k], inst, visible, level, shadow);
     }
 
     /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
@@ -1262,17 +1235,13 @@ impl Renderer {
         uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
         uploader.write(&self.hud_buffer, self.hud_vertices.len(), [self.hud_vertices.as_slice()]);
-        self.zombies.upload(&mut uploader);
-        self.xenos.upload(&mut uploader);
-        self.beasts.iter_mut().for_each(|b| b.upload(&mut uploader));
+        self.creatures.iter_mut().for_each(|b| b.upload(&mut uploader));
         self.belt.finish();
         if let Some(c) = &mut self.characters {
             c.upload(&self.device, &self.queue);
         }
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
-        let zombie_main_count = self.zombies.visible();
-        let xeno_main_count = self.xenos.visible();
-        let beast_main_count: u32 = self.beasts.iter().map(CreatureBatch::visible).sum();
+        let creature_count: u32 = self.creatures.iter().map(CreatureBatch::visible).sum();
 
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
@@ -1308,16 +1277,14 @@ impl Renderer {
                     }
                     None => statics,
                 };
-                for beast in &self.beasts {
-                    let (calls, tris) = beast.draw_shadow(&mut pass, &self.arena, &self.beast_shadow_pipeline);
+                for batch in &self.creatures {
+                    let (calls, tris) = batch.draw_shadow(&mut pass, &self.arena, &self.creature_shadow_pipelines[batch.rig]);
                     draw_calls += calls;
                     triangles += tris;
                 }
                 for (calls, tris) in [
                     self.draw_casters(&mut pass, statics),
                     self.draw_casters(&mut pass, dynamic),
-                    self.zombies.draw_shadow(&mut pass, &self.arena, &self.zombie_shadow_pipeline),
-                    self.xenos.draw_shadow(&mut pass, &self.arena, &self.xeno_shadow_pipeline),
                     // Last: characters bind their own vertex and index buffers.
                     self.characters.as_ref().map_or((0, 0), |c| c.draw_shadow(&mut pass)),
                 ] {
@@ -1377,16 +1344,8 @@ impl Renderer {
                 triangles += tris;
             }
             self.arena.bind(&mut main_pass);
-            for beast in self.beasts.iter().filter(|_| !skips(4)) {
-                let (calls, tris) = beast.draw(&mut main_pass, &self.arena, &pipes.beast);
-                draw_calls += calls;
-                triangles += tris;
-            }
-            for (batch, pipe) in [(&self.zombies, &pipes.zombie), (&self.xenos, &pipes.xeno)] {
-                if skips(4) {
-                    break;
-                }
-                let (calls, tris) = batch.draw(&mut main_pass, &self.arena, pipe);
+            for batch in self.creatures.iter().filter(|_| !skips(4)) {
+                let (calls, tris) = batch.draw(&mut main_pass, &self.arena, &pipes.creatures[batch.rig]);
                 draw_calls += calls;
                 triangles += tris;
             }
@@ -1575,7 +1534,7 @@ impl Renderer {
 
         RenderStats {
             draw_calls,
-            total_instances: main_instances + zombie_main_count + xeno_main_count + beast_main_count + character_count,
+            total_instances: main_instances + creature_count + character_count,
             culled_instances: self.culled_count,
             triangles,
         }
@@ -2031,30 +1990,26 @@ fn run_fullscreen_pass<'e>(
     pass
 }
 
-/// Static, zombie, xenomorph and beast modules of one graphics mode.
-fn scene_modules(device: &wgpu::Device, mode: GraphicsMode, dir: Option<&str>) -> [wgpu::ShaderModule; 4] {
-    macro_rules! modules {
-        ($fs:literal) => {
-            [
-                wgsl!(in dir; "common.wgsl", "vs_static.wgsl", $fs),
-                wgsl!(in dir; "common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", $fs),
-                wgsl!(in dir; "common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", $fs),
-                wgsl!(in dir; "common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", $fs),
-            ]
-        };
-    }
-    let sources = match mode {
-        GraphicsMode::Toaster => modules!("fs_toaster.wgsl"),
-        GraphicsMode::Photoreal => modules!("fs_photoreal.wgsl"),
-    };
+struct SceneModules {
+    statics: wgpu::ShaderModule,
+    /// One per rig.
+    creatures: Vec<wgpu::ShaderModule>,
+}
+
+/// Modules of one graphics mode.
+fn scene_modules(device: &wgpu::Device, mode: GraphicsMode, rigs: &[Rig], dir: Option<&str>) -> SceneModules {
     let label = dir.unwrap_or("scene_shader");
-    sources.map(|src| shaders::module(device, label, src))
+    let statics = shaders::assemble_from(dir, &[shader_file!("common.wgsl"), shader_file!("vs_static.wgsl"), fragment_stage(mode)]);
+    SceneModules {
+        statics: shaders::module(device, label, statics),
+        creatures: rigs.iter().map(|r| shaders::module(device, label, r.module(mode, dir))).collect(),
+    }
 }
 
 fn scene_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
-    modules: &[wgpu::ShaderModule; 4],
+    modules: &SceneModules,
     sky: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
 ) -> ScenePipelines {
@@ -2062,12 +2017,10 @@ fn scene_pipelines(
         create_geometry_pipeline(device, layout, module, instances, Some(format))
     };
     ScenePipelines {
-        statics: geo(&modules[0], InstanceRaw::desc()),
-        zombie: geo(&modules[1], ZombieInstanceRaw::desc()),
-        xeno: geo(&modules[2], ZombieInstanceRaw::desc()),
-        beast: geo(&modules[3], ZombieInstanceRaw::desc()),
+        statics: geo(&modules.statics, InstanceRaw::desc()),
+        creatures: modules.creatures.iter().map(|m| geo(m, CreatureInstance::desc())).collect(),
         sky: create_sky_pipeline(device, layout, sky, format),
-        water: geometry_pipeline(device, layout, &modules[0], InstanceRaw::desc(), Some(format), true),
+        water: geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), true),
     }
 }
 
@@ -2083,14 +2036,14 @@ fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffe
 fn create_creature_buffer(device: &wgpu::Device, label: &str, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        size: (capacity * std::mem::size_of::<ZombieInstanceRaw>()) as wgpu::BufferAddress,
+        size: (capacity * std::mem::size_of::<CreatureInstance>()) as wgpu::BufferAddress,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
 }
 
 #[inline]
-fn push_creature(batch: &mut CreatureBatch, inst: ZombieInstanceRaw, visible: bool, level: Option<usize>, shadow: bool) {
+fn push_creature(batch: &mut CreatureBatch, inst: CreatureInstance, visible: bool, level: Option<usize>, shadow: bool) {
     if visible {
         match level {
             Some(level) => batch.far[level].push(inst),
@@ -2278,8 +2231,7 @@ fn configure_target(
 
 #[cfg(test)]
 mod shader_tests {
-    use wgpu::naga;
-
+    use crate::engine::shaders;
     use crate::wgsl;
 
     #[test]
@@ -2292,23 +2244,14 @@ mod shader_tests {
     fn scene_shaders_validate() {
         let modules = [
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),
-            wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
-            wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
-            wgsl!("common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
-            wgsl!("common.wgsl", "anim_zombie.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
-            wgsl!("common.wgsl", "anim_xeno.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
-            wgsl!("common.wgsl", "anim_beast.wgsl", "creature_vs.wgsl", "fs_photoreal.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
             wgsl!("shadow_restore.wgsl"),
         ];
         for source in &modules {
-            let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
-            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-                .validate(&module)
-                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            shaders::validate(source).unwrap_or_else(|e| panic!("{e}"));
         }
     }
 }

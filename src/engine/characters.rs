@@ -19,9 +19,9 @@ const LODS: usize = 3;
 const VERTEX_SIZE: usize = 28;
 const HEADER: usize = 12 + LODS * 12 + 24 + BONES * 64;
 const LAYERS: u32 = 2;
-const MODELS: usize = 5;
 /// Dynamic uniform stride: 13 matrices and a tint, rounded up to the 256-byte alignment.
 const STRIDE: usize = 1024;
+const MAX_TRIANGLES: u32 = 30_000;
 const INITIAL_CAPACITY: usize = 16;
 
 /// Index of each engine bone in the palette. `*Hinge` shares the forearm axis but keeps the
@@ -44,23 +44,12 @@ pub enum Bone {
     ShinR,
 }
 
-#[repr(usize)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum CharacterId {
-    Officer,
-    Marine,
-    ScientistM,
-    ScientistF,
-    Worker,
+/// One converted character: its `.chr` and `.tex` files.
+#[derive(Copy, Clone)]
+pub struct CharacterFiles {
+    pub mesh: &'static [u8],
+    pub textures: &'static [u8],
 }
-
-const FILES: [(&[u8], &[u8]); MODELS] = [
-    (include_bytes!("../../assets/characters/officer.chr"), include_bytes!("../../assets/characters/officer.tex")),
-    (include_bytes!("../../assets/characters/marine.chr"), include_bytes!("../../assets/characters/marine.tex")),
-    (include_bytes!("../../assets/characters/scientist_m.chr"), include_bytes!("../../assets/characters/scientist_m.tex")),
-    (include_bytes!("../../assets/characters/scientist_f.chr"), include_bytes!("../../assets/characters/scientist_f.tex")),
-    (include_bytes!("../../assets/characters/worker.chr"), include_bytes!("../../assets/characters/worker.tex")),
-];
 
 /// Joint offsets from the hip center, which differ from the procedural soldier.
 #[derive(Copy, Clone, Debug)]
@@ -70,21 +59,55 @@ pub struct Frame {
 }
 
 #[derive(Copy, Clone, Debug)]
-struct Lod {
+pub struct Lod {
     first: u32,
     count: u32,
     arms: u32,
 }
 
-struct Parsed<'a> {
-    frame: Frame,
-    inverse_bind: [Mat4; BONES],
+/// Contents of a `.chr` file.
+pub struct CharacterMesh<'a> {
+    pub frame: Frame,
+    /// In `Bone` order.
+    pub inverse_bind: [Mat4; BONES],
     lods: [Lod; LODS],
     vertices: &'a [u8],
     indices: &'a [u8],
 }
 
-fn parse(data: &[u8]) -> Option<Parsed<'_>> {
+impl CharacterMesh<'_> {
+    pub fn positions(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let float = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        self.vertices.chunks_exact(VERTEX_SIZE).map(move |v| Vec3::new(float(v), float(&v[4..]), float(&v[8..])))
+    }
+}
+
+impl CharacterFiles {
+    /// `None` when the mesh file is malformed.
+    pub fn parse(&self) -> Option<CharacterMesh<'static>> {
+        parse(self.mesh)
+    }
+
+    /// Checks sizes, index ranges and skin weights, which the GPU would not report.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let check = |ok: bool, error| if ok { Ok(()) } else { Err(error) };
+        let p = self.parse().ok_or("malformed .chr")?;
+        check(self.textures.len() == tex_bytes(color_size(self.textures)), "unexpected .tex size")?;
+        let verts = p.vertices.len() / VERTEX_SIZE;
+        check(p.indices.chunks_exact(2).all(|i| (u16::from_le_bytes([i[0], i[1]]) as usize) < verts), "index out of range")?;
+        check(p.lods.iter().map(|l| l.count as usize).sum::<usize>() == p.indices.len() / 2, "levels do not cover the indices")?;
+        check(p.lods.iter().all(|l| l.arms > 0 && l.arms < l.count), "bad arm range")?;
+        check(p.lods[0].count / 3 <= MAX_TRIANGLES, "too many triangles")?;
+        check(
+            p.vertices.chunks_exact(VERTEX_SIZE).all(|v| {
+                v[20..24].iter().all(|&b| (b as usize) < BONES) && v[24..28].iter().map(|&w| w as u32).sum::<u32>() == 255
+            }),
+            "bad skin weights",
+        )
+    }
+}
+
+fn parse(data: &[u8]) -> Option<CharacterMesh<'_>> {
     if data.get(..4)? != b"WCH1" || data.len() < HEADER {
         return None;
     }
@@ -96,7 +119,7 @@ fn parse(data: &[u8]) -> Option<Parsed<'_>> {
     }
     let vec = |i: usize| Vec3::new(float(i), float(i + 1), float(i + 2));
     let at = 2 + LODS * 3;
-    Some(Parsed {
+    Some(CharacterMesh {
         frame: Frame { shoulder: vec(at), neck: vec(at + 3) },
         inverse_bind: std::array::from_fn(|b| Mat4::from_cols_array(&std::array::from_fn(|k| float(at + 6 + b * 16 + k)))),
         lods: std::array::from_fn(|l| Lod { first: word(2 + l * 3), count: word(3 + l * 3), arms: word(4 + l * 3) }),
@@ -116,19 +139,19 @@ struct Model {
 }
 
 struct Draw {
-    id: CharacterId,
+    id: usize,
     /// `None` when only the shadow is needed.
     range: Option<std::ops::Range<u32>>,
     shadow: bool,
 }
 
 pub struct Characters {
-    models: [Model; MODELS],
+    models: Vec<Model>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     capacity: usize,
-    groups: [wgpu::BindGroup; MODELS],
+    groups: Vec<wgpu::BindGroup>,
     shadow: wgpu::RenderPipeline,
     toaster: wgpu::RenderPipeline,
     photoreal: wgpu::RenderPipeline,
@@ -165,7 +188,7 @@ fn color_size(tex: &[u8]) -> u32 {
 }
 
 impl Characters {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, t: &Targets) -> Option<Self> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, files: &[CharacterFiles], t: &Targets) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return None;
         }
@@ -188,8 +211,9 @@ impl Characters {
                 )
                 .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
         };
-        let models = FILES.map(|(mesh, tex)| {
-            let p = parse(mesh).expect("embedded character is valid");
+        let models: Vec<Model> = files.iter().map(|f| {
+            let tex = f.textures;
+            let p = f.parse().expect("character file is valid");
             let size = color_size(tex);
             let (color, detail) = tex.split_at(layer_bytes(size, 8) * LAYERS as usize);
             let buffer = |contents, usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("character_mesh"), contents, usage });
@@ -202,7 +226,7 @@ impl Characters {
                 color: texture(size, wgpu::TextureFormat::Bc1RgbaUnormSrgb, color),
                 detail: texture(size / 2, wgpu::TextureFormat::Bc3RgbaUnorm, detail),
             }
-        });
+        }).collect();
 
         let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -290,12 +314,12 @@ impl Characters {
         Some(Self { models, layout, sampler, uniforms, capacity: INITIAL_CAPACITY, groups, shadow, toaster, photoreal, staging, draws: Vec::with_capacity(INITIAL_CAPACITY) })
     }
 
-    pub fn frame(&self, id: CharacterId) -> Frame {
-        self.models[id as usize].frame
+    pub fn frame(&self, id: usize) -> Frame {
+        self.models[id].frame
     }
 
-    pub fn bind_pose(&self, id: CharacterId) -> [Mat4; BONES] {
-        self.models[id as usize].inverse_bind.map(|m| m.inverse())
+    pub fn bind_pose(&self, id: usize) -> [Mat4; BONES] {
+        self.models[id].inverse_bind.map(|m| m.inverse())
     }
 
     pub fn clear(&mut self) {
@@ -304,8 +328,8 @@ impl Characters {
     }
 
     /// `bones` are the posed matrices in `Bone` order. `lod` is `None` outside the frustum.
-    pub fn push(&mut self, id: CharacterId, bones: &[Mat4; BONES], tint: [f32; 4], lod: Option<usize>, shadow: bool, arms_only: bool) {
-        let model = &self.models[id as usize];
+    pub fn push(&mut self, id: usize, bones: &[Mat4; BONES], tint: [f32; 4], lod: Option<usize>, shadow: bool, arms_only: bool) {
+        let model = &self.models[id];
         for (bone, inverse) in bones.iter().zip(&model.inverse_bind) {
             self.staging.extend_from_slice(bytemuck::bytes_of(&(*bone * *inverse).to_cols_array()));
         }
@@ -346,7 +370,7 @@ impl Characters {
 
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) -> (u32, u32) {
         self.draw_ranges(pass, &self.shadow, |d| {
-            let l = self.models[d.id as usize].lods[LODS - 1];
+            let l = self.models[d.id].lods[LODS - 1];
             d.shadow.then_some(l.first..l.first + l.count)
         })
     }
@@ -358,8 +382,8 @@ impl Characters {
             if calls == 0 {
                 pass.set_pipeline(pipeline);
             }
-            let model = &self.models[d.id as usize];
-            pass.set_bind_group(1, &self.groups[d.id as usize], &[(slot * STRIDE) as u32]);
+            let model = &self.models[d.id];
+            pass.set_bind_group(1, &self.groups[d.id], &[(slot * STRIDE) as u32]);
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint16);
             calls += 1;
@@ -379,8 +403,8 @@ fn uniform_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     })
 }
 
-fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[Model; MODELS], sampler: &wgpu::Sampler, uniforms: &wgpu::Buffer) -> [wgpu::BindGroup; MODELS] {
-    std::array::from_fn(|i| {
+fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[Model], sampler: &wgpu::Sampler, uniforms: &wgpu::Buffer) -> Vec<wgpu::BindGroup> {
+    models.iter().map(|model| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("character_bind_group"),
             layout,
@@ -389,57 +413,18 @@ fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[
                     binding: 0,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: uniforms, offset: 0, size: std::num::NonZeroU64::new((BONES * 64 + 16) as u64) }),
                 },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&models[i].color) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&models[i].detail) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&model.color) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&model.detail) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         })
-    })
+    }).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::engine::mesh::soldier::{BOOT, FOREARM, PALM, SHIN, THIGH, UPPER_ARM};
-
     #[test]
-    fn embedded_characters_are_complete() {
-        for (mesh, tex) in FILES {
-            let p = parse(mesh).unwrap();
-            assert_eq!(tex.len(), tex_bytes(color_size(tex)));
-            let verts = p.vertices.len() / VERTEX_SIZE;
-            assert!(p.indices.chunks_exact(2).all(|i| (u16::from_le_bytes([i[0], i[1]]) as usize) < verts));
-            assert_eq!(p.lods.iter().map(|l| l.count as usize).sum::<usize>(), p.indices.len() / 2);
-            assert!(p.lods.iter().all(|l| l.arms > 0 && l.arms < l.count));
-            assert!(p.lods[0].count / 3 <= 30_000);
-            for v in p.vertices.chunks_exact(VERTEX_SIZE) {
-                assert!(v[20..24].iter().all(|&b| (b as usize) < BONES));
-                assert_eq!(v[24..28].iter().map(|&w| w as u32).sum::<u32>(), 255);
-            }
-        }
-        assert!(parse(b"nope").is_none());
-    }
-
-    /// The bind pose stands on the ground, and its joints match the skeleton that poses it.
-    #[test]
-    fn bind_pose_matches_the_shared_skeleton() {
-        for (mesh, _) in FILES {
-            let p = parse(mesh).unwrap();
-            let joint = |b: Bone| p.inverse_bind[b as usize].inverse().transform_point3(Vec3::ZERO);
-            let hips = Vec3::Y * (THIGH + SHIN + BOOT);
-            assert!(joint(Bone::Body).distance(hips) < 1e-4);
-            assert!(joint(Bone::UpperArmL).distance(hips + p.frame.shoulder) < 1e-4);
-            assert!((joint(Bone::ForearmL).distance(joint(Bone::UpperArmL)) - UPPER_ARM).abs() < 1e-4);
-            assert!((joint(Bone::ShinR).distance(joint(Bone::ThighR)) - THIGH).abs() < 1e-4);
-            let position = |v: &[u8]| Vec3::from_array(std::array::from_fn(|k| f32::from_le_bytes(v[k * 4..k * 4 + 4].try_into().unwrap())));
-            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-            for v in p.vertices.chunks_exact(VERTEX_SIZE).map(position) {
-                (lo, hi) = (lo.min(v), hi.max(v));
-            }
-            assert!(lo.y.abs() < 0.03, "soles at {}", lo.y);
-            // Closed hands end a little past the palm contact.
-            let palm = p.frame.shoulder.x + UPPER_ARM + FOREARM + PALM;
-            assert!(hi.x > palm && hi.x < palm + 0.11 && (hi.x + lo.x).abs() < 0.08, "{lo} {hi}");
-        }
+    fn malformed_files_are_rejected() {
+        assert!(super::parse(b"nope").is_none());
     }
 }

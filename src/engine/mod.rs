@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod camera;
 pub mod characters;
+pub mod content;
 pub mod font;
 pub mod frame_clock;
 pub mod geometry;
@@ -25,7 +26,7 @@ pub use renderer::Renderer;
 pub use spatial::SpatialGrid;
 pub use types::{
     GraphicsMode, HudVertex, InstanceRaw, MeshData, MeshId, RenderStats, SceneUniform, TimeOfDay,
-    Vertex, ZombieInstanceRaw,
+    Vertex, CreatureInstance,
 };
 
 /// Value following `name` on the command line.
