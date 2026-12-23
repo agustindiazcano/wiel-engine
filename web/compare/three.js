@@ -8,7 +8,7 @@ import {
   length, log2, max, min, mix, normalize, positionGeometry, normalGeometry, pow, reflect, renderGroup, round, screenUV, select, sin, smoothstep, sqrt, sRGBTransferOETF, step, texture, uniform,
   uniformArray, varying, vec2, vec3, vec4, positionLocal,
 } from 'three/tsl';
-import { LOOK, MAX, ORBS, ORB_COLORS, BOX, HALF, boxMesh, ballMesh, seaMesh, seabedMesh, toLinear, asIs } from './scene.js';
+import { LOOK, MAX, ORBS, ORB_COLORS, BOX, HALF, boxMesh, cubeMesh, ballMesh, seaMesh, seabedMesh, toLinear, asIs } from './scene.js';
 
 const SHADOW = 1024, REACH = 42, WOOD = 0, PAINT = 1, SAND = 2, ROCK = 3, RIPPLE = 4;
 const LAYERS = ['wood', 'paint', 'terrain', 'rock', 'ripple'];
@@ -337,9 +337,12 @@ export async function open(canvas, pixels) {
   const scene = new THREE.Scene(), shadowScene = new THREE.Scene();
   scene.matrixWorldAutoUpdate = shadowScene.matrixWorldAutoUpdate = false;
   const wood = solid(WOOD, 0.85, 0, 0.04), paint = solid(PAINT, 0.55, 0.10, 0.05);
-  const levels = [ballMesh(HALF, 24, 16), ballMesh(HALF, 14, 9), ballMesh(HALF, 9, 6)];
-  const boxes = crowd(scene, boxMesh(), wood, 0, MAX), balls = levels.map((l) => crowd(scene, l, paint, 0, MAX));
-  const boxShadows = crowd(shadowScene, boxMesh(HALF, 0.07), caster, 0, MAX), ballShadows = crowd(shadowScene, levels[1], caster, 0, MAX);
+  // Levels of detail made by hand. Each one starts where it is off by less than a pixel and a half, the
+  // tolerance of wiel3d; the casters may be off by 8 cm, about a texel of the shadow map, as they are there.
+  const levels = [ballMesh(HALF, 24, 16), ballMesh(HALF, 14, 9), ballMesh(HALF, 9, 6), ballMesh(HALF, 6, 4)];
+  const offBy = [0, ...[14, 9, 6].map((around) => HALF * (1 - Math.cos(Math.PI / around)))], CUBE = 0.07 * (Math.sqrt(3) - 1);
+  const boxes = [boxMesh(), cubeMesh()].map((l) => crowd(scene, l, wood, 0, MAX)), balls = levels.map((l) => crowd(scene, l, paint, 0, MAX));
+  const boxShadows = crowd(shadowScene, cubeMesh(), caster, 0, MAX), ballShadows = crowd(shadowScene, levels[2], caster, 0, MAX);
   const orbs = crowd(scene, ballMesh(0.45, 24, 16), glowing, 0, ORBS);
   const bedMesh = still(scene, geometry(seabedMesh()), bed, 1);
   still(scene, geometry({ positions: [-1, -1, 0, 3, -1, 0, -1, 3, 0] }), dome, 2);
@@ -387,8 +390,11 @@ export async function open(canvas, pixels) {
       shadowCamera.position.copy(anchor).addScaledVector(sunDir, 65); shadowCamera.lookAt(anchor); shadowCamera.updateMatrixWorld(true);
       lightMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
 
-      boxes.n = boxShadows.n = ballShadows.n = 0;
-      for (const b of balls) b.n = 0;
+      boxShadows.n = ballShadows.n = 0;
+      for (const b of [...boxes, ...balls]) b.n = 0;
+      const pixels = canvas.clientHeight / 2 / Math.tan((LOOK.fov * Math.PI) / 360) / 1.5;
+      const from = (error) => (error * pixels + HALF) ** 2;
+      const [, near, middle, far] = offBy.map(from), plain = from(CUBE);
       const put = (to, p, q) => {
         const d = to.data, o = to.n++ * STRIDE;
         d[o] = pos[p]; d[o + 1] = pos[p + 1]; d[o + 2] = pos[p + 2];
@@ -410,13 +416,13 @@ export async function open(canvas, pixels) {
         let seen = true;
         for (let k = 0; k < 24; k += 4) if (planes[k] * x + planes[k + 1] * y + planes[k + 2] * z + planes[k + 3] < -r) { seen = false; break; }
         if (seen) {
-          if (box) put(boxes, p, q);
-          else { const d2 = (x - ex) ** 2 + (y - ey) ** 2 + (z - ez) ** 2; put(balls[d2 < 150 ? 0 : d2 < 1100 ? 1 : 2], p, q); }
+          const d2 = (x - ex) ** 2 + (y - ey) ** 2 + (z - ez) ** 2;
+          put(box ? boxes[d2 < plain ? 0 : 1] : balls[d2 < near ? 0 : d2 < middle ? 1 : d2 < far ? 2 : 3], p, q);
         }
         if (Math.abs(x - anchor.x) < REACH + r && Math.abs(z - anchor.z) < REACH + r) put(box ? boxShadows : ballShadows, p, q);
       }
-      boxes.flush(); boxShadows.flush(); ballShadows.flush();
-      for (const b of balls) b.flush();
+      boxShadows.flush(); ballShadows.flush();
+      for (const b of [...boxes, ...balls]) b.flush();
       for (let i = 0; i < ORBS; i++) for (const o of [orbs, halos]) for (let k = 0; k < 3; k++) o.data[i * STRIDE + k] = world.orbs[i * 3 + k];
       orbs.flush(); halos.flush();
       for (let i = 0; i < ORBS; i++) lamps.array[i].set(world.orbs[i * 3], world.orbs[i * 3 + 1], world.orbs[i * 3 + 2], LOOK.light.radius);

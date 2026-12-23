@@ -48,6 +48,9 @@ const CELLS: [f32; 8] = [0.02, 0.035, 0.05, 0.08, 0.12, 0.18, 0.26, 0.36];
 const GRASS_LEVELS: [(usize, f32); 2] = [(2, 0.05), (4, 0.12)];
 /// Indices of one double-sided blade.
 const BLADE: usize = 6;
+/// Meshes with more indices build each level from the previous one in the browser, where they load
+/// while a page waits.
+const CHAINED_INDICES: usize = 15_000;
 /// Levels below this index count are not worth a draw.
 const MIN_INDICES: usize = 36;
 
@@ -340,8 +343,9 @@ impl<'a> Ctx<'a> {
             let (prev, prev_error) = levels.last().expect("level 0");
             let limit = (prev.len() as f32 * MIN_SHRINK) as usize;
             let target = (goal.min(prev.len() as f32 * LEVEL_RATIO) as usize / 3 * 3).max(MIN_INDICES);
-            let Some((level, error)) = self.reduce(base, target, limit, thin) else { break };
-            let error = error.max(*prev_error);
+            let (from, spent) = if cfg!(target_arch = "wasm32") && prev.len() > CHAINED_INDICES { (prev.as_slice(), *prev_error) } else { (base, 0.0) };
+            let Some((level, error)) = self.reduce(from, target, limit, thin) else { break };
+            let error = (error + spent).max(*prev_error);
             levels.push((level, error));
         }
         levels
@@ -474,5 +478,90 @@ mod tests {
         let m = optimize(hills, MeshTraits { kind: MeshKind::Terrain, casts_shadow: false, ..Default::default() });
         check(&m);
         assert_eq!(m.chunks.len(), CHUNKS * CHUNKS);
+    }
+
+    /// Largest distance from the vertices of the full mesh to the surface of a level.
+    fn deviation(vertices: &[Vertex], full: &[u32], level: &[u32]) -> f32 {
+        let pos = |i: u32| Vec3::from_array(vertices[i as usize].position);
+        let to_triangle = |p: Vec3, a: Vec3, b: Vec3, c: Vec3| {
+            let on_edge = |a: Vec3, b: Vec3| p.distance(a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared().max(1e-20)).clamp(0.0, 1.0));
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            let inside = [(a, b), (b, c), (c, a)].iter().all(|&(a, b)| (b - a).cross(p - a).dot(n) >= 0.0);
+            if inside && n != Vec3::ZERO { (p - a).dot(n).abs() } else { on_edge(a, b).min(on_edge(b, c)).min(on_edge(c, a)) }
+        };
+        let used: HashSet<u32> = full.iter().copied().collect();
+        used.iter()
+            .map(|&i| level.chunks_exact(3).map(|t| to_triangle(pos(i), pos(t[0]), pos(t[1]), pos(t[2]))).fold(f32::MAX, f32::min))
+            .fold(0.0, f32::max)
+    }
+
+    /// The Rust simplifier of the browser builds stays close to the C++ one.
+    #[test]
+    fn web_simplifier_keeps_up_with_meshopt() {
+        use crate::mesh::simplify_web as web;
+        let mut shapes: Vec<(&str, MeshData)> = Vec::new();
+        let mut add = |name, make: &dyn Fn(&mut MeshBuilder)| {
+            let mut b = MeshBuilder::new(crate::types::MAT_PAINT);
+            make(&mut b);
+            shapes.push((name, b.finish()));
+        };
+        add("ball", &|b| b.blob(Vec3::ZERO, Vec3::splat(1.0), 2.0, glam::Quat::IDENTITY, 24, [0.5; 3]));
+        add("crate and ball", &|b| {
+            b.rbox(v3(0.0, 1.0, 0.0), v3(2.0, 2.0, 2.0), 0.1, [0.5; 3]);
+            b.blob(v3(0.0, 2.5, 0.0), v3(0.8, 0.8, 0.8), 1.0, glam::Quat::IDENTITY, 24, [0.5; 3]);
+        });
+        add("cylinder", &|b| b.cyl(v3(0.0, -2.0, 0.0), v3(0.0, 2.0, 0.0), 1.0, 0.7, 32, [0.5; 3]));
+        for (name, m) in &shapes {
+            let base: Vec<u32> = m.indices.iter().map(|&i| i as u32).collect();
+            let ctx = Ctx::new(&m.vertices);
+            let bytes: &[u8] = bytemuck::cast_slice(&m.vertices);
+            let adapter = web::VertexDataAdapter::new(bytes, std::mem::size_of::<Vertex>(), 0).unwrap();
+            let (n, c) = ctx.weights;
+            let max_error = ctx.extent(&base) * MAX_REL_ERROR;
+            for ratio in [0.45f32, 0.2, 0.09] {
+                let target = (base.len() as f32 * ratio) as usize / 3 * 3;
+                let options = SimplifyOptions::ErrorAbsolute | SimplifyOptions::Prune | SimplifyOptions::Permissive;
+                let (cpp, cpp_error) = ctx.quadric(&base, target, max_error, ctx.weights, options);
+                let mut error = 0.0;
+                let options = web::SimplifyOptions::Prune | web::SimplifyOptions::Permissive;
+                let out = web::simplify_with_attributes_and_locks(&base, &adapter, &ctx.attributes, &[n, n, n, c, c, c], 24, &[], target, max_error, options, Some(&mut error));
+                assert!(out.len() as f32 <= cpp.len() as f32 * 1.2, "{name} at {target}: {} indices, meshopt {}", out.len(), cpp.len());
+                assert!(error <= cpp_error * 1.25 + 1e-3, "{name} at {target}: error {error}, meshopt {cpp_error}");
+                let (real, cpp_real) = (deviation(&m.vertices, &base, &out), deviation(&m.vertices, &base, &cpp));
+                assert!(real <= cpp_real * 1.25 + 1e-3, "{name} at {target}: {real} m off, meshopt {cpp_real}");
+            }
+        }
+    }
+
+    #[test]
+    fn web_simplifier_respects_borders_and_materials() {
+        use crate::mesh::simplify_web as web;
+        const N: u32 = 16;
+        let at = |i: u32, j: u32| [i as f32, ((i * j) as f32 * 0.1).sin() * 0.05, j as f32];
+        let mut m = MeshData { vertices: Vec::new(), indices: Vec::new() };
+        // Two materials that meet along a diagonal staircase.
+        for (i, j) in (0..N).flat_map(|i| (0..N).map(move |j| (i, j))) {
+            let mat = if i < j { crate::types::MAT_WOOD } else { crate::types::MAT_ROCK };
+            let first = m.vertices.len() as u16;
+            m.vertices.extend([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)].map(|p| Vertex::pack_full(p, [0.0, 1.0, 0.0], [0.5; 3], 0, mat)));
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+        }
+        let base: Vec<u32> = m.indices.iter().map(|&i| i as u32).collect();
+        let locks: Vec<web::SimplifyVertex> =
+            Ctx::new(&m.vertices).locks.iter().map(|l| if matches!(l, &SimplifyVertex::Protect) { web::SimplifyVertex::Protect } else { web::SimplifyVertex::None }).collect();
+        let adapter = web::VertexDataAdapter::new(bytemuck::cast_slice(&m.vertices), std::mem::size_of::<Vertex>(), 0).unwrap();
+        let options = web::SimplifyOptions::LockBorder | web::SimplifyOptions::Permissive;
+        let out = web::simplify_with_attributes_and_locks(&base, &adapter, &[], &[], 0, &locks, 0, 1.0, options, None);
+        assert!(!out.is_empty() && out.len() < base.len() / 2, "{} of {}", out.len(), base.len());
+        let mut covered = [0.0f32; 2];
+        for t in out.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+            assert!(v.iter().all(|x| x.color[3] == v[0].color[3]), "a face mixes materials");
+            let p = v.map(|x| Vec3::from_array(x.position));
+            covered[(v[0].color[3] == crate::types::MAT_ROCK) as usize] += (p[1] - p[0]).cross(p[2] - p[0]).y * 0.5;
+        }
+        assert!((covered[0] + covered[1] - (N * N) as f32).abs() < 1e-2, "the outline moved: {covered:?}");
+        let corners: HashSet<[u32; 3]> = out.iter().map(|&i| position_key(&m.vertices[i as usize])).collect();
+        assert!((0..=N).all(|k| corners.contains(&at(0, k).map(f32::to_bits)) && corners.contains(&at(k, N).map(f32::to_bits))));
     }
 }

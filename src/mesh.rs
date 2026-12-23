@@ -7,7 +7,8 @@ pub mod gltf;
 pub mod grid;
 pub mod optimize;
 pub mod plate;
-#[cfg(target_arch = "wasm32")]
+// Also built for tests, which compare it with `meshopt`.
+#[cfg(any(target_arch = "wasm32", test))]
 mod simplify_web;
 
 pub use optimize::{optimize, Chunk, Lod, MeshKind, MeshTraits, OptimizedMesh, MAX_LODS};

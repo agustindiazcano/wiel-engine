@@ -51,6 +51,21 @@ export function boxMesh(h = HALF, bevel = 0.07) {
   return { positions, normals, indices };
 }
 
+/** The box without its bevels, for the distance and for shadows. */
+export function cubeMesh(h = HALF) {
+  const positions = [], normals = [], indices = [];
+  for (let axis = 0; axis < 3; axis++) for (const s of [-1, 1]) {
+    const first = positions.length / 3, u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = [0, 0, 0], n = [0, 0, 0];
+      p[axis] = s * h; p[u] = a * h; p[v] = b * h; n[axis] = s;
+      positions.push(...p); normals.push(...n);
+    }
+    indices.push(...(s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]).map((i) => first + i));
+  }
+  return { positions, normals, indices };
+}
+
 export function ballMesh(radius, around, down) {
   const positions = [], normals = [], indices = [];
   for (let j = 0; j <= down; j++) for (let i = 0; i <= around; i++) {

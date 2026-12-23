@@ -20,7 +20,9 @@
 
 ## El mismo mar en Wiel y en Three.js (2026-12-23, rama `feat/sea-compare`)
 - `web/compare`: una física y una escena, dos motores y un botón. Three.js 0.188 con WebGPU, instancias compactas, descarte, niveles de detalle, orden de cerca a lejos y las mismas fórmulas de luz en TSL.
-- Con la placa como límite (UHD 620, 1280 × 720) Three.js es entre 15% y 35% más rápido; Wiel usa menos CPU. Falta simplificar mallas en la web.
+- `mesh/simplify_web.rs` simplifica las mallas en la web con errores casi iguales a los de `meshopt`. Con 3.000 objetos, Wiel pasó de 1.637.000 a 367.000 triángulos.
+- Three.js recibió la misma tolerancia de error (1,5 píxeles), un nivel más de pelotas y un cubo para las cajas lejanas: 329.000 triángulos.
+- Con eso (UHD 620, 1280 × 720, tres corridas) el cuadro de Wiel tarda 12 a 17% más con 300 objetos, 24 a 38% con 1.000 y 3 a 23% con 3.000. Wiel usa menos CPU.
 - Motor: `SceneLook::waves` mueve la superficie del mar, las luces puntuales se reflejan en ella y sus bucles leen posiciones fijas del uniforme. wiel3d dibuja de cerca a lejos.
 
 ## Últimos cambios del motor (2026-12-22)
