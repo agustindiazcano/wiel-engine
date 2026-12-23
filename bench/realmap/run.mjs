@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), REPO = path.resolve(HERE, '../..');
 const WORK = path.resolve(process.argv[2]), ROUNDS = +(process.argv[3] || 5);
-const EXE = path.resolve(process.argv[4] || path.join(REPO, 'target/release/toaster_engine.exe'));
+const EXE = path.resolve(process.argv[4] || path.join(REPO, 'target/release/toaster_game.exe'));
 const { chromium } = createRequire(path.join(WORK, 'x.js'))('playwright-core');
 const SIZE = '1920x1009', CAM = [14, 13, 24, 0, 1, 0], SECONDS = 6;
 const SETUP = `map earth\ngfx toaster\ntod day\nallies 0\nhud off\nwait 1\nfreeze on\nomit characters creatures\ncam pose ${CAM.join(' ')}\nframes 30\n`;
@@ -26,7 +26,7 @@ const num = (s, k) => +(s.match(new RegExp(k + '=([\\d.]+)'))?.[1] ?? NaN);
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json' };
 const srv = http.createServer((q, r) => {
   const p = decodeURIComponent(q.url.split('?')[0]);
-  const root = /^\/(scene|node_modules)\//.test(p) ? WORK : p.startsWith('/shaders/') ? path.join(REPO, 'src/engine') : HERE;
+  const root = /^\/(scene|node_modules)\//.test(p) ? WORK : p.startsWith('/shaders/') ? path.join(REPO, 'src') : HERE;
   const f = path.join(root, p === '/' ? 'index.html' : p);
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' });

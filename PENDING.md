@@ -46,11 +46,13 @@
 - [x] **OPEN SEA ampliada**: portaaviones de 280 m, tres islas, agua transparente, Little Bird, V-22 y un Black Hawk; los vehículos se eligen y reciben órdenes en modo comando (`V`).
 - [x] **LOST VALLEY** (`map jungle`): selva con río, templo, manadas de raptores y rex.
 - [x] **ANTARCTICA** (`map antarctica`): estación polar, lago helado, infectados y calamares.
+- [x] **Motor y juego en paquetes separados**: librería `toaster_engine` y `game/` (`toaster_game`), con ejemplo mínimo en `examples/hello.rs`.
 
 ## Pendiente (Siguiente Iteración)
 - [ ] 🔴 **LV-2 a gusto del autor**: probar a mano dificultad (10 marines y un dron pueden resultar demasiado), duración de la cinemática (56 s) y de la calma (11 s, `CALM` en `civilians.rs`).
 - [ ] 🔴 **Mapas grandes a gusto del autor**: probar a mano el manejo de las tres aeronaves y la lancha (también desde `V`), y la dificultad de selva y Antártida con 16 soldados.
-- [ ] 🟡 **Separar motor y juego** (propuesto): primero en paquetes dentro de este repo, con las mallas, luces y mapas registrados por el juego; después el juego a su propio repo.
+- [ ] 🔴 **Mudar el juego a su repositorio**: los paquetes ya están separados; falta que el autor pase el repo.
+- [ ] 🟡 **Publicar el motor como librería**: elegir licencia, revisar la API pública y documentarla, etiquetar la versión 0.1.0.
 - [ ] 🟢 **Paquete web del motor** (propuesto): WASM + API en JavaScript dentro del repo del motor, después de separar el juego.
 - [ ] 🟢 **Civiles**: no hablan ni se convierten en infectados al morir.
 - [ ] 🟡 **Probar el backend GL real**: el camino sin copia de profundidad solo se probó forzado sobre Vulkan.

@@ -1,6 +1,6 @@
 """Infantry marine: combat uniform, plate carrier, pack and helmet. An original generic design.
 
-Eight rigid parts that match the skeleton in `src/engine/mesh/soldier.rs`; lengths, pivots and
+Eight rigid parts that match the skeleton in `src/game/models/soldier.rs`; lengths, pivots and
 palm contact points must not move. +Z forward, +Y up, anatomical right = -X. The marine carries
 utility pouches only: no weapons, magazines or grenades are modeled here.
 """

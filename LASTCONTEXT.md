@@ -2,6 +2,14 @@
 
 > **Última actualización**: 2026-12-22 (ART)
 
+## Motor y juego separados en paquetes (2026-12-22, rama `refactor/engine-crate`, sin unir)
+- `src/` es la librería `toaster_engine`; `game/` es el paquete `toaster_game`, con assets, sandbox y herramientas. El ejecutable ahora es `target/release/toaster_game.exe`.
+- El motor no nombra nada del juego. El juego registra su contenido con `Content` (`src/content.rs`) y manda la luz con `SceneLook` (`src/lighting.rs`). `Options` reemplaza la lectura de argumentos dentro del motor.
+- `examples/hello.rs` dibuja una escena sin nada del juego.
+- Verificado en cada paso con 16 capturas (8 mapas, dos modos): 10 idénticas píxel a píxel; las 6 de NEON SQUARE, LOST VALLEY y ANTARCTICA difieren en menos de 500 píxeles, igual que dos corridas de la versión anterior entre sí.
+- FPS: dos corridas alternadas de cada versión, 18 aliados y 150 hostiles, sin diferencia medible (la variación entre corridas es mayor).
+- Siguiente paso: el autor pasa el repositorio del juego; se muda `game/` y su dependencia `path = ".."` pasa a ser el repo del motor. Llevar también los perfiles de `Cargo.toml` y `.cargo/config.toml`.
+
 ## OPEN SEA ampliada (2026-12-22, rama `feat/carrier-fleet` unida a `main`)
 - Agua transparente sin copiar la profundidad: `submerge` (common.wgsl) tiñe lo sumergido y la superficie (`fs_water`) se mezcla después del cielo. El río usa la misma superficie, opaca.
 - `mesh/carrier.rs`: casco completo de 280 m, islas (`ISLETS`) con playa que baja al fondo; `height`, `footing` y `off_shore` salen de la misma costa.
@@ -95,4 +103,5 @@
 `92c22a6` mallas alien · `52bb54f` mapa LV-426/xenos/cinemática/RTS · `27c354e` fix PHOTOREAL · `2d628ee` consola sandbox · `25829ad` modelos soldado/armas · `8bfe1c5` landmarks EARTH · `47c7d48` bench/--novsync · `e6da23d` perf GPU.
 
 ## Siguiente Paso Inmediato
-- El autor prueba los mapas grandes, LV-2 y el sonido; ajustar lo que diga. Después, separar motor y juego (ver `PENDING.md`).
+- Unir `refactor/engine-crate` y mudar `game/` a su repositorio cuando el autor lo pase (ver `PENDING.md`).
+- El autor prueba los mapas grandes, LV-2 y el sonido; ajustar lo que diga.

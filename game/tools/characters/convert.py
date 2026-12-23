@@ -4,7 +4,7 @@
     venv/bin/python tools/characters/convert.py <Rocketbox>/Assets/Avatars/Professions assets/characters [NAME..]
 
 Per character it writes `<name>.chr` (skinned mesh, three LODs) and `<name>.tex` (BC1 color,
-BC3 normal + roughness). The layouts are documented in `src/engine/characters.rs`.
+BC3 normal + roughness). The layouts are documented in `characters.rs` of the engine.
 """
 
 import math
@@ -38,7 +38,7 @@ ATLAS = {
     "opacity": (1, 1536, 1024, 512),
 }
 
-# Skeleton shared with src/engine/mesh/soldier.rs and src/game/soldier.rs.
+# Skeleton shared with src/game/models/soldier.rs and src/game/soldier.rs.
 UPPER_ARM, FOREARM, THIGH, SHIN, BOOT = 0.29, 0.26, 0.42, 0.41, 0.09
 HIP = THIGH + SHIN + BOOT
 BODY, HEAD, HIPS, RU, RFU, RF, LU, LFU, LF, LT, LS, RT, RS = range(13)

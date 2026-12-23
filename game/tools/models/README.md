@@ -13,7 +13,7 @@ python -m wiel_models.build --only crate           # one model
 python -m wiel_models.build --only marine --no-stl # glTF only
 ```
 
-Run `cargo test` afterwards: `src/engine/mesh/assets.rs` checks skeleton pivots, collider
+Run `cargo test` afterwards: `src/game/models/assets.rs` checks skeleton pivots, collider
 footprints and triangle budgets.
 
 ## Layout
