@@ -7,11 +7,17 @@ pub mod gltf;
 pub mod grid;
 pub mod optimize;
 pub mod plate;
+#[cfg(target_arch = "wasm32")]
+mod simplify_web;
 
 pub use optimize::{optimize, Chunk, Lod, MeshKind, MeshTraits, OptimizedMesh, MAX_LODS};
 
 /// Runs `build` for every id below `count`, spread over all cores, and returns the results in order.
 pub fn build_parallel<T: Send + Sync>(count: usize, build: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    // Browsers have no threads to give.
+    if cfg!(target_arch = "wasm32") {
+        return (0..count).map(build).collect();
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::OnceLock<T>> = (0..count).map(|_| std::sync::OnceLock::new()).collect();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);

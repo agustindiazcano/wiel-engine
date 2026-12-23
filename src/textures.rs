@@ -18,6 +18,10 @@ pub struct ProceduralTextures {
     pub albedo_roughness_view: wgpu::TextureView,
     pub normal_height_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
+    albedo_roughness: wgpu::Texture,
+    normal_height: wgpu::Texture,
+    /// Layers that already have their pixels.
+    loaded: [bool; LAYER_COUNT],
 }
 
 /// One synthesized texel.
@@ -120,28 +124,31 @@ pub fn albedo_roughness_level0() -> Vec<u8> {
 }
 
 impl ProceduralTextures {
-    pub fn generate(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let layer_bytes = TEX_SIZE * TEX_SIZE * 4;
-        let mut albedo_rough_data = vec![0u8; layer_bytes * LAYER_COUNT];
-        let mut normal_height_data = vec![0u8; layer_bytes * LAYER_COUNT];
+    /// Every layer when `lazy` is false. Otherwise none: `load` makes the ones a scene uses.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lazy: bool) -> Self {
+        let mut made = Self::empty(device);
+        if !lazy {
+            made.load(queue, 0..LAYER_COUNT);
+        }
+        made
+    }
 
-        let mut jobs: Vec<_> = albedo_rough_data
-            .chunks_mut(layer_bytes)
-            .zip(normal_height_data.chunks_mut(layer_bytes))
-            .enumerate()
-            .collect();
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LAYER_COUNT);
-        let queue_jobs = std::sync::Mutex::new(&mut jobs);
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| loop {
-                    let job = queue_jobs.lock().unwrap().pop();
-                    let Some((layer, (ar, nh))) = job else { break };
-                    build_layer(layer as u8, ar, nh);
-                });
-            }
+    /// Synthesizes the missing `layers` and sends them to the GPU.
+    pub fn load(&mut self, queue: &wgpu::Queue, layers: impl Iterator<Item = usize>) {
+        let missing: Vec<usize> = layers.filter(|&l| l < LAYER_COUNT && !std::mem::replace(&mut self.loaded[l], true)).collect();
+        let bytes = TEX_SIZE * TEX_SIZE * 4;
+        let made = crate::mesh::build_parallel(missing.len(), |k| {
+            let (mut ar, mut nh) = (vec![0u8; bytes], vec![0u8; bytes]);
+            build_layer(missing[k] as u8, &mut ar, &mut nh);
+            (ar, nh)
         });
+        for (&layer, (ar, nh)) in missing.iter().zip(made) {
+            upload_with_mips(queue, &self.albedo_roughness, layer, ar);
+            upload_with_mips(queue, &self.normal_height, layer, nh);
+        }
+    }
 
+    fn empty(device: &wgpu::Device) -> Self {
         let extent = wgpu::Extent3d {
             width: TEX_SIZE as u32,
             height: TEX_SIZE as u32,
@@ -170,9 +177,6 @@ impl ProceduralTextures {
             view_formats: &[],
         });
 
-        upload_with_mips(queue, &albedo_rough_tex, albedo_rough_data);
-        upload_with_mips(queue, &normal_height_tex, normal_height_data);
-
         let view_desc = wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             array_layer_count: Some(LAYER_COUNT as u32),
@@ -197,25 +201,43 @@ impl ProceduralTextures {
             albedo_roughness_view,
             normal_height_view,
             sampler,
+            albedo_roughness: albedo_rough_tex,
+            normal_height: normal_height_tex,
+            loaded: [false; LAYER_COUNT],
         }
     }
 }
 
 /// Wind waves: many tileable wave trains around one direction, with sharp crests and flat troughs.
 fn ripple(u: f32, v: f32) -> Texel {
-    let mut h = 0.0;
-    let mut total = 0.0;
-    for k in 0..26 {
-        let a = k as f32 * 2.399;
-        let size = 2.0 + 21.0 * ((k as f32 + 0.5) / 26.0).powf(1.5);
-        let dir = 0.7 + 1.25 * a.sin();
-        // Whole numbers of waves per tile, so the edges match.
-        let (kx, ky) = ((dir.cos() * size).round(), (dir.sin() * size).round());
-        let amp = 1.0 / (kx * kx + ky * ky).max(1.0).sqrt().powf(1.05);
-        h += amp * (1.5 * ((TAU * (kx * u + ky * v) + a * 5.1).sin() - 1.0)).exp();
-        total += amp;
+    /// Direction of each train in whole waves per tile, so the edges match, and its profile along
+    /// one tile. The profile only depends on `kx * x + ky * y` modulo the tile, so it is a table.
+    struct Train {
+        kx: i32,
+        ky: i32,
+        profile: Vec<f32>,
     }
-    Texel { h: (h / total * 1.7).min(1.0), rgb: [1.0; 3], rough: 0.1 }
+    static TRAINS: std::sync::OnceLock<Vec<Train>> = std::sync::OnceLock::new();
+    let trains = TRAINS.get_or_init(|| {
+        let mut total = 0.0;
+        let mut trains: Vec<Train> = (0..26)
+            .map(|k| {
+                let a = k as f32 * 2.399;
+                let size = 2.0 + 21.0 * ((k as f32 + 0.5) / 26.0).powf(1.5);
+                let dir = 0.7 + 1.25 * a.sin();
+                let (kx, ky) = ((dir.cos() * size).round(), (dir.sin() * size).round());
+                let amp = 1.0 / (kx * kx + ky * ky).max(1.0).sqrt().powf(1.05);
+                total += amp;
+                let at = |n: usize| amp * (1.5 * ((TAU * n as f32 / TEX_SIZE as f32 + a * 5.1).sin() - 1.0)).exp();
+                Train { kx: kx as i32, ky: ky as i32, profile: (0..TEX_SIZE).map(at).collect() }
+            })
+            .collect();
+        trains.iter_mut().flat_map(|t| &mut t.profile).for_each(|p| *p *= 1.7 / total);
+        trains
+    });
+    let (x, y) = ((u * TEX_SIZE as f32).round() as i32, (v * TEX_SIZE as f32).round() as i32);
+    let h: f32 = trains.iter().map(|t| t.profile[(t.kx * x + t.ky * y).rem_euclid(TEX_SIZE as i32) as usize]).sum();
+    Texel { h: h.min(1.0), rgb: [1.0; 3], rough: 0.1 }
 }
 
 #[inline]
@@ -625,7 +647,7 @@ fn chitin(u: f32, v: f32) -> Texel {
 }
 
 /// Uploads level 0 and a CPU box-filtered mip chain for every array layer (startup only).
-fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, level0: Vec<u8>) {
+fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, layer: usize, level0: Vec<u8>) {
     let mut size = TEX_SIZE;
     let mut data = level0;
     for mip in 0..MIP_LEVELS {
@@ -633,43 +655,55 @@ fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, level0: Vec<u8>) {
             wgpu::TexelCopyTextureInfo {
                 texture: tex,
                 mip_level: mip,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
                 aspect: wgpu::TextureAspect::All,
             },
             &data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some((size * 4) as u32),
-                rows_per_image: Some(size as u32),
-            },
-            wgpu::Extent3d {
-                width: size as u32,
-                height: size as u32,
-                depth_or_array_layers: LAYER_COUNT as u32,
-            },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((size * 4) as u32), rows_per_image: Some(size as u32) },
+            wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
         );
         if size == 1 {
             break;
         }
         let half = size / 2;
-        let mut next = vec![0u8; half * half * 4 * LAYER_COUNT];
-        for layer in 0..LAYER_COUNT {
-            let src = &data[layer * size * size * 4..(layer + 1) * size * size * 4];
-            let dst = &mut next[layer * half * half * 4..(layer + 1) * half * half * 4];
-            for y in 0..half {
-                for x in 0..half {
-                    for c in 0..4 {
-                        let at = |xx: usize, yy: usize| src[(yy * size + xx) * 4 + c] as u32;
-                        let sum = at(2 * x, 2 * y)
-                            + at(2 * x + 1, 2 * y)
-                            + at(2 * x, 2 * y + 1)
-                            + at(2 * x + 1, 2 * y + 1);
-                        dst[(y * half + x) * 4 + c] = ((sum + 2) / 4) as u8;
-                    }
+        let mut next = vec![0u8; half * half * 4];
+        for y in 0..half {
+            for x in 0..half {
+                for c in 0..4 {
+                    let at = |xx: usize, yy: usize| data[(yy * size + xx) * 4 + c] as u32;
+                    let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                    next[(y * half + x) * 4 + c] = ((sum + 2) / 4) as u8;
                 }
             }
         }
         data = next;
         size = half;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tables give the same waves as adding them up one by one.
+    #[test]
+    fn ripple_tables_match_the_formula() {
+        let direct = |u: f32, v: f32| {
+            let (mut h, mut total) = (0.0, 0.0);
+            for k in 0..26 {
+                let a = k as f32 * 2.399;
+                let size = 2.0 + 21.0 * ((k as f32 + 0.5) / 26.0).powf(1.5);
+                let dir = 0.7 + 1.25 * a.sin();
+                let (kx, ky) = ((dir.cos() * size).round(), (dir.sin() * size).round());
+                let amp = 1.0 / (kx * kx + ky * ky).max(1.0).sqrt().powf(1.05);
+                h += amp * (1.5 * ((TAU * (kx * u + ky * v) + a * 5.1).sin() - 1.0)).exp();
+                total += amp;
+            }
+            (h / total * 1.7f32).min(1.0)
+        };
+        for k in 0..4000usize {
+            let (u, v) = ((k * 37 % TEX_SIZE) as f32 / TEX_SIZE as f32, (k * 101 % TEX_SIZE) as f32 / TEX_SIZE as f32);
+            assert!((ripple(u, v).h - direct(u, v)).abs() < 1e-3);
+        }
     }
 }

@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use glam::Vec3;
-use meshopt::{SimplifyOptions, SimplifyVertex, VertexDataAdapter};
 
 use super::grid::{CHUNKS, CHUNK_QUADS};
+#[cfg(target_arch = "wasm32")]
+use super::simplify_web as meshopt;
 use crate::types::{MeshData, MeshIndex, Vertex};
+use meshopt::{SimplifyOptions, SimplifyVertex, VertexDataAdapter};
 
 /// Detail levels per mesh, the full mesh included.
 pub const MAX_LODS: usize = 5;

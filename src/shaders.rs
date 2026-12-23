@@ -34,6 +34,7 @@ pub fn module(device: &wgpu::Device, label: &str, source: Cow<'static, str>) -> 
 }
 
 /// Parses and validates a module without a GPU.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn validate(source: &str) -> Result<(), String> {
     use wgpu::naga::{front::wgsl, valid};
     let module = wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;

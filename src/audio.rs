@@ -270,7 +270,7 @@ mod output {
         let stream = device.build_output_stream(
             config,
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let start = std::time::Instant::now();
+                let start = web_time::Instant::now();
                 // Only one stream exists at a time, so the lock is never contended.
                 let Ok(mut mixer) = mixer.lock() else { return out.fill(0.0) };
                 mixer.fill(out, channels, rate);
