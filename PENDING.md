@@ -17,7 +17,7 @@
 - [x] **wiel3d: niveles de detalle en la web**: simplificador propio en Rust (`mesh/simplify_web.rs`), con un test que lo compara con `meshopt`.
 - [ ] 🟡 **wiel3d: costo por píxel**: en `web/compare`, con los mismos triángulos, Three.js sigue entre 3% y 38% más rápido. Falta averiguar por qué; la pista es que sin luces puntuales quedaban iguales.
 - [ ] 🟢 **wiel3d: carga de modelos grandes**: simplificar 62.000 triángulos frena la página unos 0,8 s en la UHD 620. Se podría hacer en un worker.
-- [ ] 🟢 **wiel3d 0.2.0**: `scene.waves` y `waveAt` están en el código pero no publicados.
+- [x] **wiel3d 0.2.0**: olas (`scene.waves`, `waveAt`) y niveles de detalle, como release de GitHub.
 - [ ] 🟡 **wiel3d: texturas propias** y las de los `.glb`; después animaciones, selección con el mouse y controles de cámara.
 - [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
 - [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).
