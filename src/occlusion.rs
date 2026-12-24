@@ -148,6 +148,26 @@ impl Occlusion {
             lo = lo.min(*point);
             hi = hi.max(*point);
         }
+        self.fill(&points, lo, hi, far);
+    }
+
+    pub fn triangle(&mut self, tri: [Vec3; 3]) {
+        let mut points = [Vec2::ZERO; 3];
+        let mut far = 0.0_f32;
+        for (point, p) in points.iter_mut().zip(tri) {
+            let q = self.vp * p.extend(1.0);
+            if !q.is_finite() || q.z <= 0.0 || q.z > q.w { return; }
+            far = far.max(q.z);
+            *point = (q.truncate().truncate() / q.w + Vec2::ONE) * SCALE;
+            if !point.is_finite() || point.abs().max_element() > 4096.0 { return; }
+        }
+        let [a, b, c] = points;
+        // The main pass draws counterclockwise faces only.
+        if (b - a).perp_dot(c - a) < 2.0 { return; }
+        self.fill(&points, a.min(b).min(c), a.max(b).max(c), far);
+    }
+
+    fn fill<const N: usize>(&mut self, points: &[Vec2; N], lo: Vec2, hi: Vec2, far: f32) {
         let first = (lo.y + PAD).ceil() as usize;
         let end = ((hi.y - PAD) as usize).min(HEIGHT);
         if first >= end || (lo.x.max(0.0) + PAD).ceil() >= hi.x.min(WIDTH as f32) - PAD {
@@ -161,10 +181,11 @@ impl Occlusion {
         let mut right = [f32::NEG_INFINITY; HEIGHT + 1];
         for (i, &a) in points.iter().enumerate() {
             for bit in [1, 2, 4] {
-                if bit >= N || i & bit != 0 {
+                if N == 3 && bit != 1 { continue; }
+                if N != 3 && (bit >= N || i & bit != 0) {
                     continue;
                 }
-                let b = points[i | bit];
+                let b = points[if N == 3 { (i + 1) % 3 } else { i | bit }];
                 let start = first.max(a.y.min(b.y).ceil() as usize);
                 let stop = end.min(a.y.max(b.y) as usize);
                 if start > stop || a.y == b.y {
@@ -260,6 +281,23 @@ mod tests {
                 assert!(!panels.hidden(eye * 0.5, 0.5));
             }
         }
+    }
+
+    #[test]
+    fn only_the_visible_triangle_interior_occludes() {
+        let mut grid = Occlusion::new();
+        grid.reset(perspective());
+        let a = Vec3::new(-3., -3., -5.);
+        let b = Vec3::new(3., -3., -5.);
+        let c = Vec3::new(0., 3., -5.);
+        let behind = Vec3::new(0., 0., -10.);
+        grid.triangle([a, c, b]);
+        grid.triangle([a, b, c.with_z(0.)]);
+        assert!(!grid.hidden(behind, 0.25));
+        grid.triangle([a, b, c]);
+        assert!(grid.hidden(behind, 0.25));
+        assert!(!grid.hidden(Vec3::new(4., 4., -10.), 0.25));
+        assert!(!grid.hidden(behind, 3.));
     }
 
     #[test]

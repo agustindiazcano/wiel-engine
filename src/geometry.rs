@@ -11,6 +11,7 @@ use crate::types::Vertex;
 
 /// One mesh inside the arena. All index ranges are absolute.
 pub struct GpuMesh {
+    pub(crate) surfaces: Vec<Vec<[Vec3; 3]>>,
     pub traits: MeshTraits,
     /// Level 0 is the full mesh. Errors never decrease along the chain.
     pub lods: Vec<Lod>,
@@ -20,6 +21,35 @@ pub struct GpuMesh {
     /// Bounding radius around the box center, in object space.
     pub radius: f32,
     base_vertex: u32,
+}
+
+// Cache a few large, rigid triangles from each actual draw range at upload time.
+// Never infer coverage from a collider, a different LOD or a shadow proxy.
+fn surfaces(mesh: &OptimizedMesh) -> Vec<Vec<[Vec3; 3]>> {
+    use crate::mesh::MeshKind;
+    if mesh.traits.water || !matches!(mesh.traits.kind, MeshKind::Static | MeshKind::Thin | MeshKind::Full) {
+        return Vec::new();
+    }
+    mesh.lods.iter().map(|lod| {
+        let mut best = Vec::new();
+        let mut scores = [0.0; 8];
+        for t in mesh.indices[lod.range.start as usize..lod.range.end as usize].chunks_exact(3) {
+            let vertices = [0, 1, 2].map(|i| &mesh.vertices[t[i] as usize]);
+            if vertices.iter().any(|v| v.normal[3] != 0 || v.color[3] == crate::types::MAT_WATER) {
+                continue;
+            }
+            let tri = vertices.map(|v| Vec3::from_array(v.position));
+            let [a, b, c] = tri;
+            let score = (b - a).cross(c - a).length_squared();
+            if score < 1.0 || score <= scores[7] { continue; }
+            let slot = scores.partition_point(|&s| s >= score);
+            scores.copy_within(slot..7, slot + 1);
+            scores[slot] = score;
+            if best.len() == 8 { best.pop(); }
+            best.insert(slot, tri);
+        }
+        best
+    }).collect()
 }
 
 impl GpuMesh {
@@ -53,6 +83,7 @@ impl GeometryArena {
                     (lo.min(p), hi.max(p))
                 });
                 GpuMesh {
+                    surfaces: surfaces(m),
                     traits: m.traits,
                     radius: (hi - lo).length() * 0.5,
                     lods: m.lods.iter().map(absolute).collect(),

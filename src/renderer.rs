@@ -389,6 +389,8 @@ pub struct Renderer {
     culled_count: u32,
     occlusion: crate::occlusion::Occlusion,
     assist: bool,
+    automatic_surfaces: bool,
+    surfaces_left: usize,
     adaptive: crate::occlusion::Adaptive,
     occluded: u32,
     graphics_mode: GraphicsMode,
@@ -861,6 +863,8 @@ impl Renderer {
             culled_count: 0,
             occlusion: crate::occlusion::Occlusion::new(),
             assist: false,
+            automatic_surfaces: false,
+            surfaces_left: 0,
             adaptive: crate::occlusion::Adaptive::default(),
             occluded: 0,
             graphics_mode: GraphicsMode::Toaster,
@@ -935,6 +939,7 @@ impl Renderer {
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.occluded = 0;
+        self.surfaces_left = if self.assist && self.automatic_surfaces { 256 } else { 0 };
         if self.assist {
             self.occlusion.reset(view_proj);
         }
@@ -1081,6 +1086,12 @@ impl Renderer {
         self.assist
     }
 
+    /// Before begin_frame, opt into using visible rigid static surfaces as
+    /// occluders for later submissions. Leave off for custom occluder lists.
+    pub fn use_static_occluders(&mut self, enabled: bool) {
+        self.automatic_surfaces = enabled;
+    }
+
     pub fn occluded_instances(&self) -> u32 {
         self.occluded
     }
@@ -1103,7 +1114,7 @@ impl Renderer {
     /// Submits an instance that may move from one frame to the next.
     pub fn submit(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
-        self.submit_visible(mesh, instance, center, radius);
+        self.submit_visible(mesh, instance, center, radius, false);
         if self.casts_into_shadow_map(mesh, center, radius) && self.shadow_reaches_view(center, radius) {
             let caster = self.shadow_mesh(mesh);
             self.dynamic_casters[caster].push(instance);
@@ -1113,7 +1124,7 @@ impl Renderer {
     /// Submits an instance that never changes: its shadow is cached.
     pub fn submit_static(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
-        self.submit_visible(mesh, instance, center, radius);
+        self.submit_visible(mesh, instance, center, radius, true);
         if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
             let caster = self.shadow_mesh(mesh);
             self.static_casters[caster].push(instance);
@@ -1129,7 +1140,7 @@ impl Renderer {
         }
     }
 
-    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32) {
+    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) {
         if self.dump_request.is_some() {
             self.dump_all.push((mesh.0, instance));
         }
@@ -1157,6 +1168,14 @@ impl Renderer {
             0
         };
         self.pending_instances[mesh_idx][lod].push(instance);
+        if rigid && self.surfaces_left > 0 && radius > 0.0 && d2 < radius * radius * 400.0 {
+            if let Some(triangles) = self.arena.meshes[mesh_idx].surfaces.get(lod) {
+                for tri in triangles.iter().take(self.surfaces_left) {
+                    self.occlusion.triangle(tri.map(|p| instance.transform_point(p)));
+                    self.surfaces_left -= 1;
+                }
+            }
+        }
     }
 
     /// Whether a moving caster's shadow can be on screen. Static casters skip this test, since

@@ -183,6 +183,11 @@ pub struct InstanceRaw {
 const _: () = assert!(std::mem::size_of::<InstanceRaw>() == 56);
 
 impl InstanceRaw {
+    pub(crate) fn transform_point(&self, point: glam::Vec3) -> glam::Vec3 {
+        let p = point.extend(1.0);
+        glam::Vec3::from_array(self.rows.map(|row| glam::Vec4::from_array(row).dot(p)))
+    }
+
     pub const ATTRIBS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
         3 => Float32x4,
         4 => Float32x4,
