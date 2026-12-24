@@ -387,6 +387,10 @@ pub struct Renderer {
     shadow_center: Vec3,
     sun_dir: Vec3,
     culled_count: u32,
+    occlusion: crate::occlusion::Occlusion,
+    assist: bool,
+    adaptive: crate::occlusion::Adaptive,
+    occluded: u32,
     graphics_mode: GraphicsMode,
     clear_color: [f32; 3],
     // Point lights of the frame: [pos, radius, color, intensity] and squared distance to the target.
@@ -855,6 +859,10 @@ impl Renderer {
             shadow_center: Vec3::ZERO,
             sun_dir: Vec3::Y,
             culled_count: 0,
+            occlusion: crate::occlusion::Occlusion::new(),
+            assist: false,
+            adaptive: crate::occlusion::Adaptive::default(),
+            occluded: 0,
             graphics_mode: GraphicsMode::Toaster,
             clear_color: [0.0; 3],
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
@@ -926,6 +934,10 @@ impl Renderer {
         self.sprites.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
+        self.occluded = 0;
+        if self.assist {
+            self.occlusion.reset(view_proj);
+        }
         self.frustum = frustum;
         self.camera_pos = camera_pos;
         self.shadow_center = snap_shadow_center(camera_target);
@@ -1055,6 +1067,39 @@ impl Renderer {
         self.static_shadow.is_none() || self.static_shadow_key != Some(self.shadow_key)
     }
 
+    /// Set before begin_frame. Only affects camera visibility, never shadow submissions.
+    pub fn set_cpu_assist(&mut self, forced: Option<bool>, previous_frame_ms: f32) {
+        self.assist = if let Some(active) = forced {
+            self.adaptive = Default::default();
+            active
+        } else {
+            self.adaptive.step(previous_frame_ms, self.occluded)
+        };
+    }
+
+    pub fn cpu_assist_active(&self) -> bool {
+        self.assist
+    }
+
+    pub fn occluded_instances(&self) -> u32 {
+        self.occluded
+    }
+
+    /// Register an opaque box or planar rectangle guaranteed to be drawn this frame.
+    pub fn occluder(&mut self, min: Vec3, max: Vec3) {
+        if self.assist {
+            self.occlusion.insert(min, max);
+        }
+    }
+
+    fn occluded(&mut self, center: Vec3, radius: f32) -> bool {
+        if self.assist && radius > 0.0 && self.occlusion.hidden(center, radius) {
+            self.occluded += 1;
+            return true;
+        }
+        false
+    }
+
     /// Submits an instance that may move from one frame to the next.
     pub fn submit(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
@@ -1094,6 +1139,10 @@ impl Renderer {
         }
         let d2 = center.distance_squared(self.camera_pos);
         if radius > 0.0 && radius * radius < d2 * MIN_ANGULAR_RADIUS * MIN_ANGULAR_RADIUS {
+            self.culled_count += 1;
+            return;
+        }
+        if self.occluded(center, radius) {
             self.culled_count += 1;
             return;
         }
@@ -1159,7 +1208,7 @@ impl Renderer {
     }
 
     pub fn submit_character(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
-        let visible = radius <= 0.0 || self.frustum.contains_sphere(center, radius);
+        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }
@@ -1189,7 +1238,7 @@ impl Renderer {
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
     /// shadow map).
     fn classify_creature(&mut self, mesh_far: usize, scale: f32, center: Vec3, radius: f32) -> (bool, Option<usize>, bool) {
-        let visible = radius <= 0.0 || self.frustum.contains_sphere(center, radius);
+        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }

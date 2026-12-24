@@ -20,6 +20,7 @@ pub mod input;
 pub mod lighting;
 pub mod math;
 pub mod mesh;
+mod occlusion;
 pub mod os;
 pub mod png;
 pub mod renderer;
