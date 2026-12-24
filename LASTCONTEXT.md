@@ -2,6 +2,10 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
+## Engine v0.1.5
+
+Call `use_static_occluders(true)` before `begin_frame` to feed the CPU visibility grid from subsequent visible static draws. The grid tests later submissions only. Up to eight large triangles per mesh LOD are cached at upload and up to 256 triangles are processed per active view. Water, wind deformation, terrain chunks and back faces are excluded. Applications with manually curated panels can leave automatic surfaces off. Native checks and 37 tests passed.
+
 ## Engine v0.1.4
 
 CPU visibility testing is opt-in. The renderer defaults to disabled. The web package keeps its existing API and version.
