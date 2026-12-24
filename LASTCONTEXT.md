@@ -1,6 +1,13 @@
 # LASTCONTEXT.md — Último Contexto (Wiel Engine, el motor)
 
-> **Última actualización**: 2026-12-23 (ART)
+> **Última actualización**: 2026-12-24 (ART)
+
+## CPU visibility tests (2026-12-24, local branch `feat/cpu-assist`)
+
+- Call `Renderer::set_cpu_assist(Some(true), ms)` before `begin_frame` to enable, `Some(false)` to disable (default), or `None` for adaptive mode using the previous real frame duration in milliseconds.
+- Call `occluder(min, max)` after `begin_frame` and before the affected submissions. Supply only guaranteed opaque geometry in the current view. A rectangle may have one zero extent. The grid assumes standard forward depth. Keep bounding spheres conservative. Shadow caster selection is independent.
+- Read `cpu_assist_active()` and `occluded_instances()` after rendering. The grid uses 96 by 54 cells and is cleared between active views. AUTO compares median elapsed time over two 21-sample windows, excluding five startup frames each.
+- Native all-target check and 35 tests passed. The shared renderer also checked for wasm32 via wiel3d. No browser API change or package publication.
 
 ## Forma del mar (2026-12-23, versión `v0.1.3`, rama `feat/sea-shape`)
 - `src/sea.rs`: `Sea` tiene hasta 8 olas y 2 remolinos. `Sea::surface` da altura y pendiente con la misma fórmula que `waves` en `common.wgsl`: si cambia una, cambia la otra.
