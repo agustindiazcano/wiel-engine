@@ -2,6 +2,7 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [x] Support automatic opaque triangles from visible static geometry in v0.1.5.
 - [x] Include experimental CPU occlusion for opaque rectangles or solid boxes in v0.1.4, with optional frame-time trials.
 - [x] Avoid duplicate panel projections and reject visible sphere queries early. Verified with moving views on all axes.
 - [ ] Check more adapters before enabling CPU occlusion by default. The web package would need explicit occluder inputs and browser measurements.
