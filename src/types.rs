@@ -162,6 +162,17 @@ impl Vertex {
         }
     }
 
+    /// Part id that turns a flat pane of a static mesh into a window with a room behind it, drawn by
+    /// the shader without geometry. Rooms are 4 m wide and 3 m high; `x` and `y` are where this
+    /// corner of the pane is in its room, from the bottom left as seen from outside, in steps of
+    /// 0.5 and 0.25 m. The pane has to be vertical and every corner needs its own value. With
+    /// `MAT_GLOW` the light of the room is on and its color is that of the pane.
+    pub fn room_part(x: f32, y: f32) -> i8 {
+        let column = (x * 2.0).round().clamp(0.0, 8.0) as i8;
+        let row = (y * 4.0).round().clamp(0.0, 12.0) as i8;
+        -(1 + row * 9 + column)
+    }
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
