@@ -67,7 +67,7 @@ pub struct Occlusion {
     vp: Mat4,
     extent: Vec4,
     depth: Box<[[f32; WIDTH]]>,
-    empty: bool,
+    nearest: f32,
 }
 
 impl Default for Occlusion {
@@ -82,7 +82,7 @@ impl Occlusion {
             vp: Mat4::IDENTITY,
             extent: Vec4::new(1.0, 1.0, 1.0, 0.0),
             depth: vec![[f32::INFINITY; WIDTH]; HEIGHT].into_boxed_slice(),
-            empty: true,
+            nearest: f32::INFINITY,
         }
     }
 
@@ -98,9 +98,9 @@ impl Occlusion {
             rows.z_axis.truncate().length(),
             rows.w_axis.truncate().length(),
         );
-        if !self.empty {
+        if self.nearest.is_finite() {
             self.depth.fill([f32::INFINITY; WIDTH]);
-            self.empty = true;
+            self.nearest = f32::INFINITY;
         }
     }
 
@@ -110,15 +110,30 @@ impl Occlusion {
         if !min.cmple(max).all() {
             return;
         }
-        let mut points = [Vec2::ZERO; 8];
+        // Collapse the constant axis of a panel. The remaining two bits
+        // enumerate its four corners and its four edges exactly once.
+        if min.z == max.z {
+            self.raster::<4>(min, max, [1, 2, 0]);
+        } else if min.x == max.x {
+            self.raster::<4>(min, max, [0, 2, 1]);
+        } else if min.y == max.y {
+            self.raster::<4>(min, max, [1, 0, 2]);
+        } else {
+            self.raster::<8>(min, max, [1, 2, 4]);
+        }
+    }
+
+    #[inline]
+    fn raster<const N: usize>(&mut self, min: Vec3, max: Vec3, axes: [usize; 3]) {
+        let mut points = [Vec2::ZERO; N];
         let mut far = 0.0_f32;
         let mut lo = Vec2::splat(f32::INFINITY);
         let mut hi = Vec2::splat(f32::NEG_INFINITY);
         for (i, point) in points.iter_mut().enumerate() {
             let p = Vec3::new(
-                if i & 1 == 0 { min.x } else { max.x },
-                if i & 2 == 0 { min.y } else { max.y },
-                if i & 4 == 0 { min.z } else { max.z },
+                if i & axes[0] == 0 { min.x } else { max.x },
+                if i & axes[1] == 0 { min.y } else { max.y },
+                if i & axes[2] == 0 { min.z } else { max.z },
             );
             let clip = self.vp * p.extend(1.0);
             // A clipped box can expose its interior. Ignore it altogether.
@@ -139,14 +154,14 @@ impl Occlusion {
             return;
         }
 
-        // Intersect the twelve projected edges with horizontal grid lines.
+        // Intersect projected edges with horizontal grid lines.
         // Each pair of extrema spans a segment inside the convex silhouette.
         // Intersect consecutive spans so that all four cell corners are inside.
         let mut left = [f32::INFINITY; HEIGHT + 1];
         let mut right = [f32::NEG_INFINITY; HEIGHT + 1];
         for (i, &a) in points.iter().enumerate() {
             for bit in [1, 2, 4] {
-                if i & bit != 0 {
+                if bit >= N || i & bit != 0 {
                     continue;
                 }
                 let b = points[i | bit];
@@ -168,7 +183,7 @@ impl Occlusion {
             let x0 = (left[y].max(left[y + 1]) + PAD).ceil() as usize;
             let x1 = ((right[y].min(right[y + 1]) - PAD) as usize).min(WIDTH);
             if x0 < x1 {
-                self.empty = false;
+                self.nearest = self.nearest.min(far);
                 for depth in &mut self.depth[y][x0..x1] {
                     *depth = depth.min(far);
                 }
@@ -178,14 +193,25 @@ impl Occlusion {
 
     /// True only when the entire visible portion of the sphere is occluded.
     pub fn hidden(&self, center: Vec3, radius: f32) -> bool {
-        if self.empty || radius < 0.0 {
+        if self.nearest == f32::INFINITY || radius < 0.0 {
             return false;
         }
         let clip = self.vp * center.extend(1.0);
         let delta = self.extent * radius;
         let min = clip - delta;
+        if min.z <= self.nearest || min.w <= 0.0 || !min.is_finite() {
+            return false;
+        }
+        // One uncovered cell at the projected center proves the full test
+        // cannot succeed. Only survivors need bounds and a rectangle scan.
+        let center_px = (clip.truncate().truncate() / clip.w + Vec2::ONE) * SCALE;
+        let x = (center_px.x as usize).min(WIDTH - 1);
+        let y = (center_px.y as usize).min(HEIGHT - 1);
+        if self.depth[y][x] >= min.z {
+            return false;
+        }
         let max = clip + delta;
-        if min.w <= 0.0 || min.z <= 0.0 || !min.is_finite() || !max.is_finite() {
+        if !max.is_finite() {
             return false;
         }
         // Either endpoint of the w interval can be the worst case, depending
@@ -213,6 +239,27 @@ mod tests {
 
     fn perspective() -> Mat4 {
         Mat4::perspective_rh(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 100.0)
+    }
+
+    #[test]
+    fn moving_view_matches_box_raster_on_all_panel_axes() {
+        let mut panels = Occlusion::new();
+        let mut boxes = Occlusion::new();
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let half = (Vec3::ONE - axis) * 2.0;
+            let up = if axis == Vec3::Y { Vec3::Z } else { Vec3::Y };
+            for i in -12..=12 {
+                let eye = axis * 6.0 + axis.cross(up) * (i as f32 * 0.25);
+                let vp = perspective() * Mat4::look_at_rh(eye, Vec3::ZERO, up);
+                panels.reset(vp);
+                boxes.reset(vp);
+                panels.insert(-half, half);
+                boxes.raster::<8>(-half, half, [1, 2, 4]);
+                assert_eq!(panels.depth, boxes.depth);
+                assert!(panels.hidden(-eye, 0.5));
+                assert!(!panels.hidden(eye * 0.5, 0.5));
+            }
+        }
     }
 
     #[test]
