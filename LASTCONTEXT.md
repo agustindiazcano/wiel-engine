@@ -2,6 +2,10 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
+## Engine v0.1.4
+
+CPU visibility testing is opt-in. The renderer defaults to disabled. The web package keeps its existing API and version.
+
 ## Moving camera occlusion (2026-12-24, commit `bf09dd6`)
 
 - Planar occluders now use four distinct corners and edges. Solid boxes still use eight corners. The nearest covered depth and one center cell reject visible candidates before computing their screen rectangle. Full rectangle coverage is still required to hide anything.
