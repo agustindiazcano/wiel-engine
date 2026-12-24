@@ -3,6 +3,7 @@
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
 - [x] Experimental CPU occlusion for opaque rectangles or solid boxes, with optional frame-time trials.
+- [x] Avoid duplicate panel projections and reject visible sphere queries early. Verified with moving views on all axes.
 - [ ] Check more adapters before enabling CPU occlusion by default. The web package would need explicit occluder inputs and browser measurements.
 - [x] **Licencia**: MIT, desde la versión `v0.1.1`.
 - [ ] 🔴 **PHOTOREAL a 60 FPS sostenidos**: en frío llega (GPU ~12 ms); a los pocos segundos la GPU baja de frecuencia y la misma escena cuesta ~19 ms (48 a 51 FPS). Descartado, sin ganancia medible: normales y tabla de materiales más baratas en vértices, salida temprana en niebla total, PCF con salida temprana, sol solo donde no hay sombra. Queda `f16` en shaders (requiere actualizar `wgpu`).

@@ -2,6 +2,12 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
+## Moving camera occlusion (2026-12-24, commit `bf09dd6`)
+
+- Planar occluders now use four distinct corners and edges. Solid boxes still use eight corners. The nearest covered depth and one center cell reject visible candidates before computing their screen rectangle. Full rectangle coverage is still required to hide anything.
+- A regression test compares the planar and box grids exactly for 25 camera positions on each axis. All 36 native tests passed.
+- Local release microbenchmark against `c4982fd` alternated evaluation order for 1,600 moving views per case with 2,000 spheres each. All 6.4 million results agreed. Median grid construction and queries went from 129.7 to 87.7 microseconds with 8 panels and from 277.6 to 256.3 with 160 panels. These synthetic samples measure CPU work only.
+
 ## CPU visibility tests (2026-12-24, local branch `feat/cpu-assist`)
 
 - Call `Renderer::set_cpu_assist(Some(true), ms)` before `begin_frame` to enable, `Some(false)` to disable (default), or `None` for adaptive mode using the previous real frame duration in milliseconds.
