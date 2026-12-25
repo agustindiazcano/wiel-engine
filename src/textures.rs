@@ -3,7 +3,10 @@ use std::f32::consts::TAU;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT;
+pub const LAYER_COUNT: usize = MAT_COUNT + 1;
+/// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
+/// Keep in sync with `fs_photoreal.wgsl`.
+pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
 /// Full mip chain 512 -> 1 (10 levels). Without mips, minified samples alias into moire/noise.
 const MIP_LEVELS: u32 = 10;
 
@@ -45,7 +48,8 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_PLAIN => (polymer, 0.30),
         MAT_PAINT => (paint, 2.2),
         MAT_CONCRETE => (concrete, 4.0),
-        MAT_FOLIAGE => (foliage, 1.12),
+        MAT_FOLIAGE => (foliage, 1.4),
+        CUTICLE_LAYER => (cuticle, 1.12),
         MAT_RESIN => (resin, 7.0),
         MAT_SKIN => (skin, 0.9),
         MAT_GUNMETAL => (gunmetal, 0.16),
@@ -62,13 +66,20 @@ fn synth_for(layer: u8) -> (Synth, f32) {
 
 /// Both slices of one layer, one after the other. `None` for materials without a texture.
 pub fn layer_pixels(layer: u8) -> Option<Vec<u8>> {
+    ((layer as usize) < MAT_COUNT).then(|| both_slices(layer))
+}
+
+/// The same for the leaves of PHOTOREAL, which have no material id.
+pub fn cuticle_pixels() -> Vec<u8> {
+    both_slices(CUTICLE_LAYER)
+}
+
+fn both_slices(layer: u8) -> Vec<u8> {
     let bytes = TEX_SIZE * TEX_SIZE * 4;
-    ((layer as usize) < LAYER_COUNT).then(|| {
-        let mut out = vec![0u8; bytes * 2];
-        let (ar, nh) = out.split_at_mut(bytes);
-        build_layer(layer, ar, nh);
-        out
-    })
+    let mut out = vec![0u8; bytes * 2];
+    let (ar, nh) = out.split_at_mut(bytes);
+    build_layer(layer, ar, nh);
+    out
 }
 
 /// Writes one layer (level 0) into its `albedo_roughness` and `normal_height` slices.
@@ -528,12 +539,24 @@ fn concrete(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.82 + grain * 0.12 }
 }
 
-/// 7: leaf tissue: shallow cuticle relief and lower-frequency
+/// 7: needle / leaf clusters: overlapping strokes with bright tips and dark gaps.
+fn foliage(u: f32, v: f32) -> Texel {
+    let (a1, a2, id) = worley(u, v, 32, 521);
+    let (b1, _, id2) = worley(u, wrap01(v + 0.013), 64, 523);
+    let leaf = smoothstep(0.0, 0.30, a2 - a1);
+    let tuft = tile_fbm(u, v, 8, 3, 541);
+    let h = leaf * 0.55 + (1.0 - b1.min(1.0)) * 0.35;
+    let tone = lerp(0.55, 1.35, h) * lerp(0.75, 1.20, tuft) * lerp(0.85, 1.12, id);
+    let rgb = mix3([tone * 0.94, tone, tone * 0.82], [1.35, 1.12, 0.60], if id2 > 0.90 { 0.40 } else { 0.0 });
+    Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
+}
+
+/// 19 (PHOTOREAL only): leaf tissue: shallow cuticle relief and lower-frequency
 /// pigment distribution. The geometry provides the leaf silhouettes, so
 /// do not paint a second needle/cluster pattern onto the leaf surface.
 /// Tile coordinates are object-space projections, not botanical leaf UVs;
 /// these are fine tissue-scale variations, not a model of actual venation.
-fn foliage(u: f32, v: f32) -> Texel {
+fn cuticle(u: f32, v: f32) -> Texel {
     let tissue = tile_fbm(u, v, 4, 4, 541);
     let wax = tile_noise(u, v, 32, 547);
     let (f1, f2, _) = worley(u, v, 24, 521);
@@ -707,8 +730,8 @@ mod tests {
 
     #[test]
     fn foliage_cuticle_is_low_relief_and_preserves_baked_tint() {
-        let data = layer_pixels(MAT_FOLIAGE).expect("texture");
         let count = TEX_SIZE*TEX_SIZE;
+        let data = cuticle_pixels();
         assert_eq!(data.len(), count*8);
         let (albedo, normal) = data.split_at(count*4);
         let sums = albedo.chunks_exact(4).fold([0.0f64;4], |mut acc,p| {
@@ -734,7 +757,7 @@ mod tests {
         assert!(mean[3] > 0.52 && mean[3] < 0.67);
         for i in 0..128 {
             let u=i as f32/128.;
-            let a=foliage(u,0.);let b=foliage(u,1.);
+            let a=cuticle(u,0.);let b=cuticle(u,1.);
             assert!((a.h-b.h).abs()<1e-5);
             assert!((a.rgb[1]-b.rgb[1]).abs()<1e-5);
         }

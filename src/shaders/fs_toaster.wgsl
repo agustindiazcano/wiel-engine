@@ -84,11 +84,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     let direct = scene.sun_color.rgb * (n_dot_l * shadow);
 
     // Gloss from the texture roughness: matte cloth/soil stay flat, metal and wet chitin glint.
-    // Foliage uses a thin waxy surface in PHOTOREAL. The budget path
-    // remains matte: at r>=.78 gloss<=.0484, below the expensive sky
-    // reflection/highlight branch. No change to other materials.
-    let rough = select(ar.a, max(ar.a, 0.78), in.mat_id == MAT_FOLIAGE);
-    let gloss = (1.0 - rough) * (1.0 - rough);
+    let gloss = (1.0 - ar.a) * (1.0 - ar.a);
     let spec_col = mix(vec3<f32>(mp.w * 6.0), base_color * 3.0 + vec3<f32>(0.10), mp.z);
 
     let ambient_strength = scene.sun_dir.w;

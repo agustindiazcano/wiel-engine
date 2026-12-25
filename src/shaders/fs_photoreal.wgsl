@@ -64,6 +64,9 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
     return mix(cur_uv, prev_uv, weight);
 }
 
+// Texture layer of the leaves: must match CUTICLE_LAYER in textures.rs.
+const CUTICLE_LAYER: u32 = 19u;
+
 const SPOT_RANGE: f32 = 30.0;
 const MUZZLE_RANGE: f32 = 16.0;
 
@@ -252,14 +255,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let nominal_n = normalize(in.world_normal.xyz);
-    // Vegetation blades intentionally share one authored normal across both
-    // triangle windings. Light the side seen by the camera; underside direct
-    // illumination then follows the thin-leaf transmission path instead of
-    // the BRDF for the opposite surface. Other materials are untouched.
-    let geo_n = select(nominal_n, -nominal_n, in.mat_id == MAT_FOLIAGE && dot(nominal_n, v) < 0.0);
+    // Both windings of a leaf share one shading normal, which is not that of the triangle. The
+    // plane of the triangle says which side of the leaf the camera sees.
+    let plane = cross(dp1, dp2);
+    let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
+    let geo_n = select(nominal_n, -nominal_n, underside);
     let mp = in.mat_params;
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let layer = i32(in.mat_id);
+    let layer = i32(select(in.mat_id, CUTICLE_LAYER, in.mat_id == MAT_FOLIAGE));
 
     // Christian Schuler cotangent frame from screen-space derivatives.
     let dp2perp = cross(dp2, geo_n);

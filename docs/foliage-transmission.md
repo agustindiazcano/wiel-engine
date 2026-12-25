@@ -54,3 +54,9 @@ Both captures were inspected. The focused foliage texture unit test
 passed and the three neutral examples compiled offline. This is
 synthetic material appearance, not actual leaf measurements or GPU FPS.
 No game scene, visibility rule, or runtime content was modified here.
+
+## Changes before integration (2026-12-25)
+
+- **Side of the leaf.** It came from the authored shading normal, which is not the normal of the triangle, so the halves of one leaf could fall on different sides and change with the camera angle. It now comes from the plane of the triangle.
+- **Thinner slab.** The optical depth is a quarter of the first calibration. That one multiplied a transmittance near 0.2 by an albedo that already has the pigment in it, and undersides were almost black at night. The hemispherical coefficients are now (0.611467, 0.641257, 0.471806), from the same integral. It is still an artistic calibration, not a measured leaf.
+- **PHOTOREAL only.** The cuticle has its own texture layer (`CUTICLE_LAYER`, 2.7 MiB with mips), so TOASTER keeps its texture and its shader. The numbers above are from before these changes.
