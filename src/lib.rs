@@ -7,6 +7,24 @@
 
 pub use {glam, wgpu, winit};
 
+// Optional standalone visual-art studies; no renderer registration.
+pub mod art_birefringence;
+pub mod art_cloth_drape;
+pub mod art_crackle;
+pub mod art_drop;
+pub mod art_glaze;
+pub mod art_leaf_growth;
+pub mod art_materials;
+pub mod art_mips;
+pub mod art_pigments;
+pub mod art_porcelain;
+pub mod art_rainbow;
+pub mod art_slope_filter;
+pub mod art_strata;
+pub mod art_thinfilm;
+pub mod art_wear;
+pub mod art_weave;
+
 pub mod audio;
 pub mod camera;
 pub mod characters;
