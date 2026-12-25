@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-pub const PASS_NAMES: [&str; 7] = ["static_shadow", "shadow", "main", "bright", "blur_h", "blur_v", "composite"];
+/// The last five belong to the advanced renderer.
+pub const PASS_NAMES: [&str; 12] = ["static_shadow", "shadow", "main", "bright", "blur_h", "blur_v", "composite", "depth", "occlusion", "shafts", "resolve", "bloom"];
 pub const PASSES: usize = PASS_NAMES.len();
 /// Resolve offsets must be 256-byte aligned, so every pass gets its own slot.
 const SLOT: u64 = wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT;
@@ -84,12 +85,22 @@ impl GpuTimer {
     }
 
     pub fn writes(&self, pass: usize) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        self.current?;
+        self.span(pass, true, true)
+    }
+
+    /// For several render passes measured as one: `first` starts the time and `last` ends it.
+    pub fn span(&self, pass: usize, first: bool, last: bool) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.current.filter(|_| first || last)?;
         Some(wgpu::RenderPassTimestampWrites {
             query_set: &self.set,
-            beginning_of_pass_write_index: Some(pass as u32 * 2),
-            end_of_pass_write_index: Some(pass as u32 * 2 + 1),
+            beginning_of_pass_write_index: first.then_some(pass as u32 * 2),
+            end_of_pass_write_index: last.then_some(pass as u32 * 2 + 1),
         })
+    }
+
+    /// GPU time of the latest finished frame.
+    pub fn total_ms(&self) -> f32 {
+        self.last_ms.iter().sum()
     }
 
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {

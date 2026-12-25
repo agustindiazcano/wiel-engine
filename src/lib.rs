@@ -23,6 +23,8 @@ pub mod mesh;
 mod occlusion;
 pub mod os;
 pub mod png;
+mod post;
+pub mod quality;
 pub mod renderer;
 pub mod sea;
 pub mod spatial;
@@ -32,6 +34,7 @@ pub mod types;
 pub use camera::TacticalCamera;
 pub use input::InputState;
 pub use math::{Aabb, Frustum, Ray, Transform};
+pub use quality::Quality;
 pub use renderer::Renderer;
 pub use spatial::SpatialGrid;
 pub use types::{

@@ -145,6 +145,21 @@ pub fn albedo_roughness_level0() -> Vec<u8> {
     out
 }
 
+/// Repeating sampler of the materials.
+pub(crate) fn material_sampler(device: &wgpu::Device, anisotropy: u16) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("procedural_material_sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        anisotropy_clamp: anisotropy.clamp(1, 16),
+        ..Default::default()
+    })
+}
+
 impl ProceduralTextures {
     /// Every layer when `lazy` is false. Otherwise none: `load` makes the ones a scene uses.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lazy: bool) -> Self {
@@ -208,16 +223,7 @@ impl ProceduralTextures {
         let albedo_roughness_view = albedo_rough_tex.create_view(&view_desc);
         let normal_height_view = normal_height_tex.create_view(&view_desc);
 
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("procedural_material_sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = material_sampler(device, 1);
 
         Self {
             albedo_roughness_view,

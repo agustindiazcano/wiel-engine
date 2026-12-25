@@ -350,6 +350,10 @@ pub struct SceneUniform {
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
     /// `Sea::pack`.
     pub sea: [[f32; 4]; crate::sea::SEA_VECTORS],
+    pub prev_view_proj: [[f32; 4]; 4],
+    pub far_light_view_proj: [[f32; 4]; 4],
+    /// Settings of the advanced renderer: see `common.wgsl`.
+    pub fx: [[f32; 4]; 6],
 }
 
 /// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
