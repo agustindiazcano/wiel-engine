@@ -37,6 +37,30 @@ fn fbm(p0: vec2<f32>) -> f32 {
     return s;
 }
 
+// Five existing noise taps with weight redistributed toward shorter scales.
+fn billow_density(p0: vec2<f32>) -> f32 {
+    var p = p0;
+    var sum = 0.0;
+    let weights = array<f32, 5>(0.46, 0.25, 0.14, 0.09, 0.06);
+    for (var i = 0; i < 5; i = i + 1) {
+        sum = sum + weights[i] * vnoise(p);
+        p = vec2<f32>(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + vec2<f32>(3.1, 7.7);
+    }
+    return sum;
+}
+
+// Beer-Lambert transmission through artist-defined optical columns.
+// dSun-d0 is a finite difference toward the sun, not a 3D density integral.
+// Return (view opacity, direct transmission, bounded forward highlight).
+fn cloud_optical_coefficients(cover: f32, delta: f32, up: f32, sun_y: f32, sun_dot: f32) -> vec3<f32> {
+    let view_depth = 2.6 * cover * (1.0 + 0.55 * (1.0 - up));
+    let sun_depth = max(0.0, 3.8 * cover + 11.0 * delta) * (1.15 - 0.35 * max(sun_y, 0.0));
+    let direct = exp(-sun_depth);
+    let rim = 0.39 * pow(sun_dot, 10.0) * exp(-0.75 * sun_depth);
+    let opacity = (1.0 - exp(-view_depth)) * smoothstep(0.015, 0.22, up);
+    return vec3<f32>(opacity, direct, rim);
+}
+
 struct SkyOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) far_pos: vec4<f32>,
@@ -67,17 +91,39 @@ fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32) -> vec3<f32> {
     // Two sun-shaded cloud samples on a plane; density difference toward the sun fakes thickness.
     let drift = scene.camera_pos.w * 0.006;
     let p = dir.xz / (dir.y + 0.16) * 1.15 + vec2<f32>(drift, drift * 0.4);
-    let d0 = fbm(p * 1.35);
-    let cover = smoothstep(0.46, 0.74, d0);
+    let optical = !is_toaster() && night < 0.5 && scene.light_count.z == 0.0 && scene.map_params.z < 0.5 && scene.map_params.y < 0.01;
+    var d0: f32;
+    var cover: f32;
+    if (optical) {
+        d0 = billow_density(p * 1.65);
+        cover = smoothstep(0.455, 0.675, d0);
+    } else {
+        d0 = fbm(p * 1.35);
+        cover = smoothstep(0.46, 0.74, d0);
+    }
     if (cover <= 0.0) {
         return col;
     }
-    var light = 1.05 - cover * 0.35;
-    if (!is_toaster()) {
-        light = clamp(0.62 + (d0 - fbm(p * 1.35 + l.xz * 0.22)) * 2.6, 0.25, 1.15);
+    // Daylight visual background only: preserve TOASTER, night, and alternate
+    // views. Two planar density values, not an actual volumetric raymarch.
+    if (!optical) {
+        var light = 1.05 - cover * 0.35;
+        if (!is_toaster()) {
+            light = clamp(0.62 + (d0 - fbm(p * 1.35 + l.xz * 0.22)) * 2.6, 0.25, 1.15);
+        }
+        let cloud = mix(scene.sky_color.rgb * 0.55, scene.sun_color.rgb * 0.95 + scene.sky_color.rgb * 0.15, light);
+        return mix(col, cloud, cover * smoothstep(0.015, 0.22, dir.y) * 0.85);
     }
-    let cloud = mix(scene.sky_color.rgb * 0.55, scene.sun_color.rgb * 0.95 + scene.sky_color.rgb * 0.15, light);
-    return mix(col, cloud, cover * smoothstep(0.015, 0.22, dir.y) * 0.85);
+    let toward_sun = billow_density(p * 1.65 + l.xz * 0.24);
+    let optics = cloud_optical_coefficients(cover, toward_sun - d0, up, l.y, sun);
+    // Cloud droplets are approximately achromatic in visible light.
+    // Use a neutral diffuse bounce mixed with independently derived
+    // zenith radiance, rather than reusing ground-biased hemisphere tint.
+    let neutral = dot(scene.sky_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let ambient_sky = mix(vec3<f32>(neutral), sky_zenith() * 1.45, 0.55);
+    let cloud = ambient_sky * (0.25 + 0.24 * cover)
+             + scene.sun_color.rgb * (0.11 + 1.19 * optics.y + optics.z);
+    return mix(col, cloud, optics.x);
 }
 
 fn alien_sky(dir: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
