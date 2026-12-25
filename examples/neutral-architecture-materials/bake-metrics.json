@@ -1,0 +1,97 @@
+{
+  "floor": {
+    "title": "TerracottaFloor",
+    "selected_grid": "adaptive",
+    "adaptive": {
+      "samples": 124416,
+      "baked_mae_vs_filtered": 0.0023053421518122964,
+      "baked_mae_vs_raw": 0.0036074156910860106,
+      "uniform_color_mae_vs_filtered": 0.0056523605819325355,
+      "max_edge_spacing_m": [
+        0.03128058965873848,
+        0.030787272743220684
+      ],
+      "min_edge_spacing_m": [
+        0.006471102757559688,
+        0.006832078048631285
+      ]
+    },
+    "regular": {
+      "samples": 124416,
+      "baked_mae_vs_filtered": 0.003316037764180606,
+      "baked_mae_vs_raw": 0.004517815019488234,
+      "uniform_color_mae_vs_filtered": 0.005666543679167532,
+      "max_edge_spacing_m": [
+        0.022222222222222587,
+        0.022222222222222587
+      ],
+      "min_edge_spacing_m": [
+        0.022222222222222143,
+        0.022222222222222143
+      ]
+    },
+    "vertices": 15805,
+    "triangles": 31104,
+    "tile_m": 2.1,
+    "width_m": 3.2,
+    "height_m": 2.4,
+    "linear_mean": [
+      0.07617224244297373,
+      0.020516410002580733,
+      0.010303794448137312
+    ],
+    "source_sha256": "966ff423065e4a4ce9490864fba61fdb491985d4a2c60eb2b85181c7e7edcd5d"
+  },
+  "wall": {
+    "title": "BrickWall",
+    "selected_grid": "adaptive",
+    "adaptive": {
+      "samples": 124416,
+      "baked_mae_vs_filtered": 0.0147943885559149,
+      "baked_mae_vs_raw": 0.020794101036681244,
+      "uniform_color_mae_vs_filtered": 0.01875192080259465,
+      "max_edge_spacing_m": [
+        0.02924159739572607,
+        0.0308452499859595
+      ],
+      "min_edge_spacing_m": [
+        0.014137521699773448,
+        0.013318107787402278
+      ]
+    },
+    "regular": {
+      "samples": 124416,
+      "baked_mae_vs_filtered": 0.016348407762295243,
+      "baked_mae_vs_raw": 0.022160255236362295,
+      "uniform_color_mae_vs_filtered": 0.018694977664858486,
+      "max_edge_spacing_m": [
+        0.022222222222222587,
+        0.022222222222222587
+      ],
+      "min_edge_spacing_m": [
+        0.022222222222222143,
+        0.022222222222222143
+      ]
+    },
+    "vertices": 15805,
+    "triangles": 31104,
+    "tile_m": 2.0,
+    "width_m": 3.2,
+    "height_m": 2.4,
+    "linear_mean": [
+      0.21535728843932286,
+      0.18550766057590035,
+      0.15201422392243868
+    ],
+    "source_sha256": "8ea6dc05692e57f5601a14a192795cb5fb22f4547ec0fe7a0621b20591d06b1a"
+  },
+  "glb_bin_bytes": {
+    "uniform": 1258328,
+    "baked": 1258328
+  },
+  "file_bytes": {
+    "uniform": 1260280,
+    "baked": 1260280
+  },
+  "note": "Same geometry/normal/material ID and buffer length. Existing texture-free vertex-color format; no fine normal/roughness/height, no hardware throughput claim. Adaptive grids evaluated vs regular before choosing. Pre-filtered diffuse 1.5 texture pixels, spatial sampling still coarse."
+}
