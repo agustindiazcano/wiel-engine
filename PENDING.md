@@ -2,6 +2,9 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [ ] 🔴 **Publicar el renderer avanzado** (rama `feat/ultra-graphics`) como `v0.1.7`: falta el permiso del autor.
+- [x] **Renderer avanzado** (`quality.rs`, `post.rs`): calidad configurable de PHOTOREAL. Ver `docs/PERFORMANCE_ARCHITECTURE.md`.
+- [ ] 🟡 **Renderer avanzado**: velocidad por objeto para TAA y desenfoque, historia en un formato más chico, y medir en una placa dedicada.
 - [ ] 🔴 **Publicar los cuartos tras las ventanas** (rama `feat/window-rooms`) como `v0.1.6`: falta el permiso del autor.
 - [x] Cuartos detrás de los vidrios (`MAT_ROOM`), en TOASTER y PHOTOREAL.
 - [x] Support automatic opaque triangles from visible static geometry in v0.1.5.
