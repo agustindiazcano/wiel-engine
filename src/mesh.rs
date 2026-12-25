@@ -1,6 +1,10 @@
 //! Mesh building and preparation: procedural builders, glTF import, terrain grids and automatic
 //! detail levels.
 
+pub mod compact;
+pub mod frond;
+pub mod normals;
+pub mod shell;
 pub mod builder;
 pub mod flat;
 pub mod gltf;
