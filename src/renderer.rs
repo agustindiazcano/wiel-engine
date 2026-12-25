@@ -1072,6 +1072,12 @@ impl Renderer {
         self.static_shadow.is_none() || self.static_shadow_key != Some(self.shadow_key)
     }
 
+    /// Overrides material texture layers with an optional [`crate::textures::TexturePack`],
+    /// or restores the default procedural textures when `None`.
+    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'_>>) {
+        self.materials.apply_pack(&self.queue, pack);
+    }
+
     /// Set before begin_frame. Only affects camera visibility, never shadow submissions.
     pub fn set_cpu_assist(&mut self, forced: Option<bool>, previous_frame_ms: f32) {
         self.assist = if let Some(active) = forced {
