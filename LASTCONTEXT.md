@@ -2,7 +2,7 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
-## Renderer avanzado (2026-12-25, rama `feat/ultra-graphics`, sin publicar)
+## Renderer avanzado (2026-12-25, versión `v0.1.8`)
 - `Renderer::set_quality(Quality)`: con `advanced: false` (por defecto) TOASTER y PHOTOREAL siguen su camino de siempre. Con `true`, PHOTOREAL usa pipelines con las constantes `FX` y `FAR` de `common.wgsl`, que se compilan la primera vez.
 - Orden del cuadro: imagen del cielo, sombras cercanas y lejanas, profundidad, oclusión y contacto, escena, rayos de luz, TAA, bloom y composición.
 - `Lighting::photographic` cambia la luz del mapa: más sol, menos relleno y aire más limpio. Sin eso la imagen salía lavada.
