@@ -1,0 +1,187 @@
+{
+  "scene": {
+    "frames": [
+      {
+        "isotropic_s": 0.07543203000386711,
+        "anisotropic_s": 0.33322503700037487,
+        "reference_s": 6.29656387900468,
+        "samples": 96340,
+        "isotropic_mse": 0.0006424359656065203,
+        "anisotropic_mse": 0.00016596927456294806,
+        "median_aspect": 2.7213097102452544,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      },
+      {
+        "isotropic_s": 0.07880275299248751,
+        "anisotropic_s": 0.3283340229972964,
+        "reference_s": 6.525571948994184,
+        "samples": 96340,
+        "isotropic_mse": 0.000639667541308657,
+        "anisotropic_mse": 0.00016567461490149334,
+        "median_aspect": 2.7213097102451633,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      },
+      {
+        "isotropic_s": 0.07391721599560697,
+        "anisotropic_s": 0.3611859230004484,
+        "reference_s": 6.165890192991355,
+        "samples": 96340,
+        "isotropic_mse": 0.0006431675103050724,
+        "anisotropic_mse": 0.00016656976080215157,
+        "median_aspect": 2.72130971024517,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      },
+      {
+        "isotropic_s": 0.07532443100353703,
+        "anisotropic_s": 0.32976671399956103,
+        "reference_s": 6.320459663998918,
+        "samples": 96340,
+        "isotropic_mse": 0.0006407488878840417,
+        "anisotropic_mse": 0.0001663861327407224,
+        "median_aspect": 2.721309710245167,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      },
+      {
+        "isotropic_s": 0.09224563700263388,
+        "anisotropic_s": 0.35070489000645466,
+        "reference_s": 6.458905011997558,
+        "samples": 96340,
+        "isotropic_mse": 0.0006426825089070669,
+        "anisotropic_mse": 0.0001667852414749397,
+        "median_aspect": 2.7213097102451966,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      },
+      {
+        "isotropic_s": 0.07545277400640771,
+        "anisotropic_s": 0.3272300029930193,
+        "reference_s": 6.218733125002473,
+        "samples": 96340,
+        "isotropic_mse": 0.0006448773455203753,
+        "anisotropic_mse": 0.00016710974260757185,
+        "median_aspect": 2.7213097102450807,
+        "mean_taps": 3.7463888888888888,
+        "max_taps": 8
+      }
+    ],
+    "temporal_delta_mse": [
+      [
+        0.001389343563760312,
+        0.0003915443613404001
+      ],
+      [
+        0.0013934246600775526,
+        0.00039321700298930283
+      ],
+      [
+        0.0013952406071415999,
+        0.0003946530897957695
+      ],
+      [
+        0.0013958318795542054,
+        0.00039516701497993145
+      ],
+      [
+        0.0013992287479245448,
+        0.0003955244885381675
+      ]
+    ],
+    "reference_refinement_mse": 9.001718885030239e-06,
+    "texture_bytes": 12582912,
+    "mip_bytes": 16777212
+  },
+  "benchmark": {
+    "max_abs_difference": 0.0,
+    "tap_counts_equal": true,
+    "timings": [
+      {
+        "anisotropic": 0.32572688000800554,
+        "anisotropic_grouped": 0.26900065201334655
+      },
+      {
+        "anisotropic_grouped": 0.26147307599603664,
+        "anisotropic": 0.41569203599647153
+      },
+      {
+        "anisotropic": 0.3346556119940942,
+        "anisotropic_grouped": 0.26036978799675126
+      },
+      {
+        "anisotropic_grouped": 0.25942759300232865,
+        "anisotropic": 0.32599927998671774
+      },
+      {
+        "anisotropic": 0.3331628479936626,
+        "anisotropic_grouped": 0.28288906600209884
+      },
+      {
+        "anisotropic_grouped": 0.2717186209920328,
+        "anisotropic": 0.323397810003371
+      },
+      {
+        "anisotropic": 0.3198607130034361,
+        "anisotropic_grouped": 0.2591572600067593
+      }
+    ],
+    "old_median_s": 0.32599927998671774,
+    "grouped_median_s": 0.26147307599603664,
+    "speedup": 1.2467795345462611
+  },
+  "refined": {
+    "isotropic_s": 0.07581827299145516,
+    "anisotropic_s": 0.3209719249862246,
+    "reference_s": 27.143985660004546,
+    "samples": 96340,
+    "isotropic_mse": 0.0006347601294951219,
+    "anisotropic_mse": 0.00015998532040768264,
+    "median_aspect": 2.72130971024517,
+    "mean_taps": 3.7463888888888888,
+    "max_taps": 8
+  },
+  "media": {
+    "Anisotropic-Tile-H.mp4": {
+      "frames": 48,
+      "distinct": 48,
+      "fps": "24/1",
+      "error_s": 3.33333333379926e-07,
+      "resolution": [
+        1280,
+        720
+      ]
+    },
+    "Anisotropic-Tile-V.mp4": {
+      "frames": 48,
+      "distinct": 48,
+      "fps": "24/1",
+      "error_s": 3.33333333379926e-07,
+      "resolution": [
+        720,
+        1280
+      ]
+    },
+    "optical-0.mp4": {
+      "frames": 48,
+      "distinct": 48,
+      "fps": "24/1",
+      "error_s": 3.33333333379926e-07,
+      "resolution": [
+        600,
+        360
+      ]
+    },
+    "optical-1.mp4": {
+      "frames": 48,
+      "distinct": 48,
+      "fps": "24/1",
+      "error_s": 3.33333333379926e-07,
+      "resolution": [
+        600,
+        360
+      ]
+    }
+  }
+}
