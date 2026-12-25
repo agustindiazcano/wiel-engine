@@ -151,7 +151,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
                 visibility = textureSampleCompareLevel(shadow_map, shadow_sampler, coord.xy, depth_ref);
             }
             // -log2(vec3(.85,1,.35)*.22); the path grows at grazing incidence.
-            let optical_depth = vec3<f32>(2.41889, 2.18442, 3.69900);
+            let optical_depth = vec3<f32>(0.60472, 0.54610, 0.92475);
             // Snell-limited path through an illustrative effective slab (n=1.40).
             // The material is uncalibrated; no species-specific optical constants.
             let inside_cos = sqrt(1.0 - (1.0 - mu * mu) / (1.4 * 1.4));
@@ -181,7 +181,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
         // for the same reference slab used above. A hemispherical approximation
         // to indirect light, not an extra direct sun or a ray-traced GI pass.
         let reverse_hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(-geo_n.y * 0.5 + 0.5, 0.0, 1.0));
-        color += albedo * reverse_hemi * vec3<f32>(0.141894, 0.171170, 0.051268) * ambient_strength * ao;
+        color += albedo * reverse_hemi * vec3<f32>(0.611467, 0.641257, 0.471806) * ambient_strength * ao;
     }
 
 
