@@ -1,0 +1,31 @@
+{
+  "fidelity": {
+    "height-only": {
+      "max_distance_relative_error": 0.1887707563557135,
+      "max_area_relative_error": 0.2453518438131106,
+      "mean_area_relative_error": 0.24535184381311007,
+      "vertices": 143,
+      "quads": 120
+    },
+    "rigid": {
+      "max_distance_relative_error": 1.7763568394002505e-15,
+      "max_area_relative_error": 2.886579864025407e-15,
+      "mean_area_relative_error": 9.806970050855549e-17,
+      "vertices": 143,
+      "quads": 120
+    }
+  },
+  "benchmark": {
+    "realized": {
+      "median_s": 0.04382235500088427,
+      "traced_peak_bytes": 9144624
+    },
+    "indexed": {
+      "median_s": 0.008741878991713747,
+      "traced_peak_bytes": 6519432
+    },
+    "faces": 19200,
+    "shared_vertices": 19481,
+    "duplicated_positions": 76800
+  }
+}
