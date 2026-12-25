@@ -45,7 +45,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_PLAIN => (polymer, 0.30),
         MAT_PAINT => (paint, 2.2),
         MAT_CONCRETE => (concrete, 4.0),
-        MAT_FOLIAGE => (foliage, 1.4),
+        MAT_FOLIAGE => (foliage, 1.12),
         MAT_RESIN => (resin, 7.0),
         MAT_SKIN => (skin, 0.9),
         MAT_GUNMETAL => (gunmetal, 0.16),
@@ -528,16 +528,25 @@ fn concrete(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.82 + grain * 0.12 }
 }
 
-/// 7: needle / leaf clusters: overlapping strokes with bright tips and dark gaps.
+/// 7: leaf tissue: shallow cuticle relief and lower-frequency
+/// pigment distribution. The geometry provides the leaf silhouettes, so
+/// do not paint a second needle/cluster pattern onto the leaf surface.
+/// Tile coordinates are object-space projections, not botanical leaf UVs;
+/// these are fine tissue-scale variations, not a model of actual venation.
 fn foliage(u: f32, v: f32) -> Texel {
-    let (a1, a2, id) = worley(u, v, 32, 521);
-    let (b1, _, id2) = worley(u, wrap01(v + 0.013), 64, 523);
-    let leaf = smoothstep(0.0, 0.30, a2 - a1);
-    let tuft = tile_fbm(u, v, 8, 3, 541);
-    let h = leaf * 0.55 + (1.0 - b1.min(1.0)) * 0.35;
-    let tone = lerp(0.55, 1.35, h) * lerp(0.75, 1.20, tuft) * lerp(0.85, 1.12, id);
-    let rgb = mix3([tone * 0.94, tone, tone * 0.82], [1.35, 1.12, 0.60], if id2 > 0.90 { 0.40 } else { 0.0 });
-    Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
+    let tissue = tile_fbm(u, v, 4, 4, 541);
+    let wax = tile_noise(u, v, 32, 547);
+    let (f1, f2, _) = worley(u, v, 24, 521);
+    let cell = 1.0-smoothstep(0.015,0.17,f2-f1);
+    let pigment = (tissue-0.5)*0.43 + (wax-0.5)*0.12 + cell*0.050;
+    // Keep mean modulation near prior baked foliage layer; retain
+    // authored geometry tint. Small color differences from tissue scale.
+    let tone = 0.94+pigment;
+    let rgb = [tone*0.95, tone, tone*0.81];
+    let h = 0.52+(wax-0.5)*0.14+(tissue-0.5)*0.16+cell*0.055;
+    // Rougher than a wet plastic surface, but not uniformly matte.
+    let rough = 0.48+0.18*tissue+0.055*cell;
+    Texel {h,rgb,rough}
 }
 
 /// 8: resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
@@ -695,6 +704,41 @@ fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, layer: usize, leve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foliage_cuticle_is_low_relief_and_preserves_baked_tint() {
+        let data = layer_pixels(MAT_FOLIAGE).expect("texture");
+        let count = TEX_SIZE*TEX_SIZE;
+        assert_eq!(data.len(), count*8);
+        let (albedo, normal) = data.split_at(count*4);
+        let sums = albedo.chunks_exact(4).fold([0.0f64;4], |mut acc,p| {
+            for i in 0..4 { acc[i] += p[i] as f64 / 255.; }
+            acc
+        });
+        let mean = sums.map(|v|v/count as f64);
+        assert!((0.40..0.46).contains(&mean[0]));
+        assert!((0.42..0.49).contains(&mean[1]));
+        assert!((0.33..0.41).contains(&mean[2]));
+        // Realistic shallow cuticle: no gravel-scale cavities or tilted
+        // microsurface normals dominating the silhouette.
+        let mut energy = 0.0;
+        let mut ao = 0.0;
+        for p in normal.chunks_exact(4) {
+            let nx = p[0] as f64 / 255. * 2. - 1.;
+            let ny = p[1] as f64 / 255. * 2. - 1.;
+            energy += nx*nx + ny*ny;
+            ao += p[2] as f64 / 255.;
+        }
+        assert!(energy/(count as f64) < 0.08);
+        assert!(ao/count as f64 > 0.94);
+        assert!(mean[3] > 0.52 && mean[3] < 0.67);
+        for i in 0..128 {
+            let u=i as f32/128.;
+            let a=foliage(u,0.);let b=foliage(u,1.);
+            assert!((a.h-b.h).abs()<1e-5);
+            assert!((a.rgb[1]-b.rgb[1]).abs()<1e-5);
+        }
+    }
 
     /// The tables give the same waves as adding them up one by one.
     #[test]
