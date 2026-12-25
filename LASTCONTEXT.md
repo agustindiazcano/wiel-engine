@@ -8,6 +8,12 @@
 - Costo sobre una escena urbana en una UHD 620, comparado con `abshaders` en TOASTER: 7,42 contra 7,46 ms y 7,67 contra 7,46 ms. No hay diferencia medible.
 - 38 tests nativos pasan. No se probó en el navegador ni con el backend GL.
 
+## Engine v0.1.6
+
+- Rooms behind marked window panes (pull request #17).
+- PHOTOREAL only: leaves with their own texture layer (`CUTICLE_LAYER`) and light through them (#20, corrected), and clouds with lit edges by day and at sunset (#22). TOASTER draws both as before.
+- The leaves and the sky were timed only on a software rasterizer, within the noise. Measure them on the UHD 620 with `sandbox/bench_art_shaders.txt` of the game.
+
 ## Engine v0.1.5
 
 Call `use_static_occluders(true)` before `begin_frame` to feed the CPU visibility grid from subsequent visible static draws. The grid tests later submissions only. Up to eight large triangles per mesh LOD are cached at upload and up to 256 triangles are processed per active view. Water, wind deformation, terrain chunks and back faces are excluded. Applications with manually curated panels can leave automatic surfaces off. Native checks and 37 tests passed.
