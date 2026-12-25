@@ -198,11 +198,9 @@ fn space_sky(dir: vec3<f32>) -> vec3<f32> {
     return col + vec3<f32>(1.0, 0.95, 0.88) * (pow(sun, 1800.0) * 12.0 + pow(sun, 60.0) * 0.10);
 }
 
-@fragment
-fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
-    let dir = normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz);
+fn sky_color(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
-    let base = mix(scene.fog_color.rgb, sky_zenith(), smoothstep(0.0, 0.62, up));
+    let base = mix(scene.fog_color.rgb, sky_zenith(), smoothstep(0.0, select(0.62, 0.40, FX), up));
     var col = base;
     if (dir.y > 0.0) {
         if (scene.map_params.x > 0.5) {
@@ -215,9 +213,30 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
         col = space_sky(dir);
     }
     // The nanite storm swallows the sky, leaving a hint of cloud structure.
-    col = mix(col, scene.fog_color.rgb, scene.map_params.y * 0.85);
+    return mix(col, scene.fog_color.rgb, scene.map_params.y * 0.85);
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    var col = sky_color(normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz));
     if (is_toaster()) {
         col = tonemap_aces(col);
     }
     return vec4<f32>(view_filter(col), 1.0);
+}
+
+// Image of the sky for reflections: an octahedron with the horizon halfway out. The sun is left out,
+// since surfaces already mirror it.
+@fragment
+fn fs_sky_image(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = pos.xy / 128.0 * 2.0 - 1.0;
+    var d = vec3<f32>(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+    if (d.y < 0.0) {
+        let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+        let q = (1.0 - abs(p.yx)) * s;
+        d = vec3<f32>(q.x, d.y, q.y);
+    }
+    let dir = normalize(d);
+    let sky = min(sky_color(normalize(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z))), vec3<f32>(3.0));
+    return vec4<f32>(mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y)), 1.0);
 }

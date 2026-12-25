@@ -164,3 +164,21 @@ fragment shading, both run on the same GPU and the gap depends on the shaders al
 - [`meshopt`](https://docs.rs/crate/meshopt/latest): Rust bindings of meshoptimizer.
 - wgpu, [`StagingBelt`](https://docs.rs/crate/wgpu/23.0.1/source/src/util/belt.rs).
 - Three.js forum, [WebGPURenderer on many-mesh scenes](https://discourse.threejs.org/t/webgpurenderer-2x-slower-cpu-and-5-10x-slower-first-frame-than-webglrenderer-on-many-mesh-scenes-r183-same-on-both-backends/91904).
+
+## Advanced renderer (2026-12-25)
+
+`Quality` adds to PHOTOREAL: light from an image of the sky, ambient occlusion with contact shadows, a second static shadow
+map, soft shadows, screen-space reflections, height haze, cloud shadows, light shafts, TAA with upscaling, motion blur,
+bloom and three tone curves. Plain TOASTER and PHOTOREAL keep their shaders: the new code is behind pipeline constants.
+
+- **Two shaders by distance.** Instances, creatures, characters and terrain blocks beyond `detail_distance` use `FAR`:
+  no relief, reflections nor soft shadows. The distance grows with the zoom.
+- **Pixels first.** The scene is drawn at `render_scale` and TAA rebuilds the size of the screen. `Governor` lowers the
+  resolution to hold `target_fps`, without making new images.
+- **TAA**: five color and five depth reads instead of nine and five, and a sharp history only from a scale of 0.85 on. Its
+  first version read 9.5 ms, though in a run without frame pacing; now 4.6 ms on a UHD 620 at 1920x1009.
+- **Light shafts** at a quarter of the side instead of half: 6.7 to 2.3 ms with 12 steps, 17 to 7 ms with 24.
+- Cost by preset: `docs/GRAPHICS.md` of the game.
+
+Ideas from: Jimenez (bloom, bicubic history, multibounce occlusion), McGuire et al. (Scalable Ambient Obscurance),
+Narkowicz (ACES), Sobotka and Wrensch (AgX), Khronos (PBR Neutral) and AMD (CAS).

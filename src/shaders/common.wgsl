@@ -17,7 +17,22 @@ struct SceneUniform {
     light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = no wave is higher
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
     sea: array<vec4<f32>, 15>, // `Sea::pack`: x, z, phase and height of 8 waves, whirlpools (8 to 10), pressures, shape, saturations
+    // Only read with FX. `prev_view_proj` belongs to the last frame.
+    prev_view_proj: mat4x4<f32>,
+    far_light_view_proj: mat4x4<f32>,
+    // [0] x = texels of the shadow map, y = those of the far one (0 = none), z = filter, w = meters of full detail
+    // [1] x = ambient occlusion, y = contact shadows, z = steps of the reflections, w = 1 with the image of the sky
+    // [2] x = haze near the ground, y = cloud shadows, z = 1 with relief, w = wetness
+    // [3] xy = pixels drawn, zw = depth buffer to meters: w / (depth - z)
+    // [4] xy = 1 / size of the images, z = frame, w = anisotropy
+    // [5] x = mip bias, y = 1 with detail on the surfaces, z = 1 with the depth of the scene, w = 1 with the last frame
+    fx: array<vec4<f32>, 6>,
 };
+
+// The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the
+// plain modes do not pay for them.
+override FX: bool = false;
+override FAR: bool = false;
 
 @group(0) @binding(0)
 var<uniform> scene: SceneUniform;
@@ -31,6 +46,24 @@ var mat_albedo_rough: texture_2d_array<f32>;
 var mat_normal_height: texture_2d_array<f32>;
 @group(0) @binding(5)
 var mat_sampler: sampler;
+// Ambient occlusion and contact shadows of this frame, at half size.
+@group(0) @binding(6)
+var screen_light: texture_2d<f32>;
+// Meters along the view, at half size.
+@group(0) @binding(7)
+var screen_depth: texture_2d<f32>;
+@group(0) @binding(8)
+var last_frame: texture_2d<f32>;
+// Sky around the scene as an octahedron, rougher in each mip.
+@group(0) @binding(9)
+var sky_image: texture_2d<f32>;
+@group(0) @binding(10)
+var clamp_sampler: sampler;
+@group(0) @binding(11)
+var far_shadow_map: texture_depth_2d;
+// `shadow_map` without the comparison.
+@group(0) @binding(12)
+var shadow_depth: texture_2d<f32>;
 
 const PI: f32 = 3.14159265359;
 // Must match SHADOW_MAP_SIZE in renderer.rs.
@@ -237,6 +270,128 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}
+
+// ---------------------------------------------------------------- advanced renderer
+const SKY_MIPS: f32 = 5.0;
+
+fn octahedron(d: vec3<f32>) -> vec2<f32> {
+    let p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+    let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    let q = select((1.0 - abs(p.yx)) * s, p, d.y >= 0.0);
+    return q * 0.5 + 0.5;
+}
+
+fn sky_blurred(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
+    return textureSampleLevel(sky_image, clamp_sampler, octahedron(dir), roughness * SKY_MIPS).rgb;
+}
+
+// Interleaved gradient noise (Jimenez), moved every frame.
+fn screen_noise(pixel: vec2<f32>) -> f32 {
+    let p = pixel + 5.588238 * (scene.fx[4].z % 64.0);
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// What the last frame shows in the direction `r` from `p`, and how much to trust it.
+fn screen_reflection(p: vec3<f32>, r: vec3<f32>, pixel: vec2<f32>) -> vec4<f32> {
+    let steps = i32(scene.fx[1].z);
+    let start = (scene.view_proj * vec4<f32>(p, 1.0)).w;
+    let half_size = scene.fx[3].xy * 0.5;
+    // Each step is a fixed part longer than the one before, up to some 80 m.
+    let grow = pow(80.0 / (0.02 * start + 0.06), 1.0 / f32(steps));
+    var t = (0.02 * start + 0.06) * mix(1.0, grow, screen_noise(pixel));
+    var last = 0.0;
+    for (var i = 0; i < steps; i = i + 1) {
+        let clip = scene.view_proj * vec4<f32>(p + r * t, 1.0);
+        let ndc = clip.xy / clip.w;
+        if (clip.w < 0.1 || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) {
+            break;
+        }
+        let at = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * half_size;
+        let behind = clip.w - textureLoad(screen_depth, vec2<i32>(at), 0).r;
+        if (behind > 0.0 && behind < (t - last) * 1.5 + 0.02 * clip.w) {
+            var a = last;
+            var b = t;
+            for (var k = 0; k < 4; k = k + 1) {
+                let m = (a + b) * 0.5;
+                let c = scene.view_proj * vec4<f32>(p + r * m, 1.0);
+                let q = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * half_size;
+                if (c.w > textureLoad(screen_depth, vec2<i32>(q), 0).r) { b = m; } else { a = m; }
+            }
+            let old = scene.prev_view_proj * vec4<f32>(p + r * b, 1.0);
+            let uv = vec2<f32>(old.x / old.w * 0.5 + 0.5, 0.5 - old.y / old.w * 0.5);
+            let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+            // The sky is better known by its own image.
+            if (edge <= 0.0 || old.w <= 0.0) {
+                break;
+            }
+            return vec4<f32>(min(textureSampleLevel(last_frame, clamp_sampler, uv, 0.0).rgb, vec3<f32>(12.0)), smoothstep(0.0, 0.12, edge));
+        }
+        last = t;
+        t = t * grow;
+    }
+    return vec4<f32>(0.0);
+}
+
+// Light that a surface at `p` mirrors from the direction `r`.
+fn mirrored(p: vec3<f32>, r: vec3<f32>, roughness: f32, pixel: vec2<f32>) -> vec3<f32> {
+    if (!FX || FAR || scene.fx[1].w == 0.0) {
+        return sky_env(r);
+    }
+    let sky = sky_blurred(r, roughness);
+    let share = (1.0 - smoothstep(0.22, 0.42, roughness)) * scene.fx[5].w;
+    if (scene.fx[1].z == 0.0 || share <= 0.0) {
+        return sky;
+    }
+    let hit = screen_reflection(p, r, pixel);
+    return mix(sky, hit.rgb, hit.a * share);
+}
+
+fn air_hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1130));
+    let d = q + dot(q, q.yx + 33.33);
+    return fract((d.x + d.y) * d.x * 7.13);
+}
+
+fn air_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(air_hash(i), air_hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(air_hash(i + vec2<f32>(0.0, 1.0)), air_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
+// Sunlight left under the clouds that drift by.
+fn cloud_shade(p: vec3<f32>) -> f32 {
+    if (scene.fx[2].y == 0.0) {
+        return 1.0;
+    }
+    let l = scene.sun_dir.xyz;
+    let q = (p.xz + l.xz / max(l.y, 0.2) * (60.0 - p.y)) * 0.017 + scene.camera_pos.w * vec2<f32>(0.030, 0.012);
+    let d = air_noise(q) * 0.68 + air_noise(q * 2.7 + 9.0) * 0.32;
+    return 1.0 - scene.fx[2].y * smoothstep(0.46, 0.68, d);
+}
+
+// Air between the camera and `p`: its color, and how much of the surface it hides. `t` is the fog of
+// the map and `fog` its color.
+fn air(p: vec3<f32>, v: vec3<f32>, t: f32, fog: vec3<f32>) -> vec4<f32> {
+    if (!FX || scene.fx[2].x == 0.0) {
+        return vec4<f32>(fog, t);
+    }
+    // Haze that halves every 5 m of height, summed along the ray.
+    let to_p = p - scene.camera_pos.xyz;
+    let dist = length(to_p);
+    let k = 0.14;
+    let rise = to_p.y * k;
+    let along = select((1.0 - exp(-rise)) / rise, 1.0 - 0.5 * rise, abs(rise) < 1e-3);
+    let depth = scene.fx[2].x * exp(-max(scene.camera_pos.y, -4.0) * k) * dist * along;
+    let hide = 1.0 - (1.0 - t) * exp(-min(depth, 1.2));
+    var color = fog;
+    if (scene.fx[1].w > 0.0) {
+        // The horizon of the sky and the fog of the map are the same color.
+        let level = normalize(vec3<f32>(-v.x, max(-v.y, 0.03), -v.z));
+        color = mix(fog, sky_blurred(level, 0.75), 0.35);
+    }
+    return vec4<f32>(color, hide);
 }
 
 // ---------------------------------------------------------------- rooms behind windows
@@ -522,7 +677,7 @@ fn golden_ring(p: vec2<f32>, w: vec4<f32>) -> f32 {
     return exp(-k * k) * w.w * 0.0625 * 1.35;
 }
 
-fn golden_surface(p: vec3<f32>, shadow: f32) -> vec4<f32> {
+fn golden_surface(p: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
@@ -554,7 +709,7 @@ fn golden_surface(p: vec3<f32>, shadow: f32) -> vec4<f32> {
 
     let ndh = max(dot(n, normalize(scene.sun_dir.xyz + v)), 0.0);
     let glint = (pow(ndh, 220.0) * 4.2 + pow(ndh, 30.0) * 0.45) * shadow;
-    var col = sky_env(r) * fres + scene.sun_color.rgb * glint;
+    var col = mirrored(p, r, 0.05, pixel) * fres + scene.sun_color.rgb * glint;
     var a = max(fres, clamp(glint, 0.0, 1.0));
 
     var crest = wave.x * 0.9;
@@ -622,9 +777,9 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
 }
 
 // Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
-fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
+fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     if (golden_optics()) {
-        return golden_surface(p, shadow);
+        return golden_surface(p, shadow, pixel);
     }
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
@@ -658,10 +813,11 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let light = water_light(shadow);
 
     var a = mix(1.0, fres, clear);
-    var col = mix(body * light, sky_env(r), fres);
+    let mirror_sky = mirrored(p, r, 0.05, pixel);
+    var col = mix(body * light, mirror_sky, fres);
     // Light through the crests that lean toward the viewer.
     let crest = max(r1.a * 0.65 + r2.a * 0.35 - 0.55, 0.0);
-    col = mix(col, sky_env(r) * fres + vec3<f32>(0.004, 0.060, 0.055) * light * crest, clear);
+    col = mix(col, mirror_sky * fres + vec3<f32>(0.004, 0.060, 0.055) * light * crest, clear);
     // The shadow of a ship darkens the water, not only what is under it.
     let dim = (1.0 - shadow) * 0.30 * clear;
     a = a + (1.0 - a) * dim;

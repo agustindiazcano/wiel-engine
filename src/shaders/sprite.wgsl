@@ -58,9 +58,15 @@ fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
     if (r2 >= 1.0) {
         discard;
     }
+    // Fades where it goes into something, instead of ending in a line.
+    var soft = 1.0;
+    if (FX && scene.fx[5].z > 0.0) {
+        let behind = textureLoad(screen_depth, vec2<i32>(in.clip.xy * 0.5), 0).r - 1.0 / in.clip.w;
+        soft = smoothstep(0.0, 0.7, behind);
+    }
     if (in.params.z < 0.0) {
         // Light in the air: only adds
-        var glow = in.color.rgb * (-in.params.z) * in.color.a * (1.0 - r2) * (1.0 - r2) * (1.0 - 0.7 * fog_factor(in.dist));
+        var glow = in.color.rgb * (-in.params.z) * (in.color.a * soft) * (1.0 - r2) * (1.0 - r2) * (1.0 - 0.7 * fog_factor(in.dist));
         if (is_toaster()) {
             glow = tonemap_aces(glow);
         }
@@ -70,7 +76,7 @@ fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
     let noise = billow(q) * 0.62 + billow(q * 2.7 + 11.0) * 0.38;
     // Billows eat the edge, and the whole puff as it fades
     let body = (1.0 - r2) * 1.15 - (1.0 - noise) * 1.05 + 0.10 - in.params.w * 0.85;
-    let alpha = smoothstep(0.0, 0.55, body) * in.color.a;
+    let alpha = smoothstep(0.0, 0.55, body) * in.color.a * soft;
     if (alpha < 0.004) {
         discard;
     }

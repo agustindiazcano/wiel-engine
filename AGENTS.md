@@ -47,6 +47,8 @@ src/                         # Librería `wiel_engine`
 ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 ├── characters.rs        # Personajes texturados con skinning (.chr/.tex, BC1/BC3, 3 LODs)
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
+├── quality.rs           # `Quality`: ajustes del renderer avanzado, presets y resolución dinámica
+├── post.rs              # Pases de pantalla del renderer avanzado (`post.wgsl`)
 ├── renderer.rs          # Forward Renderer en wgpu (sombras estáticas en caché, main pass, HUD 2D)
 └── shaders/
     ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)

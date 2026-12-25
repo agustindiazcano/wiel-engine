@@ -162,6 +162,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
+    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
     return vec4<f32>(view_filter(tonemap_aces(w.rgb / max(w.a, 1e-3))) * w.a, w.a);
 }

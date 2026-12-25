@@ -2,6 +2,15 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
+## Renderer avanzado (2026-12-25, versión `v0.1.8`)
+- `Renderer::set_quality(Quality)`: con `advanced: false` (por defecto) TOASTER y PHOTOREAL siguen su camino de siempre. Con `true`, PHOTOREAL usa pipelines con las constantes `FX` y `FAR` de `common.wgsl`, que se compilan la primera vez.
+- Orden del cuadro: imagen del cielo, sombras cercanas y lejanas, profundidad, oclusión y contacto, escena, rayos de luz, TAA, bloom y composición.
+- `Lighting::photographic` cambia la luz del mapa: más sol, menos relleno y aire más limpio. Sin eso la imagen salía lavada.
+- El grupo de recursos simple no lee `post.sky`: se usa mientras se dibuja esa imagen.
+- Sin ventana, `render` espera al cuadro anterior: antes los cuadros se acumulaban y `gpu_ms` mezclaba pruebas seguidas.
+- `Renderer::finish` antes de salir: el driver Vulkan de Intel falla a veces al destruir los recursos.
+- 45 tests pasan y wiel3d compila para wasm32. No se probó en el navegador ni con GL.
+
 ## Cuartos detrás de las ventanas (2026-12-24, rama `feat/window-rooms`, sin publicar)
 - `room_color` y `room_light` en `common.wgsl` dibujan paredes, puerta, muebles y lámpara siguiendo la mirada dentro de una caja. No usan texturas ni geometría.
 - `vs_static.wgsl` reconoce los vidrios por el número de parte negativo (`Vertex::room_part` en `types.rs`). El vértice no creció. Las mallas que no lo usan se ven igual.

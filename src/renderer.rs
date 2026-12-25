@@ -10,6 +10,8 @@ use crate::shaders::{self, shader_file};
 use crate::shaders::wgsl;
 
 use crate::gpu_timer::GpuTimer;
+use crate::post::{self, Post};
+use crate::quality::{Governor, Quality};
 use winit::window::Window;
 
 use crate::geometry::{GeometryArena, GpuMesh};
@@ -32,6 +34,14 @@ const SHADOW_CENTER_Y: f32 = 1.0;
 const SHADOW_DIST: f32 = 65.0;
 const SHADOW_NEAR: f32 = 1.0;
 const SHADOW_FAR: f32 = 140.0;
+/// Second shadow map of the advanced renderer, only with what never moves.
+const FAR_SHADOW_SIZE: u32 = 2048;
+const FAR_SHADOW: ShadowBox = ShadowBox { half: 170.0, cell: 16.0, dist: 260.0, far: 620.0 };
+const NEAR_SHADOW: ShadowBox = ShadowBox { half: SHADOW_HALF_EXTENT, cell: SHADOW_CELL, dist: SHADOW_DIST, far: SHADOW_FAR };
+/// Smaller casters are lost in the far shadow map.
+const MIN_FAR_CASTER_RADIUS: f32 = 1.1;
+/// Buckets of instances: every level with the full shader, then every level with the cheap one.
+const BUCKETS: usize = MAX_LODS * 2;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// About 2 mm of depth resolution over the shadow box.
@@ -58,6 +68,50 @@ const INITIAL_HUD_VERTEX_CAPACITY: usize = 1024;
 pub const MAX_SPRITES: usize = 1024;
 /// Holds a typical frame of instances, HUD vertices and the scene uniform.
 const UPLOAD_CHUNK_SIZE: u64 = 256 * 1024;
+
+/// Part of the world that a shadow map covers, in meters.
+#[derive(Copy, Clone)]
+struct ShadowBox {
+    half: f32,
+    /// The box moves in steps of this size.
+    cell: f32,
+    dist: f32,
+    far: f32,
+}
+
+/// What the advanced renderer adds to the pipelines of a scene.
+struct Advanced {
+    near: ScenePipelines,
+    /// Without sky, water nor sprites, which are the ones of `near`.
+    far: ScenePipelines,
+    depth: DepthPipelines,
+    sky_image: wgpu::RenderPipeline,
+}
+
+/// Depth of the whole scene, before it is shaded.
+struct DepthPipelines {
+    statics: wgpu::RenderPipeline,
+    /// One per rig.
+    creatures: Vec<wgpu::RenderPipeline>,
+}
+
+/// Shaders of a mode: `FX` and `FAR` in common.wgsl.
+#[derive(Copy, Clone, PartialEq)]
+pub(crate) enum Shading {
+    Plain,
+    Near,
+    Far,
+}
+
+impl Shading {
+    pub(crate) fn constants(self) -> std::collections::HashMap<String, f64> {
+        match self {
+            Self::Plain => Default::default(),
+            _ => [("FX".to_string(), 1.0), ("FAR".to_string(), (self == Self::Far) as u32 as f64)].into(),
+        }
+    }
+}
+
 struct BloomResources {
     hdr_view: wgpu::TextureView,
     bloom_a_view: wgpu::TextureView,
@@ -126,6 +180,8 @@ enum Stage {
     Opaque,
     /// Writes depth and no color.
     DepthPrepass,
+    /// The same in a pass without color.
+    DepthOnly,
     /// Shades what the prepass left visible.
     AfterPrepass,
     /// Blends over the opaque scene without writing depth.
@@ -164,7 +220,7 @@ struct CreatureBatch {
     mesh_near: usize,
     mesh_far: usize,
     near: Vec<CreatureInstance>,
-    far: [Vec<CreatureInstance>; MAX_LODS],
+    far: [Vec<CreatureInstance>; BUCKETS],
     shadow: Vec<CreatureInstance>,
     buffer: wgpu::Buffer,
     capacity: usize,
@@ -207,17 +263,20 @@ impl CreatureBatch {
     }
 
     /// Returns (draw calls, triangles).
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline, cheap: &wgpu::RenderPipeline) -> (u32, u32) {
         let near = &arena.meshes[self.mesh_near];
         let far = &arena.meshes[self.mesh_far];
         let mut start = self.near.len() as u32;
-        let levels = self.far.iter().zip(&far.lods).map(|(bucket, lod)| {
+        let mut levels = self.far.iter().enumerate().map(|(i, bucket)| {
             let range = start..start + bucket.len() as u32;
             start = range.end;
-            (far, lod.range.clone(), range)
+            // Buckets of levels that the mesh lacks are empty.
+            (far, far.lods[(i % MAX_LODS).min(far.lods.len() - 1)].range.clone(), range)
         });
         let detailed = (near, near.lods[0].range.clone(), 0..self.near.len() as u32);
-        self.draw_ranges(pass, arena, pipeline, std::iter::once(detailed).chain(levels))
+        let a = self.draw_ranges(pass, arena, pipeline, std::iter::once(detailed).chain(levels.by_ref().take(MAX_LODS)));
+        let b = self.draw_ranges(pass, arena, cheap, levels);
+        (a.0 + b.0, a.1 + b.1)
     }
 
     fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
@@ -254,6 +313,7 @@ impl CreatureBatch {
 /// Cached depth of the static casters.
 struct StaticShadow {
     view: wgpu::TextureView,
+    size: u32,
     restore_pipeline: wgpu::RenderPipeline,
     restore_input: wgpu::BindGroup,
 }
@@ -331,6 +391,36 @@ pub struct Renderer {
     shadow_bind_group: wgpu::BindGroup,
     scene_bind_group: wgpu::BindGroup,
 
+    // Advanced renderer
+    quality: Quality,
+    /// Whether this frame uses it.
+    advanced: bool,
+    post: Post,
+    governor: Governor,
+    timing: bool,
+    watched: bool,
+    can_time: bool,
+    wetness: f32,
+    fancy: Option<Advanced>,
+    /// They take turns to read the last frame.
+    fancy_groups: Option<[wgpu::BindGroup; 2]>,
+    scene_bgl: wgpu::BindGroupLayout,
+    shadow_bgl: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
+    /// Sampler of the materials, with the anisotropy it was made with.
+    sharp_sampler: (u16, wgpu::Sampler),
+    shadow_size: u32,
+    far_shadow: Option<FarShadow>,
+    far_shadow_key: Option<(Mat4, u32)>,
+    /// Key of this frame, if the far map is on.
+    far_key: Option<(Mat4, u32)>,
+    far_center: Vec3,
+    far_casters: Vec<Vec<InstanceRaw>>,
+    /// Smallest instance that is drawn, over its distance.
+    min_angle: f32,
+    /// Squared distance where the cheap shader takes over.
+    detail2: f32,
+
     // Pipelines
     shadow_pipeline: wgpu::RenderPipeline,
     /// One per rig.
@@ -355,7 +445,7 @@ pub struct Renderer {
     arena: GeometryArena,
 
     // Dynamic instance batching, per mesh and detail level
-    pending_instances: Vec<[Vec<InstanceRaw>; MAX_LODS]>,
+    pending_instances: Vec<[Vec<InstanceRaw>; BUCKETS]>,
     /// Moving casters, and static ones gathered only in frames that draw them.
     dynamic_casters: Vec<Vec<InstanceRaw>>,
     static_casters: Vec<Vec<InstanceRaw>>,
@@ -401,6 +491,13 @@ pub struct Renderer {
     light_len: usize,
 }
 
+struct FarShadow {
+    view: wgpu::TextureView,
+    /// Scene uniform with the matrix of this map in place of the near one.
+    uniform: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
 impl Renderer {
     /// Without a window, frames are drawn to an offscreen image.
     pub async fn new(window: Option<Arc<Window>>, content: &Content<'_>, options: &Options) -> Self {
@@ -422,7 +519,8 @@ impl Renderer {
         let adapter = request_adapter_with_fallback(instance, surface.as_ref()).await;
         let info = adapter.get_info();
         println!("[renderer] {} ({:?})", info.name, info.backend);
-        let timing_features = if options.gpu_timing { adapter.features() & wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
+        // Also used to hold the frame rate (`Quality::target_fps`).
+        let timing_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
 
         let rg11b10 = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         let hdr_format = if rg11b10.is_empty() {
@@ -497,8 +595,8 @@ impl Renderer {
         let offscreen = configure_target(surface.as_ref(), &device, &config);
 
         let depth_view = create_depth_view(&device, width, height);
-        let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device));
-        let shadow_view = create_shadow_map(&device, "shadow_map");
+        let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device, SHADOW_MAP_SIZE));
+        let shadow_view = create_shadow_map(&device, "shadow_map", SHADOW_MAP_SIZE);
         let mut materials = ProceduralTextures::new(&device, &queue, options.lazy);
         materials.load(&queue, used_materials(meshes));
 
@@ -525,7 +623,8 @@ impl Renderer {
             ..Default::default()
         });
 
-        let gpu_timer = (!timing_features.is_empty()).then(|| GpuTimer::new(&device, &queue));
+        let can_time = !timing_features.is_empty();
+        let gpu_timer = (can_time && options.gpu_timing).then(|| GpuTimer::new(&device, &queue));
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene_uniform_buffer"),
             size: std::mem::size_of::<SceneUniform>() as wgpu::BufferAddress,
@@ -613,40 +712,45 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // From here on, only for the advanced renderer
+                flat_texture(6, true),
+                flat_texture(7, false),
+                flat_texture(8, true),
+                flat_texture(9, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                flat_texture(12, false),
             ],
         });
-        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene_bind_group"),
-            layout: &scene_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: scene_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(
-                        &materials.albedo_roughness_view,
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&materials.normal_height_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&materials.sampler),
-                },
-            ],
-        });
+        let post = Post::new(&device, &queue, hdr_format);
+        let plain = SceneInputs {
+            buffer: &scene_buffer,
+            shadow: &shadow_view,
+            shadow_sampler: &shadow_sampler,
+            materials: &materials,
+            material_sampler: &materials.sampler,
+            screen_light: &post.blank,
+            screen_depth: &post.blank,
+            last_frame: &post.blank,
+            far_shadow: &post.blank_depth,
+            sky: &post.blank,
+            post: &post,
+        };
+        let scene_bind_group = create_scene_group(&device, &scene_bgl, &plain);
 
         // Bloom post-process bind group layout: 0 = src_tex, 1 = src_sampler, 2 = bloom_tex
         let bloom_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -708,10 +812,10 @@ impl Renderer {
         let shadow_pipeline = shadow_pipe(&toaster_shaders.statics, InstanceRaw::desc());
         let creature_shadow_pipelines = toaster_shaders.creatures.iter().map(|m| shadow_pipe(m, CreatureInstance::desc())).collect();
 
-        let toaster = scene_pipelines(&device, GraphicsMode::Toaster, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format);
+        let toaster = scene_pipelines(&device, GraphicsMode::Toaster, &scene_pipeline_layout, &toaster_shaders, &sky_shader, surface_format, Shading::Plain);
         let photoreal = (!options.lazy).then(|| {
             let modules = scene_modules(&device, GraphicsMode::Photoreal, content.rigs, shader_dir);
-            scene_pipelines(&device, GraphicsMode::Photoreal, &scene_pipeline_layout, &modules, &sky_shader, hdr_format)
+            scene_pipelines(&device, GraphicsMode::Photoreal, &scene_pipeline_layout, &modules, &sky_shader, hdr_format, Shading::Plain)
         });
 
         // Fullscreen HDR bloom post-process pipelines
@@ -822,6 +926,28 @@ impl Renderer {
             bloom_sampler,
             bloom,
             uniform: bytemuck::Zeroable::zeroed(),
+            quality: Quality::default(),
+            advanced: false,
+            post,
+            governor: Governor::default(),
+            timing: options.gpu_timing,
+            watched: false,
+            can_time,
+            wetness: 0.0,
+            fancy: None,
+            fancy_groups: None,
+            sharp_sampler: (1, materials.sampler.clone()),
+            scene_bgl,
+            shadow_bgl,
+            shadow_sampler,
+            shadow_size: SHADOW_MAP_SIZE,
+            far_shadow: None,
+            far_shadow_key: None,
+            far_key: None,
+            far_center: Vec3::ZERO,
+            far_casters: vec![Vec::new(); meshes.len()],
+            min_angle: MIN_ANGULAR_RADIUS,
+            detail2: f32::MAX,
             scene_buffer,
             shadow_bind_group,
             scene_bind_group,
@@ -883,6 +1009,7 @@ impl Renderer {
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
         self.static_casters.resize_with(meshes.len(), Vec::new);
+        self.far_casters.resize_with(meshes.len(), Vec::new);
         self.invalidate_static_shadows();
     }
 
@@ -928,7 +1055,7 @@ impl Renderer {
         for bucket in self.pending_instances.iter_mut().flatten() {
             bucket.clear();
         }
-        for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters) {
+        for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters).chain(&mut self.far_casters) {
             bucket.clear();
         }
         self.creatures.iter_mut().for_each(CreatureBatch::clear);
@@ -945,24 +1072,42 @@ impl Renderer {
         }
         self.frustum = frustum;
         self.camera_pos = camera_pos;
-        self.shadow_center = snap_shadow_center(camera_target);
+        self.shadow_center = snap_shadow_center(camera_target, NEAR_SHADOW);
         self.graphics_mode = graphics_mode;
+        self.prepare_advanced();
         if graphics_mode == GraphicsMode::Photoreal && self.photoreal.is_none() {
             let dir = self.shader_dir.as_deref();
             let sky = shaders::module(&self.device, "sky_shader", wgsl!(in dir; "common.wgsl", "sky.wgsl"));
             let modules = scene_modules(&self.device, graphics_mode, &self.rigs, dir);
-            self.photoreal = Some(scene_pipelines(&self.device, graphics_mode, &self.scene_layout, &modules, &sky, self.hdr_format));
+            self.photoreal = Some(scene_pipelines(&self.device, graphics_mode, &self.scene_layout, &modules, &sky, self.hdr_format, Shading::Plain));
         }
         // The length of the second row of view-projection is cot(fov_y / 2).
         let cot = view_proj.row(1).truncate().length();
-        let pixels_per_radian = cot * self.size.1 as f32 * 0.5;
+        let height = if self.advanced { self.post.drawn.1 } else { self.size.1 };
+        let pixels_per_radian = cot * height as f32 * 0.5;
         self.lod_slope = self.by_mode(LOD_ERROR_PX) / pixels_per_radian.max(1.0);
+        self.min_angle = MIN_ANGULAR_RADIUS;
+        self.detail2 = f32::MAX;
+        if graphics_mode == GraphicsMode::Photoreal {
+            self.lod_slope /= self.quality.mesh_detail.max(0.1);
+            self.min_angle /= self.quality.draw_distance.max(0.1);
+        }
+        // A telescopic sight brings things close: what counts is their size on the screen.
+        let detail = self.quality.detail_distance * (cot / 2.0).max(1.0);
+        if self.advanced {
+            self.detail2 = detail * detail;
+        }
 
+        let mut relit = *look;
+        if self.advanced && self.quality.environment && look.view == crate::lighting::View::Eye {
+            relit.lighting = look.lighting.photographic(&look.sky);
+        }
+        let look = &relit;
         let preset = &look.lighting;
         self.clear_color = preset.fog_color;
         self.sun_dir = preset.sun_dir;
 
-        let light_view_proj = compute_snapped_light_view_proj(self.shadow_center, preset.sun_dir);
+        let light_view_proj = compute_snapped_light_view_proj(self.shadow_center, preset.sun_dir, NEAR_SHADOW, self.shadow_size);
         self.shadow_key = (light_view_proj, look.scene);
         let norm_flash_dir = if flash_dir.length_squared() > 1e-6 {
             flash_dir.normalize()
@@ -1021,8 +1166,183 @@ impl Renderer {
             light_count: [0.0, look.clear_water as u32 as f32, look.view as u32 as f32, look.sea.map_or(look.waves.max(0.0), |s| s.crest())],
             point_lights: [[0.0; 4]; MAX_POINT_LIGHTS * 2],
             sea: look.sea.unwrap_or_else(|| crate::sea::Sea::swell(look.waves.max(0.0), elapsed_time)).pack(),
+            prev_view_proj: [[0.0; 4]; 4],
+            far_light_view_proj: [[0.0; 4]; 4],
+            fx: [[0.0; 4]; 6],
         };
+        self.far_key = None;
+        if self.advanced {
+            self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail);
+        } else {
+            self.post.forget();
+        }
         self.light_len = 0;
+    }
+
+    /// Settings of PHOTOREAL from the next frame on. The first time that the advanced renderer is
+    /// used there is a pause while its shaders are compiled.
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.quality = quality;
+    }
+
+    pub fn quality(&self) -> &Quality {
+        &self.quality
+    }
+
+    /// Whether the frame that began uses the advanced renderer.
+    pub fn is_advanced(&self) -> bool {
+        self.advanced
+    }
+
+    /// How wet the ground is, from 0 to 1, with `Quality::wet_surfaces`.
+    pub fn set_wetness(&mut self, wetness: f32) {
+        self.wetness = wetness;
+    }
+
+    /// Waits for the GPU to finish. To be called before the program ends.
+    pub fn finish(&self) {
+        self.device.poll(wgpu::Maintain::Wait);
+    }
+
+    /// Measures the GPU while `on`, besides what `Options::gpu_timing` asked for.
+    pub fn time_gpu(&mut self, on: bool) {
+        self.watched = on;
+    }
+
+    /// Pixels that the scene is drawn with.
+    pub fn drawn_size(&self) -> (u32, u32) {
+        if self.advanced { self.post.drawn } else { self.size }
+    }
+
+    /// Makes the images and shaders that the settings need.
+    fn prepare_advanced(&mut self) {
+        let q = self.quality;
+        self.advanced = q.advanced && self.graphics_mode == GraphicsMode::Photoreal && self.variant.is_none();
+        let size = if self.advanced { q.shadow_size.clamp(512, self.device.limits().max_texture_dimension_2d) } else { SHADOW_MAP_SIZE };
+        let resized = size != self.shadow_size;
+        if resized {
+            self.shadow_size = size;
+            self.shadow_view = create_shadow_map(&self.device, "shadow_map", size);
+            if let Some(cache) = &mut self.static_shadow {
+                cache.resize(&self.device, size);
+            }
+            self.static_shadow_key = None;
+            let post = &self.post;
+            let plain = SceneInputs {
+                buffer: &self.scene_buffer,
+                shadow: &self.shadow_view,
+                shadow_sampler: &self.shadow_sampler,
+                materials: &self.materials,
+                material_sampler: &self.materials.sampler,
+                screen_light: &post.blank,
+                screen_depth: &post.blank,
+                last_frame: &post.blank,
+                far_shadow: &post.blank_depth,
+            sky: &post.blank,
+                post,
+            };
+            self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+        }
+        let wants_timer = self.timing || self.watched || self.advanced && q.target_fps > 0.0;
+        if wants_timer != self.gpu_timer.is_some() && self.can_time {
+            self.gpu_timer = wants_timer.then(|| GpuTimer::new(&self.device, &self.queue));
+        }
+        if !self.advanced {
+            return;
+        }
+        let factor = self.governor.step(self.gpu_timer.as_ref().map_or(0.0, |t| t.total_ms()), q.target_fps);
+        let dir = self.shader_dir.as_deref();
+        if self.fancy.is_none() {
+            let sky = shaders::module(&self.device, "sky_shader", wgsl!(in dir; "common.wgsl", "sky.wgsl"));
+            let modules = scene_modules(&self.device, GraphicsMode::Photoreal, &self.rigs, dir);
+            let build = |shading| scene_pipelines(&self.device, GraphicsMode::Photoreal, &self.scene_layout, &modules, &sky, self.hdr_format, shading);
+            let depth = |module: &wgpu::ShaderModule, instances| geometry_pipeline(&self.device, &self.scene_layout, module, instances, None, Stage::DepthOnly, Shading::Near);
+            self.fancy = Some(Advanced {
+                near: build(Shading::Near),
+                far: build(Shading::Far),
+                depth: DepthPipelines {
+                    statics: depth(&modules.statics, InstanceRaw::desc()),
+                    creatures: modules.creatures.iter().map(|m| depth(m, CreatureInstance::desc())).collect(),
+                },
+                sky_image: create_sky_image_pipeline(&self.device, &self.scene_layout, &sky, self.hdr_format),
+            });
+            if let Some(c) = &mut self.characters {
+                c.build_advanced(&self.device, dir, &self.scene_bgl, DEPTH_FORMAT, self.hdr_format);
+            }
+        }
+        let mut changed = self.post.prepare(&self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
+        if self.sharp_sampler.0 != q.anisotropy {
+            self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
+            changed = true;
+        }
+        let far = q.far_shadows && self.static_shadow.is_some();
+        if far != self.far_shadow.is_some() {
+            self.far_shadow = far.then(|| create_far_shadow(&self.device, &self.shadow_bgl));
+            self.far_shadow_key = None;
+            changed = true;
+        }
+        if changed || self.fancy_groups.is_none() {
+            let [light, depth, a, b] = self.post.scene_inputs();
+            // The image that is being written is the other one.
+            self.fancy_groups = Some([b, a].map(|last_frame| {
+                create_scene_group(&self.device, &self.scene_bgl, &SceneInputs {
+                    buffer: &self.scene_buffer,
+                    shadow: &self.shadow_view,
+                    shadow_sampler: &self.shadow_sampler,
+                    materials: &self.materials,
+                    material_sampler: &self.sharp_sampler.1,
+                    screen_light: light,
+                    screen_depth: depth,
+                    last_frame,
+                    far_shadow: self.far_shadow.as_ref().map_or(&self.post.blank_depth, |f| &f.view),
+                    sky: &self.post.sky,
+                    post: &self.post,
+                })
+            }));
+        }
+    }
+
+    /// The part of the uniform that belongs to the advanced renderer.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_advanced(&mut self, eye: Vec3, target: Vec3, view_proj: Mat4, light_view_proj: Mat4, look: &SceneLook, time: f32, detail: f32) {
+        let q = self.quality;
+        let sun = &look.lighting;
+        let space = look.sky.space.is_some();
+        let goggles = look.view != crate::lighting::View::Eye;
+        let view = post::View {
+            eye,
+            view_proj,
+            light_view_proj,
+            sun_dir: sun.sun_dir,
+            sun_color: sun.sun_color,
+            time,
+            scene: look.scene,
+            plain: goggles || space,
+        };
+        let (jittered, prev, valid) = self.post.begin(&self.queue, &q, &view);
+        let u = &mut self.uniform;
+        u.view_proj = jittered.to_cols_array_2d();
+        u.inv_view_proj = jittered.inverse().to_cols_array_2d();
+        u.prev_view_proj = prev.to_cols_array_2d();
+        if self.far_shadow.is_some() {
+            self.far_center = snap_shadow_center(target, FAR_SHADOW);
+            let m = compute_snapped_light_view_proj(self.far_center, sun.sun_dir, FAR_SHADOW, FAR_SHADOW_SIZE);
+            u.far_light_view_proj = m.to_cols_array_2d();
+            self.far_key = Some((m, look.scene));
+        }
+        let on = |yes: bool| yes as u32 as f32;
+        let (w, h) = self.post.drawn;
+        let (aw, ah) = self.post.allocated();
+        // Clouds only pass over places with a sky and a sun.
+        let clouds = q.cloud_shadows && !space && !look.sky.alien && look.sky.scorched < 0.3 && look.sky.time_of_day != crate::types::TimeOfDay::Night;
+        u.fx = [
+            [self.shadow_size as f32, on(self.far_shadow.is_some()) * FAR_SHADOW_SIZE as f32, q.shadow_filter as f32, detail],
+            [on(q.ao_taps > 0), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
+            [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, on(q.parallax), on(q.wet_surfaces) * self.wetness],
+            [w as f32, h as f32, 0.0, 0.0],
+            [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(q.taa), q.anisotropy as f32],
+            [if q.taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],
+        ];
     }
 
     /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
@@ -1056,7 +1376,7 @@ impl Renderer {
         let sky = shaders::module(&self.device, "sky_variant", wgsl!(in Some(dir); "common.wgsl", "sky.wgsl"));
         let build = |mode, format| {
             let modules = scene_modules(&self.device, mode, &self.rigs, Some(dir));
-            scene_pipelines(&self.device, mode, &self.scene_layout, &modules, &sky, format)
+            scene_pipelines(&self.device, mode, &self.scene_layout, &modules, &sky, format, Shading::Plain)
         };
         let set = [build(GraphicsMode::Toaster, self.color_format), build(GraphicsMode::Photoreal, self.hdr_format)];
         self.variants.push(set);
@@ -1065,11 +1385,28 @@ impl Renderer {
     /// Forgets the cached static shadows. Call before `begin_frame` when world props change.
     pub fn invalidate_static_shadows(&mut self) {
         self.static_shadow_key = None;
+        self.far_shadow_key = None;
     }
 
     /// Whether this frame has to rasterize the static casters.
     fn draws_static_casters(&self) -> bool {
         self.static_shadow.is_none() || self.static_shadow_key != Some(self.shadow_key)
+    }
+
+    fn draws_far_casters(&self) -> bool {
+        self.far_key.is_some() && self.far_key != self.far_shadow_key
+    }
+
+    /// Keeps a static caster for the shadow maps that are drawn this frame.
+    fn keep_static_caster(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32) {
+        if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
+            let caster = self.shadow_mesh(mesh);
+            self.static_casters[caster].push(instance);
+        }
+        if self.draws_far_casters() && self.arena.meshes[mesh.0].traits.casts_shadow && radius > MIN_FAR_CASTER_RADIUS && in_shadow_box(self.far_center, center, radius, FAR_SHADOW) {
+            let caster = self.shadow_mesh(mesh);
+            self.far_casters[caster].push(instance);
+        }
     }
 
     /// Overrides material texture layers with an optional [`crate::textures::TexturePack`],
@@ -1131,19 +1468,12 @@ impl Renderer {
     pub fn submit_static(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
         self.submit_visible(mesh, instance, center, radius, true);
-        if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
-            let caster = self.shadow_mesh(mesh);
-            self.static_casters[caster].push(instance);
-        }
+        self.keep_static_caster(mesh, instance, center, radius);
     }
 
     /// The shadow of a static instance that is not drawn itself.
     pub fn submit_static_shadow(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
-        let mesh = mesh.into();
-        if self.draws_static_casters() && self.casts_into_shadow_map(mesh, center, radius) {
-            let caster = self.shadow_mesh(mesh);
-            self.static_casters[caster].push(instance);
-        }
+        self.keep_static_caster(mesh.into(), instance, center, radius);
     }
 
     fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) {
@@ -1155,7 +1485,7 @@ impl Renderer {
             return;
         }
         let d2 = center.distance_squared(self.camera_pos);
-        if radius > 0.0 && radius * radius < d2 * MIN_ANGULAR_RADIUS * MIN_ANGULAR_RADIUS {
+        if radius > 0.0 && radius * radius < d2 * self.min_angle * self.min_angle {
             self.culled_count += 1;
             return;
         }
@@ -1173,7 +1503,8 @@ impl Renderer {
         } else {
             0
         };
-        self.pending_instances[mesh_idx][lod].push(instance);
+        let cheap = d2 > self.detail2 && radius > 0.0 && (d2.sqrt() - radius).max(0.0).powi(2) > self.detail2;
+        self.pending_instances[mesh_idx][lod + if cheap { MAX_LODS } else { 0 }].push(instance);
         if rigid && self.surfaces_left > 0 && radius > 0.0 && d2 < radius * radius * 400.0 {
             if let Some(triangles) = self.arena.meshes[mesh_idx].surfaces.get(lod) {
                 for tri in triangles.iter().take(self.surfaces_left) {
@@ -1193,7 +1524,7 @@ impl Renderer {
     fn casts_into_shadow_map(&self, mesh: MeshIndex, center: Vec3, radius: f32) -> bool {
         self.arena.meshes[mesh.0].traits.casts_shadow
             && !(radius > 0.0 && radius < MIN_CASTER_RADIUS)
-            && in_shadow_box(self.shadow_center, center, radius)
+            && in_shadow_box(self.shadow_center, center, radius, NEAR_SHADOW)
     }
 
     /// Mesh that casts the shadow of `mesh`.
@@ -1237,18 +1568,19 @@ impl Renderer {
         if !visible {
             self.culled_count += 1;
         }
-        let shadow = in_shadow_box(self.shadow_center, center, radius) && self.shadow_reaches_view(center, radius);
+        let shadow = in_shadow_box(self.shadow_center, center, radius, NEAR_SHADOW) && self.shadow_reaches_view(center, radius);
         let distance = center.distance(self.camera_pos);
         let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
+        let cheap = distance * distance > self.detail2;
         if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
-            c.push(id.into().0, bones, tint, visible.then_some(lod), shadow, false);
+            c.push(id.into().0, bones, tint, visible.then_some(lod), shadow, false, cheap);
         }
     }
 
     /// First-person arms: only the arm triangles, never culled, without a shadow.
     pub fn submit_character_arms(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4]) {
         if let Some(c) = &mut self.characters {
-            c.push(id.into().0, bones, tint, Some(0), false, true);
+            c.push(id.into().0, bones, tint, Some(0), false, true, false);
         }
     }
 
@@ -1271,9 +1603,9 @@ impl Renderer {
         let d2 = center.distance_squared(self.camera_pos);
         let level = (d2 >= switch * switch).then(|| {
             let allowed = (d2.sqrt() - radius).max(0.0) * self.lod_slope / scale;
-            pick_lod(&self.arena.meshes[mesh_far].lods, allowed * allowed)
+            pick_lod(&self.arena.meshes[mesh_far].lods, allowed * allowed) + if d2 > self.detail2 { MAX_LODS } else { 0 }
         });
-        let shadow = in_shadow_box(self.shadow_center, center, radius) && self.shadow_reaches_view(center, radius);
+        let shadow = in_shadow_box(self.shadow_center, center, radius, NEAR_SHADOW) && self.shadow_reaches_view(center, radius);
         (visible, level, shadow)
     }
 
@@ -1349,19 +1681,20 @@ impl Renderer {
         };
 
         // Finest level first, which is roughly front to back.
-        for lod in 0..MAX_LODS {
+        for lod in 0..BUCKETS {
             for (mesh_idx, levels) in self.pending_instances.iter().enumerate() {
                 self.draw_batches.extend(batch(mesh_idx, lod, &levels[lod]));
             }
         }
         let main_instances = self.draw_batches.last().map_or(0, |b| b.end);
 
-        let mut dynamic_batches = 0;
-        for casters in [&self.dynamic_casters, &self.static_casters] {
-            dynamic_batches = self.shadow_batches.len();
+        // Ends of the moving casters and of the static ones of the near map
+        let mut ends = [0; 3];
+        for (k, casters) in [&self.dynamic_casters, &self.static_casters, &self.far_casters].into_iter().enumerate() {
             for (mesh_idx, bucket) in casters.iter().enumerate() {
                 self.shadow_batches.extend(batch(mesh_idx, 0, bucket));
             }
+            ends[k] = self.shadow_batches.len();
         }
 
         let total_packed = self.shadow_batches.last().map_or(main_instances, |b| b.end) as usize;
@@ -1399,16 +1732,23 @@ impl Renderer {
             });
 
         // Uploads go straight into mapped staging memory, ahead of the passes that read them.
-        let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
+        let (dynamic, statics) = self.shadow_batches.split_at(ends[0]);
+        let (statics, far_statics) = statics.split_at(ends[1] - ends[0]);
         let buckets = self
             .draw_batches
             .iter()
             .map(|b| &self.pending_instances[b.mesh_idx][b.lod])
             .chain(dynamic.iter().map(|b| &self.dynamic_casters[b.mesh_idx]))
-            .chain(statics.iter().map(|b| &self.static_casters[b.mesh_idx]));
+            .chain(statics.iter().map(|b| &self.static_casters[b.mesh_idx]))
+            .chain(far_statics.iter().map(|b| &self.far_casters[b.mesh_idx]));
         let mut uploader = Uploader { belt: &mut self.belt, device: &self.device, encoder: &mut encoder };
         uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        let far_uniform = SceneUniform { light_view_proj: self.uniform.far_light_view_proj, ..self.uniform };
+        let draws_far = self.far_key.is_some() && self.far_key != self.far_shadow_key;
+        if let Some(f) = self.far_shadow.as_ref().filter(|_| draws_far) {
+            uploader.write(&f.uniform, 1, [std::slice::from_ref(&far_uniform)]);
+        }
         uploader.write(&self.sprite_buffer, self.sprites.len(), [self.sprites.as_slice()]);
         uploader.write(&self.hud_buffer, self.hud_vertices.len(), [self.hud_vertices.as_slice()]);
         self.creatures.iter_mut().for_each(|b| b.upload(&mut uploader));
@@ -1425,23 +1765,46 @@ impl Renderer {
         let draws_statics = self.static_shadow.is_some() && self.draws_static_casters();
         let photoreal = self.graphics_mode == GraphicsMode::Photoreal;
         if let Some(t) = &mut self.gpu_timer {
-            t.begin([draws_statics, true, true, photoreal, photoreal, photoreal, photoreal]);
+            let (q, fancy) = (&self.quality, self.advanced);
+            let plain = photoreal && !fancy;
+            t.begin([
+                draws_statics,
+                true,
+                true,
+                plain,
+                plain,
+                plain,
+                photoreal,
+                q.reads_screen() && fancy,
+                q.reads_screen() && fancy,
+                q.light_shafts > 0 && fancy,
+                q.keeps_history() && fancy,
+                q.bloom_levels > 0 && fancy,
+            ]);
         }
 
         // Pass 1: shadow map. Static casters come from the cache (or are drawn here on GL), moving
         // ones on top.
         {
-            let (dynamic, statics) = self.shadow_batches.split_at(dynamic_batches);
+            let (dynamic, statics) = self.shadow_batches.split_at(ends[0]);
+            let (statics, far_statics) = statics.split_at(ends[1] - ends[0]);
+            if let Some(far) = self.far_shadow.as_ref().filter(|_| draws_far) {
+                let mut pass = self.begin_shadow_pass(&mut encoder, &far.view, wgpu::LoadOp::Clear(1.0), None);
+                pass.set_bind_group(0, &far.group, &[]);
+                let (calls, tris) = self.draw_casters(&mut pass, far_statics);
+                draw_calls += calls;
+                triangles += tris;
+            }
             if let Some(cache) = &self.static_shadow {
                 if draws_statics {
-                    let mut pass = self.begin_shadow_pass(&mut encoder, &cache.view, wgpu::LoadOp::Clear(1.0), 0);
+                    let mut pass = self.begin_shadow_pass(&mut encoder, &cache.view, wgpu::LoadOp::Clear(1.0), Some(0));
                     let (calls, tris) = self.draw_casters(&mut pass, statics);
                     draw_calls += calls;
                     triangles += tris;
                 }
             }
             {
-                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, wgpu::LoadOp::Clear(1.0), 1);
+                let mut pass = self.begin_shadow_pass(&mut encoder, &self.shadow_view, wgpu::LoadOp::Clear(1.0), Some(1));
                 let statics = match &self.static_shadow {
                     // Cheaper than a texture copy on a UHD 620, with the same depths.
                     Some(cache) => {
@@ -1470,11 +1833,79 @@ impl Renderer {
             }
         }
 
+        // The advanced renderer knows the depth of the scene, and what it hides, before shading it.
+        let skips = |bit: u32| self.skip >> bit & 1 != 0;
+        let fancy = self.fancy.as_ref().filter(|_| self.advanced);
+        let scene_group = match &self.fancy_groups {
+            Some(groups) if self.advanced => &groups[self.post.turn()],
+            _ => &self.scene_bind_group,
+        };
+        let depth_first = fancy.is_some() && self.quality.reads_screen();
+        if let Some(f) = fancy {
+            if self.quality.environment {
+                let u = &self.uniform;
+                self.post.draw_sky(&mut encoder, &f.sky_image, &self.scene_bind_group, &[u.sun_dir, u.sun_color, u.sky_color, u.ground_color, u.fog_color]);
+            }
+            if depth_first {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("depth_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: self.post.depth(),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(7)),
+                    occlusion_query_set: None,
+                });
+                let (w, h) = self.post.drawn;
+                pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                // It reads nothing that this frame has yet to draw: only the vertices use the group.
+                pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
+                    let (calls, tris) = c.draw_depth(&mut pass);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                self.arena.bind(&mut pass);
+                for batch in self.creatures.iter().filter(|_| !skips(4)) {
+                    let pipe = &f.depth.creatures[batch.rig];
+                    let (calls, tris) = batch.draw(&mut pass, &self.arena, pipe, pipe);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                pass.set_pipeline(&f.depth.statics);
+                pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                for batch in &self.draw_batches {
+                    let mesh = &self.arena.meshes[batch.mesh_idx];
+                    if mesh.traits.water {
+                        continue;
+                    }
+                    let instances = batch.start..batch.end;
+                    let (calls, tris) = if mesh.chunks.is_empty() {
+                        let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
+                        let tris = range.len() as u32 / 3 * instances.len() as u32;
+                        self.arena.draw(&mut pass, mesh, range, instances);
+                        (1, tris)
+                    } else {
+                        let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope, from2: 0.0, to2: f32::MAX };
+                        draw_terrain_chunks(&mut pass, &self.arena, mesh, &view, instances)
+                    };
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+            }
+            self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
+        }
+
         // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
         {
             let (pass_label, target_view, pipes) = match self.graphics_mode {
                 GraphicsMode::Toaster => ("main_pass", &color_view, &self.toaster),
-                GraphicsMode::Photoreal => ("photoreal_hdr_pass", &self.bloom.hdr_view, self.photoreal.as_ref().expect("made by begin_frame")),
+                GraphicsMode::Photoreal => match fancy {
+                    Some(f) => ("advanced_hdr_pass", self.post.hdr(), &f.near),
+                    None => ("photoreal_hdr_pass", &self.bloom.hdr_view, self.photoreal.as_ref().expect("made by begin_frame")),
+                },
             };
 
             let pipes = match self.variant {
@@ -1497,10 +1928,10 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: if fancy.is_some() { self.post.depth() } else { &self.depth_view },
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        load: if depth_first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) },
+                        store: if fancy.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                     }),
                     stencil_ops: None,
                 }),
@@ -1508,8 +1939,13 @@ impl Renderer {
                 occlusion_query_set: None,
             });
 
-            main_pass.set_bind_group(0, &self.scene_bind_group, &[]);
-            let skips = |bit: u32| self.skip >> bit & 1 != 0;
+            // Shaders for what is far away
+            let cheap = fancy.map_or(pipes, |f| &f.far);
+            if fancy.is_some() {
+                let (w, h) = self.post.drawn;
+                main_pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+            }
+            main_pass.set_bind_group(0, scene_group, &[]);
             if skips(6) {
                 main_pass.set_scissor_rect(0, 0, 1, 1);
             }
@@ -1520,7 +1956,7 @@ impl Renderer {
             };
             // Depth of the instanced meshes, so each of their pixels is shaded about once. The
             // terrain goes last and hides nothing, so it stays out.
-            let prepass = pipes.prepass.as_ref().filter(|_| !skips(7) && !self.draw_batches.is_empty());
+            let prepass = pipes.prepass.as_ref().filter(|_| !depth_first && !skips(7) && !self.draw_batches.is_empty());
             if let Some(p) = prepass {
                 self.arena.bind(&mut main_pass);
                 main_pass.set_pipeline(&p.depth);
@@ -1530,7 +1966,7 @@ impl Renderer {
                     if !mesh.chunks.is_empty() || mesh.traits.water || skips(kind(mesh)) {
                         continue;
                     }
-                    let range = mesh.lods[batch.lod].range.clone();
+                    let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
                     triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                     self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
                     draw_calls += 1;
@@ -1538,13 +1974,13 @@ impl Renderer {
             }
             // Characters bind their own vertex and index buffers, so they go before the arena.
             if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
-                let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                let (calls, tris) = c.draw(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal, fancy.is_some());
                 draw_calls += calls;
                 triangles += tris;
             }
             self.arena.bind(&mut main_pass);
             for batch in self.creatures.iter().filter(|_| !skips(4)) {
-                let (calls, tris) = batch.draw(&mut main_pass, &self.arena, &pipes.creatures[batch.rig]);
+                let (calls, tris) = batch.draw(&mut main_pass, &self.arena, &pipes.creatures[batch.rig], &cheap.creatures[batch.rig]);
                 draw_calls += calls;
                 triangles += tris;
             }
@@ -1552,8 +1988,11 @@ impl Renderer {
             // The terrain covers most of the screen; drawing it after everything else lets
             // early-Z reject every ground pixel hidden under props/creatures (no double shading).
             if !self.draw_batches.is_empty() {
-                main_pass.set_pipeline(prepass.map_or(&pipes.statics, |p| &p.shade));
+                let full = prepass.map_or(&pipes.statics, |p| &p.shade);
+                let plain = prepass.and(cheap.prepass.as_ref()).map_or(&cheap.statics, |p| &p.shade);
+                main_pass.set_pipeline(full);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+                let mut on_plain = false;
 
                 for terrain_pass in [false, true] {
                     for batch in &self.draw_batches {
@@ -1566,12 +2005,23 @@ impl Renderer {
                         }
                         let instances = batch.start..batch.end;
                         if terrain_pass {
-                            let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope };
-                            let (calls, tris) = draw_terrain_chunks(&mut main_pass, &self.arena, mesh, &view, instances);
-                            draw_calls += calls;
-                            triangles += tris;
+                            // Each block of ground with the shader that its distance deserves
+                            for (pipe, from2, to2) in [(full, 0.0, self.detail2), (plain, self.detail2, f32::MAX)] {
+                                if from2 == f32::MAX {
+                                    continue;
+                                }
+                                main_pass.set_pipeline(pipe);
+                                let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope, from2, to2 };
+                                let (calls, tris) = draw_terrain_chunks(&mut main_pass, &self.arena, mesh, &view, instances.clone());
+                                draw_calls += calls;
+                                triangles += tris;
+                            }
                         } else {
-                            let range = mesh.lods[batch.lod].range.clone();
+                            if on_plain != (batch.lod >= MAX_LODS) {
+                                on_plain = !on_plain;
+                                main_pass.set_pipeline(if on_plain { plain } else { full });
+                            }
+                            let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
                             triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                             self.arena.draw(&mut main_pass, mesh, range, instances);
                             draw_calls += 1;
@@ -1590,7 +2040,7 @@ impl Renderer {
             // Water lets everything already drawn show through.
             for batch in self.draw_batches.iter().filter(|b| self.arena.meshes[b.mesh_idx].traits.water && !skips(0)) {
                 let mesh = &self.arena.meshes[batch.mesh_idx];
-                let range = mesh.lods[batch.lod].range.clone();
+                let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
                 main_pass.set_pipeline(&pipes.water);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
@@ -1611,8 +2061,15 @@ impl Renderer {
             }
         }
 
+        if self.advanced {
+            self.post.draw_shafts(&mut encoder, self.gpu_timer.as_ref());
+            self.post.draw_resolve(&mut encoder, self.gpu_timer.as_ref());
+            let mut pass = self.post.composite(&mut encoder, &color_view, self.gpu_timer.as_ref());
+            draw_calls += 4 + self.draw_hud(&mut pass, &self.hud_photoreal_pipeline);
+        }
+
         // Optional HDR Bloom post-process pipeline (Photoreal mode only)
-        if self.graphics_mode == GraphicsMode::Photoreal {
+        if self.graphics_mode == GraphicsMode::Photoreal && !self.advanced {
             let timer = |p| self.gpu_timer.as_ref().and_then(|t| t.writes(p));
             run_fullscreen_pass(
                 &mut encoder,
@@ -1693,12 +2150,21 @@ impl Renderer {
         let t_submit = web_time::Instant::now();
         let index = self.queue.submit(std::iter::once(commands));
         self.submitted = [self.submitted[1].take(), Some(index)];
+        if self.surface.is_none() {
+            // `acquire` does this when there is a window. Without it, frames pile up in memory.
+            if let Some(index) = self.submitted[0].take().filter(|_| cfg!(not(target_arch = "wasm32"))) {
+                let _ = self.device.poll(wgpu::Maintain::WaitForSubmissionIndex(index));
+            }
+        }
         self.timings.submit = lap(t_submit);
         self.belt.recall();
         if let Some(t) = &mut self.gpu_timer {
             t.end();
         }
         self.static_shadow_key = Some(self.shadow_key);
+        if self.far_key.is_some() {
+            self.far_shadow_key = self.far_key;
+        }
 
         if let Some((path, buf, w, h, padded)) = capture {
             let slice = buf.slice(..);
@@ -1747,7 +2213,7 @@ impl Renderer {
         encoder: &'e mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         load: wgpu::LoadOp<f32>,
-        timer_pass: usize,
+        timer_pass: Option<usize>,
     ) -> wgpu::RenderPass<'e> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow_pass"),
@@ -1757,7 +2223,7 @@ impl Renderer {
                 depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
-            timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(timer_pass)),
+            timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(timer_pass?)),
             occlusion_query_set: None,
         });
         pass.set_bind_group(0, &self.shadow_bind_group, &[]);
@@ -1827,6 +2293,9 @@ struct TerrainView<'a> {
     frustum: &'a Frustum,
     eye: Vec3,
     lod_slope: f32,
+    /// Only the blocks between these squared distances.
+    from2: f32,
+    to2: f32,
 }
 
 /// Draws the terrain chunks inside the frustum at their own detail level, merging ranges that
@@ -1856,6 +2325,9 @@ fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl
             continue;
         }
         let d2 = view.eye.distance_squared(view.eye.clamp(chunk.min, chunk.max));
+        if d2 < view.from2 || d2 >= view.to2 {
+            continue;
+        }
         let range = chunk.lods[pick_lod(&chunk.lods, d2 * view.lod_slope * view.lod_slope)].range.clone();
         match &mut run {
             Some(r) if r.end == range.start => r.end = range.end,
@@ -1872,14 +2344,14 @@ fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl
 }
 
 /// Camera target snapped to the `SHADOW_CELL` grid, at most half a cell away per axis.
-fn snap_shadow_center(target: Vec3) -> Vec3 {
-    let snap = |v: f32| (v / SHADOW_CELL).round() * SHADOW_CELL;
+fn snap_shadow_center(target: Vec3, map: ShadowBox) -> Vec3 {
+    let snap = |v: f32| (v / map.cell).round() * map.cell;
     Vec3::new(snap(target.x), SHADOW_CENTER_Y, snap(target.z))
 }
 
 /// Whether a caster's bounding sphere overlaps the area covered by the shadow map.
-fn in_shadow_box(box_center: Vec3, center: Vec3, radius: f32) -> bool {
-    let extent = SHADOW_HALF_EXTENT + radius.max(0.0);
+fn in_shadow_box(box_center: Vec3, center: Vec3, radius: f32, map: ShadowBox) -> bool {
+    let extent = map.half + radius.max(0.0);
     (center.x - box_center.x).abs() <= extent && (center.z - box_center.z).abs() <= extent
 }
 
@@ -1890,7 +2362,7 @@ fn shadow_in_view(frustum: &Frustum, sun_dir: Vec3, center: Vec3, radius: f32) -
     frustum.intersects_capsule(center, center - sun_dir * length, radius + SHADOW_FILTER_MARGIN)
 }
 
-fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
+fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3, map: ShadowBox, size: u32) -> Mat4 {
     let up = if sun_dir.y.abs() > 0.99 {
         Vec3::Z
     } else {
@@ -1899,22 +2371,22 @@ fn compute_snapped_light_view_proj(camera_target: Vec3, sun_dir: Vec3) -> Mat4 {
     let light_view_origin = Mat4::look_to_rh(Vec3::ZERO, -sun_dir, up);
     let target_light = light_view_origin.transform_point3(camera_target);
 
-    let texel_size = (SHADOW_HALF_EXTENT * 2.0) / SHADOW_MAP_SIZE as f32;
+    let texel_size = (map.half * 2.0) / size as f32;
     let snapped_x = (target_light.x / texel_size).floor() * texel_size;
     let snapped_y = (target_light.y / texel_size).floor() * texel_size;
     let snapped_target = light_view_origin
         .inverse()
         .transform_point3(Vec3::new(snapped_x, snapped_y, target_light.z));
 
-    let light_pos = snapped_target + sun_dir * SHADOW_DIST;
+    let light_pos = snapped_target + sun_dir * map.dist;
     let light_view = Mat4::look_at_rh(light_pos, snapped_target, up);
     let light_proj = Mat4::orthographic_rh(
-        -SHADOW_HALF_EXTENT,
-        SHADOW_HALF_EXTENT,
-        -SHADOW_HALF_EXTENT,
-        SHADOW_HALF_EXTENT,
+        -map.half,
+        map.half,
+        -map.half,
+        map.half,
         SHADOW_NEAR,
-        SHADOW_FAR,
+        map.far,
     );
     light_proj * light_view
 }
@@ -1963,12 +2435,12 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn create_shadow_map(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
+fn create_shadow_map(device: &wgpu::Device, label: &str, size: u32) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
-            width: SHADOW_MAP_SIZE,
-            height: SHADOW_MAP_SIZE,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -2095,8 +2567,95 @@ fn create_bloom_resources(
     }
 }
 
-fn create_static_shadow(device: &wgpu::Device) -> StaticShadow {
-    let view = create_shadow_map(device, "static_shadow_map");
+impl StaticShadow {
+    fn resize(&mut self, device: &wgpu::Device, size: u32) {
+        if self.size != size {
+            self.size = size;
+            self.view = create_shadow_map(device, "static_shadow_map", size);
+            self.restore_input = restore_input(device, &self.restore_pipeline, &self.view);
+        }
+    }
+}
+
+fn restore_input(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shadow_restore_bind_group"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }],
+    })
+}
+
+fn create_far_shadow(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> FarShadow {
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("far_shadow_uniform"),
+        size: std::mem::size_of::<SceneUniform>() as wgpu::BufferAddress,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("far_shadow_bind_group"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+    });
+    FarShadow { view: create_shadow_map(device, "far_shadow_map", FAR_SHADOW_SIZE), uniform, group }
+}
+
+/// A plain 2D image in the scene layout.
+fn flat_texture(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+/// Everything that the shaders of a scene read.
+struct SceneInputs<'a> {
+    buffer: &'a wgpu::Buffer,
+    shadow: &'a wgpu::TextureView,
+    shadow_sampler: &'a wgpu::Sampler,
+    materials: &'a ProceduralTextures,
+    material_sampler: &'a wgpu::Sampler,
+    screen_light: &'a wgpu::TextureView,
+    screen_depth: &'a wgpu::TextureView,
+    last_frame: &'a wgpu::TextureView,
+    far_shadow: &'a wgpu::TextureView,
+    /// Not the real one while it is being drawn.
+    sky: &'a wgpu::TextureView,
+    post: &'a Post,
+}
+
+fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: &SceneInputs<'_>) -> wgpu::BindGroup {
+    let view = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+    let sampler = |binding, sampler| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(sampler) };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("scene_bind_group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: i.buffer.as_entire_binding() },
+            view(1, i.shadow),
+            sampler(2, i.shadow_sampler),
+            view(3, &i.materials.albedo_roughness_view),
+            view(4, &i.materials.normal_height_view),
+            sampler(5, i.material_sampler),
+            view(6, i.screen_light),
+            view(7, i.screen_depth),
+            view(8, i.last_frame),
+            view(9, i.sky),
+            sampler(10, &i.post.sampler),
+            view(11, i.far_shadow),
+            view(12, i.shadow),
+        ],
+    })
+}
+
+fn create_static_shadow(device: &wgpu::Device, size: u32) -> StaticShadow {
+    let view = create_shadow_map(device, "static_shadow_map", size);
     let module = shaders::module(device, "shadow_restore", wgsl!("shadow_restore.wgsl"));
     let restore_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("shadow_restore_pipeline"),
@@ -2125,12 +2684,8 @@ fn create_static_shadow(device: &wgpu::Device) -> StaticShadow {
         multiview: None,
         cache: None,
     });
-    let restore_input = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("shadow_restore_bind_group"),
-        layout: &restore_pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
-    });
-    StaticShadow { view, restore_pipeline, restore_input }
+    let restore_input = restore_input(device, &restore_pipeline, &view);
+    StaticShadow { view, size, restore_pipeline, restore_input }
 }
 
 fn create_fullscreen_pipeline(
@@ -2141,12 +2696,23 @@ fn create_fullscreen_pipeline(
     fs_entry: &str,
     target_format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
+    create_fullscreen(device, layout, shader, label, ("vs_fullscreen", fs_entry), target_format)
+}
+
+fn create_fullscreen(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    (vs_entry, fs_entry): (&str, &str),
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_fullscreen"),
+            entry_point: Some(vs_entry),
             buffers: &[],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
@@ -2230,20 +2796,23 @@ fn scene_pipelines(
     modules: &SceneModules,
     sky: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    shading: Shading,
 ) -> ScenePipelines {
+    // The advanced renderer may have drawn the depth of the whole scene before.
+    let opaque = if shading == Shading::Plain { Stage::Opaque } else { Stage::AfterPrepass };
     let geo = |module: &wgpu::ShaderModule, instances: wgpu::VertexBufferLayout<'static>| {
-        create_geometry_pipeline(device, layout, module, instances, Some(format))
+        geometry_pipeline(device, layout, module, instances, Some(format), opaque, shading)
     };
-    let statics = |stage| geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), stage);
+    let statics = |stage| geometry_pipeline(device, layout, &modules.statics, InstanceRaw::desc(), Some(format), stage, shading);
     ScenePipelines {
-        statics: statics(Stage::Opaque),
+        statics: statics(opaque),
         prepass: (mode == GraphicsMode::Photoreal).then(|| PrepassPipelines {
             depth: statics(Stage::DepthPrepass),
             shade: statics(Stage::AfterPrepass),
         }),
         creatures: modules.creatures.iter().map(|m| geo(m, CreatureInstance::desc())).collect(),
         sky: create_sky_pipeline(device, layout, sky, format),
-        sprites: create_sprite_pipeline(device, layout, &modules.sprites, format),
+        sprites: create_sprite_pipeline(device, layout, &modules.sprites, format, shading),
         water: statics(Stage::Water),
     }
 }
@@ -2288,7 +2857,7 @@ fn create_geometry_pipeline(
     color: Option<wgpu::TextureFormat>,
 ) -> wgpu::RenderPipeline {
     let stage = if color.is_some() { Stage::Opaque } else { Stage::Shadow };
-    geometry_pipeline(device, layout, module, instances, color, stage)
+    geometry_pipeline(device, layout, module, instances, color, stage, Shading::Plain)
 }
 
 fn geometry_pipeline(
@@ -2298,7 +2867,9 @@ fn geometry_pipeline(
     instances: wgpu::VertexBufferLayout<'static>,
     color: Option<wgpu::TextureFormat>,
     stage: Stage,
+    shading: Shading,
 ) -> wgpu::RenderPipeline {
+    let constants = shading.constants();
     let water = stage == Stage::Water;
     let depth_only = stage == Stage::DepthPrepass;
     let targets = [color.map(|format| wgpu::ColorTargetState {
@@ -2314,7 +2885,7 @@ fn geometry_pipeline(
             module,
             entry_point: Some(if is_shadow { "vs_shadow" } else { "vs_main" }),
             buffers: &[Vertex::desc(), instances],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         },
         fragment: color.map(|_| wgpu::FragmentState {
             module,
@@ -2324,7 +2895,7 @@ fn geometry_pipeline(
                 _ => "fs_main",
             }),
             targets: &targets,
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         }),
         primitive: wgpu::PrimitiveState {
             cull_mode: Some(if is_shadow { wgpu::Face::Front } else { wgpu::Face::Back }),
@@ -2391,13 +2962,19 @@ fn create_sky_pipeline(
     })
 }
 
+fn create_sky_image_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    create_fullscreen(device, layout, module, "sky_image_pipeline", ("vs_sky", "fs_sky_image"), format)
+}
+
 /// Camera-facing quads: tested against the depth of the scene and never written to it.
 fn create_sprite_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    shading: Shading,
 ) -> wgpu::RenderPipeline {
+    let constants = shading.constants();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprite_pipeline"),
         layout: Some(layout),
@@ -2405,7 +2982,7 @@ fn create_sprite_pipeline(
             module,
             entry_point: Some("vs_sprite"),
             buffers: &[Sprite::desc()],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         },
         fragment: Some(wgpu::FragmentState {
             module,
@@ -2415,7 +2992,7 @@ fn create_sprite_pipeline(
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         }),
         primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -2549,7 +3126,7 @@ mod shader_tests {
 mod shadow_tests {
     use glam::{Mat4, Vec3};
 
-    use super::{shadow_in_view, snap_shadow_center, SHADOW_CELL};
+    use super::{shadow_in_view, snap_shadow_center, NEAR_SHADOW, SHADOW_CELL};
     use crate::math::Frustum;
 
     /// Looks straight down at a 20 m square of ground around the origin.
@@ -2577,7 +3154,7 @@ mod shadow_tests {
     fn shadow_center_stays_within_half_a_cell() {
         for i in -100..=100 {
             let target = Vec3::new(i as f32 * 0.37, 2.5, i as f32 * -0.53);
-            let off = snap_shadow_center(target) - target;
+            let off = snap_shadow_center(target, NEAR_SHADOW) - target;
             assert!(off.x.abs() <= SHADOW_CELL * 0.5 && off.z.abs() <= SHADOW_CELL * 0.5);
         }
     }
