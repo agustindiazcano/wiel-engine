@@ -25,6 +25,156 @@ pub struct ProceduralTextures {
     normal_height: wgpu::Texture,
     /// Layers that already have their pixels.
     loaded: [bool; LAYER_COUNT],
+    /// Layers currently overridden by an external [`TexturePack`].
+    overridden: [bool; LAYER_COUNT],
+}
+
+const WTX_MAGIC: &[u8; 4] = b"WTX1";
+const WTX_HEADER: usize = 16;
+const WTX_FLAG_BC3: u32 = 1;
+
+/// Optional PBR texture pack (`WTX1`) that overrides layers of [`ProceduralTextures`].
+/// Parsing validates headers and offsets without decoding pixels; decoding happens lazily
+/// only when passed to [`crate::renderer::Renderer::set_texture_pack`].
+#[derive(Clone, Debug)]
+pub struct TexturePack<'a> {
+    data: &'a [u8],
+    compressed: bool,
+    slice_bytes: usize,
+    /// `(layer_id, ar_offset, nh_offset)`
+    layers: Vec<(usize, usize, usize)>,
+}
+
+impl<'a> TexturePack<'a> {
+    /// Parses and validates a `WTX1` texture pack without allocating pixel buffers.
+    pub fn parse(data: &'a [u8]) -> Result<Self, &'static str> {
+        if data.len() < WTX_HEADER || &data[0..4] != WTX_MAGIC {
+            return Err("invalid WTX1 header");
+        }
+        let tex_size = u16::from_le_bytes([data[4], data[5]]) as usize;
+        if tex_size != TEX_SIZE {
+            return Err("unsupported WTX1 texture size");
+        }
+        let count = u16::from_le_bytes([data[6], data[7]]) as usize;
+        let flags = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
+        if flags & !WTX_FLAG_BC3 != 0 {
+            return Err("unsupported WTX1 flags");
+        }
+        let compressed = (flags & WTX_FLAG_BC3) != 0;
+        let slice_bytes = if compressed { (TEX_SIZE / 4) * (TEX_SIZE / 4) * 16 } else { TEX_SIZE * TEX_SIZE * 4 };
+        let entry_bytes = 4 + slice_bytes * 2;
+        if data.len() < WTX_HEADER + count * entry_bytes {
+            return Err("truncated WTX1 payload");
+        }
+        let mut layers = Vec::with_capacity(count);
+        let mut off = WTX_HEADER;
+        for _ in 0..count {
+            let layer_id = data[off] as usize;
+            if layer_id >= LAYER_COUNT {
+                return Err("WTX1 layer id out of range");
+            }
+            let ar_off = off + 4;
+            let nh_off = ar_off + slice_bytes;
+            layers.push((layer_id, ar_off, nh_off));
+            off += entry_bytes;
+        }
+        Ok(Self { data, compressed, slice_bytes, layers })
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    fn decode_layer(&self, index: usize) -> (usize, Vec<u8>, Vec<u8>) {
+        let (layer_id, ar_off, nh_off) = self.layers[index];
+        let ar_src = &self.data[ar_off..ar_off + self.slice_bytes];
+        let nh_src = &self.data[nh_off..nh_off + self.slice_bytes];
+        if self.compressed {
+            (layer_id, decode_bc3(ar_src, TEX_SIZE, TEX_SIZE), decode_bc3(nh_src, TEX_SIZE, TEX_SIZE))
+        } else {
+            (layer_id, ar_src.to_vec(), nh_src.to_vec())
+        }
+    }
+}
+
+/// Decodes DXT5/BC3 4x4 blocks into tightly packed RGBA8 pixels.
+fn decode_bc3(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0u8; width * height * 4];
+    let bw = width / 4;
+    let bh = height / 4;
+    let rgb565 = |c: u16| -> [u32; 3] {
+        let r = ((c >> 11) & 31) as u32;
+        let g = ((c >> 5) & 63) as u32;
+        let b = (c & 31) as u32;
+        [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+    };
+    for by in 0..bh {
+        for bx in 0..bw {
+            let b = &src[(by * bw + bx) * 16..][..16];
+            let (a0, a1) = (b[0] as u32, b[1] as u32);
+            let apal: [u8; 8] = if a0 > a1 {
+                [
+                    a0 as u8,
+                    a1 as u8,
+                    ((6 * a0 + a1 + 3) / 7) as u8,
+                    ((5 * a0 + 2 * a1 + 3) / 7) as u8,
+                    ((4 * a0 + 3 * a1 + 3) / 7) as u8,
+                    ((3 * a0 + 4 * a1 + 3) / 7) as u8,
+                    ((2 * a0 + 5 * a1 + 3) / 7) as u8,
+                    ((a0 + 6 * a1 + 3) / 7) as u8,
+                ]
+            } else {
+                [
+                    a0 as u8,
+                    a1 as u8,
+                    ((4 * a0 + a1 + 2) / 5) as u8,
+                    ((3 * a0 + 2 * a1 + 2) / 5) as u8,
+                    ((2 * a0 + 3 * a1 + 2) / 5) as u8,
+                    ((a0 + 4 * a1 + 2) / 5) as u8,
+                    0,
+                    255,
+                ]
+            };
+            let mut a_bits = 0u64;
+            for i in 0..6 {
+                a_bits |= (b[2 + i] as u64) << (i * 8);
+            }
+            let c0 = u16::from_le_bytes([b[8], b[9]]);
+            let c1 = u16::from_le_bytes([b[10], b[11]]);
+            let p0 = rgb565(c0);
+            let p1 = rgb565(c1);
+            let cpal: [[u8; 3]; 4] = if c0 > c1 {
+                [
+                    [p0[0] as u8, p0[1] as u8, p0[2] as u8],
+                    [p1[0] as u8, p1[1] as u8, p1[2] as u8],
+                    [((2 * p0[0] + p1[0] + 1) / 3) as u8, ((2 * p0[1] + p1[1] + 1) / 3) as u8, ((2 * p0[2] + p1[2] + 1) / 3) as u8],
+                    [((p0[0] + 2 * p1[0] + 1) / 3) as u8, ((p0[1] + 2 * p1[1] + 1) / 3) as u8, ((p0[2] + 2 * p1[2] + 1) / 3) as u8],
+                ]
+            } else {
+                [
+                    [p0[0] as u8, p0[1] as u8, p0[2] as u8],
+                    [p1[0] as u8, p1[1] as u8, p1[2] as u8],
+                    [((p0[0] + p1[0]) / 2) as u8, ((p0[1] + p1[1]) / 2) as u8, ((p0[2] + p1[2]) / 2) as u8],
+                    [0, 0, 0],
+                ]
+            };
+            let c_bits = u32::from_le_bytes([b[12], b[13], b[14], b[15]]);
+            for py in 0..4 {
+                let row = (by * 4 + py) * width + bx * 4;
+                for px in 0..4 {
+                    let i = py * 4 + px;
+                    let rgb = cpal[((c_bits >> (i * 2)) & 3) as usize];
+                    let a = apal[((a_bits >> (i * 3)) & 7) as usize];
+                    let o = (row + px) * 4;
+                    out[o] = rgb[0];
+                    out[o + 1] = rgb[1];
+                    out[o + 2] = rgb[2];
+                    out[o + 3] = a;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One synthesized texel.
@@ -170,6 +320,40 @@ impl ProceduralTextures {
         }
     }
 
+    /// Applies an optional external [`TexturePack`], or restores the procedural layers when `None`.
+    pub fn apply_pack(&mut self, queue: &wgpu::Queue, pack: Option<&TexturePack<'_>>) {
+        match pack {
+            Some(pack) => {
+                let decoded = crate::mesh::build_parallel(pack.layers.len(), |k| pack.decode_layer(k));
+                for (layer, ar, nh) in decoded {
+                    upload_with_mips(queue, &self.albedo_roughness, layer, ar);
+                    upload_with_mips(queue, &self.normal_height, layer, nh);
+                    self.loaded[layer] = true;
+                    self.overridden[layer] = true;
+                }
+            }
+            None => {
+                let restore: Vec<usize> = (0..LAYER_COUNT)
+                    .filter(|&l| std::mem::replace(&mut self.overridden[l], false))
+                    .collect();
+                if restore.is_empty() {
+                    return;
+                }
+                let bytes = TEX_SIZE * TEX_SIZE * 4;
+                let made = crate::mesh::build_parallel(restore.len(), |k| {
+                    let (mut ar, mut nh) = (vec![0u8; bytes], vec![0u8; bytes]);
+                    build_layer(restore[k] as u8, &mut ar, &mut nh);
+                    (ar, nh)
+                });
+                for (&layer, (ar, nh)) in restore.iter().zip(made) {
+                    upload_with_mips(queue, &self.albedo_roughness, layer, ar);
+                    upload_with_mips(queue, &self.normal_height, layer, nh);
+                    self.loaded[layer] = true;
+                }
+            }
+        }
+    }
+
     fn empty(device: &wgpu::Device) -> Self {
         let extent = wgpu::Extent3d {
             width: TEX_SIZE as u32,
@@ -226,6 +410,7 @@ impl ProceduralTextures {
             albedo_roughness: albedo_rough_tex,
             normal_height: normal_height_tex,
             loaded: [false; LAYER_COUNT],
+            overridden: [false; LAYER_COUNT],
         }
     }
 }
@@ -782,6 +967,25 @@ mod tests {
         for k in 0..4000usize {
             let (u, v) = ((k * 37 % TEX_SIZE) as f32 / TEX_SIZE as f32, (k * 101 % TEX_SIZE) as f32 / TEX_SIZE as f32);
             assert!((ripple(u, v).h - direct(u, v)).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn bc3_decode_roundtrips_solid_block() {
+        // Solid block: a0 = a1 = 200, c0 = c1 = RGB565(255, 128, 0) -> (31<<11)|(32<<5)|0 = 0xFC00
+        let mut block = [0u8; 16];
+        block[0] = 200;
+        block[1] = 200;
+        let c: u16 = (31 << 11) | (32 << 5);
+        block[8..10].copy_from_slice(&c.to_le_bytes());
+        block[10..12].copy_from_slice(&c.to_le_bytes());
+        let px = decode_bc3(&block, 4, 4);
+        assert_eq!(px.len(), 64);
+        for p in px.chunks_exact(4) {
+            assert_eq!(p[0], 255);
+            assert!((p[1] as i32 - 130).abs() <= 2);
+            assert_eq!(p[2], 0);
+            assert_eq!(p[3], 200);
         }
     }
 }
