@@ -83,6 +83,7 @@ docs/                        # Plan de optimización y arquitectura de rendimien
 ## Reglas de Mallas, Materiales y Shaders
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por cuadro.
+- `MAT_ROOM` es un vidrio con un cuarto detrás, sin geometría (mapeo de interiores): lo pide un vértice `MAT_PLAIN` o `MAT_GLOW` con un número de parte negativo, `Vertex::room_part`, que ubica la esquina del cuarto. Con `MAT_GLOW` el cuarto está encendido. Entre 70 y 130 m vuelve a ser un vidrio liso.
 - `MAT_WATER` es la superficie del agua: se mezcla al final, sobre todo lo opaco. Con `SceneLook::clear_water`, `submerge` tiñe lo que está bajo y = 0 según los metros de agua que lo tapan.
 - Una malla recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambia el mundo estático, llamar a `invalidate_static_shadows`.

@@ -46,7 +46,16 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     let obj_scale = sqrt(inst.row_0.xyz * inst.row_0.xyz + inst.row_1.xyz * inst.row_1.xyz + inst.row_2.xyz * inst.row_2.xyz);
     // Alpha above 1 marks emissive instances.
     let glow = select(0.0, inst.inst_color.a, inst.inst_color.a > 1.0);
-    return surface_output(world, static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
+    var out = surface_output(world, static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
+    // Negative part id: window with a room behind it.
+    let code = round(-vert.normal.w * 127.0);
+    if (code >= 1.0) {
+        out.obj_pos = vec4<f32>(room_corner(code), 0.0, out.obj_pos.w);
+        out.mat_params = vec4<f32>(inst.row_0.w * 1.7 + inst.row_2.w * 0.9, select(0.0, 1.0, out.mat_id == MAT_GLOW), 0.0, 0.0);
+        out.mat_id = MAT_ROOM;
+        out.world_pos.w = 0.0;
+    }
+    return out;
 }
 
 // Depth prepass: the pipeline masks the color out.

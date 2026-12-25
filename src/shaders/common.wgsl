@@ -62,6 +62,8 @@ const MAT_GLOW: u32 = 19u;
 const MAT_WATER: u32 = 20u;
 const MAT_SEABED: u32 = 21u;
 const MAT_LAST: f32 = 21.0;
+// Window with a room behind it. Never stored in a vertex: `vs_static.wgsl` sets it (`Vertex::room_part`).
+const MAT_ROOM: u32 = 22u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -235,6 +237,110 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}
+
+// ---------------------------------------------------------------- rooms behind windows
+// Interior mapping: the pixel follows the eye through the glass to the wall, floor or ceiling of a
+// box that does not exist. No texture and no geometry. Must match `Vertex::room_part`.
+const ROOM: vec2<f32> = vec2<f32>(4.0, 3.0);
+const ROOM_COLUMNS: f32 = 9.0;
+// Meters from which a window starts to turn into a flat pane, and where it is one.
+const ROOM_FADE: vec2<f32> = vec2<f32>(70.0, 130.0);
+
+// Place in its room of a corner of a window, from the negative part id.
+fn room_corner(code: f32) -> vec2<f32> {
+    let c = code - 1.0;
+    let row = floor(c / ROOM_COLUMNS);
+    return vec2<f32>((c - row * ROOM_COLUMNS) * 0.5, row * 0.25);
+}
+
+fn room_hash(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1130, 0.1377));
+    let r = q + dot(q, q.yzx + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+// Color inside the room. `p` is where the eye enters it, `d` the direction (z into the room), and
+// `seed` changes what it looks like. `w` is how much of it is a lamp.
+fn room_color(p: vec2<f32>, d: vec3<f32>, seed: f32) -> vec4<f32> {
+    let h = fract(seed * vec4<f32>(1.0, 7.13, 23.7, 61.3));
+    let depth = 3.0 + 2.5 * h.x;
+    let dir = select(d, vec3<f32>(1e-4), abs(d) < vec3<f32>(1e-4));
+    let far = vec3<f32>(select(0.0, ROOM.x, dir.x > 0.0), select(0.0, ROOM.y, dir.y > 0.0), depth);
+    let t3 = (far - vec3<f32>(p, 0.0)) / dir;
+    let t = min(t3.x, min(t3.y, t3.z));
+    let q = vec3<f32>(p, 0.0) + dir * t;
+    let paint = mix(vec3<f32>(0.52, 0.47, 0.38), vec3<f32>(0.34, 0.42, 0.46), step(0.5, h.y)) * (0.75 + 0.45 * h.z);
+    let wood = mix(vec3<f32>(0.20, 0.125, 0.07), vec3<f32>(0.17, 0.17, 0.18), step(0.55, h.w));
+
+    var col = paint;
+    var lamp = 0.0;
+    if (t == t3.y) {
+        if (dir.y > 0.0) {
+            col = vec3<f32>(0.46, 0.45, 0.43);
+            let l = abs(q.xz - vec2<f32>(ROOM.x * 0.5, depth * 0.5));
+            lamp = step(l.x, 0.55) * step(l.y, 0.16);
+        } else {
+            col = wood;
+            let rug = abs(q.xz - vec2<f32>(ROOM.x * 0.5, depth * 0.55));
+            col = mix(col, paint.zxy * 0.7, step(rug.x, 1.1) * step(rug.y, 0.8) * step(0.4, h.z));
+        }
+    } else if (t == t3.z) {
+        // Door on one side, and a picture or shelves on the other
+        let door_x = 0.5 + 0.5 * h.w;
+        let other = 2.0 + 0.6 * h.x;
+        let door = step(abs(q.x - door_x - 0.1), 0.45) * step(q.y, 2.1);
+        col = mix(col, wood * 0.8, door);
+        if (h.y < 0.45) {
+            let frame = step(abs(q.x - other - 0.4), 0.55) * step(abs(q.y - 1.65), 0.36);
+            col = mix(col, vec3<f32>(h.z, h.x, h.w) * 0.45 + 0.05, frame);
+        } else {
+            let shelf = step(abs(q.x - other - 0.4), 0.8) * step(q.y, 1.95);
+            let book = fract(sin(floor(q.x * 9.0) * 12.9 + floor(q.y * 2.6) * 78.2 + h.x * 40.0) * 437.5);
+            let rows = step(0.16, fract(q.y * 2.6));
+            col = mix(col, mix(wood * 0.6, vec3<f32>(book, 0.35, 1.0 - book) * 0.38 + 0.05, rows), shelf);
+        }
+        // Table or bed in front of it
+        let low = step(abs(q.x - 1.6 - h.z * 1.2), 0.9) * step(q.y, 0.5 + 0.35 * h.w);
+        col = mix(col, paint.yzx * 0.42, low);
+    } else {
+        col = col * 0.82;
+    }
+    // Skirting board, and the corners in the shade
+    let side = min(q.x, ROOM.x - q.x);
+    let up = min(q.y, ROOM.y - q.y);
+    let back = depth - q.z;
+    let near = side + up + back - max(side, max(up, back));
+    col = col * (0.55 + 0.45 * smoothstep(0.0, 0.9, near));
+    return vec4<f32>(col, lamp);
+}
+
+struct RoomLight {
+    // Light that comes from the room, and how much of the flat pane shows instead.
+    color: vec3<f32>,
+    flat_pane: f32,
+    // Share of the reflection of the sky.
+    mirror: f32,
+};
+
+// `tint` is the color of the pane: that of the lamp with the light on. `mat_params` = seed, light on.
+fn room_light(in: VertexOutput, n: vec3<f32>, v: vec3<f32>, dist: f32) -> RoomLight {
+    let u = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1e-6, 0.0, 0.0));
+    let facing = max(dot(n, v), 0.0);
+    let d = vec3<f32>(-dot(v, u), -v.y, facing);
+    let seed = room_hash(vec3<f32>(in.mat_params.x, in.tint.r * 911.0 + in.tint.g * 373.0, in.tint.b * 677.0 + dot(n.xz, vec2<f32>(3.0, 7.0))));
+    let room = room_color(in.obj_pos.xy, d, seed);
+    let daylight = scene.sky_color.rgb * scene.sun_dir.w + scene.sun_color.rgb * (0.10 * max(scene.sun_dir.y, 0.0));
+    let on = in.mat_params.y;
+    // With the light on, the walls take the color of the pane; without it, what comes in from the street.
+    let lit = in.tint.rgb / max(max(in.tint.r, max(in.tint.g, in.tint.b)), 1e-3);
+    var out: RoomLight;
+    out.color = room.rgb * mix(daylight * 0.17, lit * 1.15 + daylight * 0.15, on) + lit * (room.w * on * 1.6);
+    out.flat_pane = smoothstep(ROOM_FADE.x, ROOM_FADE.y, dist);
+    let f = 1.0 - facing;
+    let f2 = f * f;
+    out.mirror = 0.09 + 0.75 * f2 * f2;
+    return out;
 }
 
 // ---------------------------------------------------------------- water

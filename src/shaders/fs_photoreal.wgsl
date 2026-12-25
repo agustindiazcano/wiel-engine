@@ -243,6 +243,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fog_t = in.world_normal.w;
     let fog_col = glare_fog(v);
 
+    if (in.mat_id == MAT_ROOM) {
+        let n = normalize(in.world_normal.xyz);
+        let room = room_light(in, n, v, dist);
+        let on = in.mat_params.y;
+        let pane = in.tint.rgb * mix(scene.sky_color.rgb * scene.sun_dir.w, vec3<f32>(GLOW_STRENGTH * 2.2), on);
+        let r = reflect(-v, n);
+        let sun = pow(max(dot(r, scene.sun_dir.xyz), 0.0), 600.0) * 6.0;
+        let sky = sky_env(r) * (room.mirror * min(scene.sun_dir.w * 1.8, 1.0)) + scene.sun_color.rgb * sun;
+        let spill = eval_point_lights(world_pos, n) * 0.12;
+        let col = mix(room.color * mix(1.0, 1.5, on), pane, room.flat_pane) + sky + spill;
+        return vec4<f32>(view_filter(mix(col, fog_col, fog_t)), 1.0);
+    }
+
     // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
     if (fx > 0.5) {
         let emissive = in.tint.rgb * (fx * 2.2);
