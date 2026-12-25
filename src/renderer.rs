@@ -1813,6 +1813,7 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
             used[m as usize] = true;
         }
     }
+    used[crate::textures::CUTICLE_LAYER as usize] = used[crate::types::MAT_FOLIAGE as usize];
     (0..256).filter(move |&m| used[m])
 }
 

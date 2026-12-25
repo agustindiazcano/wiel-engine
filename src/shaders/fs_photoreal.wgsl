@@ -64,6 +64,9 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
     return mix(cur_uv, prev_uv, weight);
 }
 
+// Texture layer of the leaves: must match CUTICLE_LAYER in textures.rs.
+const CUTICLE_LAYER: u32 = 19u;
+
 const SPOT_RANGE: f32 = 30.0;
 const MUZZLE_RANGE: f32 = 16.0;
 
@@ -134,11 +137,30 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
 
     var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
 
-    // Thin-surface transmission: leaves and skin glow softly when lit from behind.
-    if (in.mat_id == MAT_FOLIAGE || in.mat_id == MAT_SKIN) {
+    // Direct thin-leaf transmission. A single bilinear visibility query is
+    // needed only on the back-lit side, where direct GGX skipped PCF.
+    // Beer-Lambert relative optical path; normal-incidence RGB coefficients
+    // match the previous artist calibration, not measurements of a species.
+    if (in.mat_id == MAT_FOLIAGE) {
+        let mu = max(dot(-geo_n, l), 0.0);
+        if (mu > 0.015) {
+            let coord = vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w);
+            var visibility = 1.0;
+            if (all(coord.xy >= vec2<f32>(0.0)) && all(coord.xy <= vec2<f32>(1.0)) && coord.z >= 0.0 && coord.z <= 1.0) {
+                let depth_ref = coord.z - max(0.0016 * (1.0 - mu), 0.0003);
+                visibility = textureSampleCompareLevel(shadow_map, shadow_sampler, coord.xy, depth_ref);
+            }
+            // -log2(vec3(.85,1,.35)*.22); the path grows at grazing incidence.
+            let optical_depth = vec3<f32>(0.60472, 0.54610, 0.92475);
+            // Snell-limited path through an illustrative effective slab (n=1.40).
+            // The material is uncalibrated; no species-specific optical constants.
+            let inside_cos = sqrt(1.0 - (1.0 - mu * mu) / (1.4 * 1.4));
+            let trans = exp2(-optical_depth / inside_cos);
+            color += albedo * trans * scene.sun_color.rgb * (mu * visibility * (3.0 / PI));
+        }
+    } else if (in.mat_id == MAT_SKIN) {
         let wrap = clamp((dot(-geo_n, l) + 0.45) / 1.45, 0.0, 1.0);
-        let tint = select(vec3<f32>(1.0, 0.36, 0.22), vec3<f32>(0.85, 1.0, 0.35), in.mat_id == MAT_FOLIAGE);
-        color = color + albedo * tint * scene.sun_color.rgb * (wrap * 0.22);
+        color = color + albedo * vec3<f32>(1.0, 0.36, 0.22) * scene.sun_color.rgb * (wrap * 0.22);
     }
 
     // Hemisphere irradiance + split-sum approximated sky reflection (Karis analytic BRDF).
@@ -153,6 +175,15 @@ fn shade(in: VertexOutput, ar: vec4<f32>, ao: f32, geo_n: vec3<f32>, n: vec3<f32
     let a004 = min(r4.x * r4.x, exp2(-9.28 * n_dot_v)) * r4.x + r4.y;
     let ab = vec2<f32>(-1.04, 1.04) * a004 + r4.zw;
     color = color + (albedo * irrad + env * (f0 * ab.x + ab.y) * min(ambient_strength * 1.8, 1.0)) * ao;
+    if (in.mat_id == MAT_FOLIAGE) {
+        // Opposite-side diffuse sky/ground transmission through a thin slab.
+        // Coefficients integrate 2*mu*exp2(-tau/cos(theta_t)) over mu=[0,1]
+        // for the same reference slab used above. A hemispherical approximation
+        // to indirect light, not an extra direct sun or a ray-traced GI pass.
+        let reverse_hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(-geo_n.y * 0.5 + 0.5, 0.0, 1.0));
+        color += albedo * reverse_hemi * vec3<f32>(0.611467, 0.641257, 0.471806) * ambient_strength * ao;
+    }
+
 
     // Tactical flashlight + warm muzzle flash share the same origin.
     // Both shine along the same direction, so one BRDF evaluation serves the sum.
@@ -236,10 +267,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(view_filter(seabed_color(world_pos, shadow)), 1.0);
     }
 
-    let geo_n = normalize(in.world_normal.xyz);
+    let nominal_n = normalize(in.world_normal.xyz);
+    // Both windings of a leaf share one shading normal, which is not that of the triangle. The
+    // plane of the triangle says which side of the leaf the camera sees.
+    let plane = cross(dp1, dp2);
+    let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
+    let geo_n = select(nominal_n, -nominal_n, underside);
     let mp = in.mat_params;
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let layer = i32(in.mat_id);
+    let layer = i32(select(in.mat_id, CUTICLE_LAYER, in.mat_id == MAT_FOLIAGE));
 
     // Christian Schuler cotangent frame from screen-space derivatives.
     let dp2perp = cross(dp2, geo_n);

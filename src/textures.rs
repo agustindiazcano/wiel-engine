@@ -3,7 +3,10 @@ use std::f32::consts::TAU;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT;
+pub const LAYER_COUNT: usize = MAT_COUNT + 1;
+/// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
+/// Keep in sync with `fs_photoreal.wgsl`.
+pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
 /// Full mip chain 512 -> 1 (10 levels). Without mips, minified samples alias into moire/noise.
 const MIP_LEVELS: u32 = 10;
 
@@ -46,6 +49,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_PAINT => (paint, 2.2),
         MAT_CONCRETE => (concrete, 4.0),
         MAT_FOLIAGE => (foliage, 1.4),
+        CUTICLE_LAYER => (cuticle, 1.12),
         MAT_RESIN => (resin, 7.0),
         MAT_SKIN => (skin, 0.9),
         MAT_GUNMETAL => (gunmetal, 0.16),
@@ -62,13 +66,20 @@ fn synth_for(layer: u8) -> (Synth, f32) {
 
 /// Both slices of one layer, one after the other. `None` for materials without a texture.
 pub fn layer_pixels(layer: u8) -> Option<Vec<u8>> {
+    ((layer as usize) < MAT_COUNT).then(|| both_slices(layer))
+}
+
+/// The same for the leaves of PHOTOREAL, which have no material id.
+pub fn cuticle_pixels() -> Vec<u8> {
+    both_slices(CUTICLE_LAYER)
+}
+
+fn both_slices(layer: u8) -> Vec<u8> {
     let bytes = TEX_SIZE * TEX_SIZE * 4;
-    ((layer as usize) < LAYER_COUNT).then(|| {
-        let mut out = vec![0u8; bytes * 2];
-        let (ar, nh) = out.split_at_mut(bytes);
-        build_layer(layer, ar, nh);
-        out
-    })
+    let mut out = vec![0u8; bytes * 2];
+    let (ar, nh) = out.split_at_mut(bytes);
+    build_layer(layer, ar, nh);
+    out
 }
 
 /// Writes one layer (level 0) into its `albedo_roughness` and `normal_height` slices.
@@ -540,6 +551,27 @@ fn foliage(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
 }
 
+/// 19 (PHOTOREAL only): leaf tissue: shallow cuticle relief and lower-frequency
+/// pigment distribution. The geometry provides the leaf silhouettes, so
+/// do not paint a second needle/cluster pattern onto the leaf surface.
+/// Tile coordinates are object-space projections, not botanical leaf UVs;
+/// these are fine tissue-scale variations, not a model of actual venation.
+fn cuticle(u: f32, v: f32) -> Texel {
+    let tissue = tile_fbm(u, v, 4, 4, 541);
+    let wax = tile_noise(u, v, 32, 547);
+    let (f1, f2, _) = worley(u, v, 24, 521);
+    let cell = 1.0-smoothstep(0.015,0.17,f2-f1);
+    let pigment = (tissue-0.5)*0.43 + (wax-0.5)*0.12 + cell*0.050;
+    // Keep mean modulation near prior baked foliage layer; retain
+    // authored geometry tint. Small color differences from tissue scale.
+    let tone = 0.94+pigment;
+    let rgb = [tone*0.95, tone, tone*0.81];
+    let h = 0.52+(wax-0.5)*0.14+(tissue-0.5)*0.16+cell*0.055;
+    // Rougher than a wet plastic surface, but not uniformly matte.
+    let rough = 0.48+0.18*tissue+0.055*cell;
+    Texel {h,rgb,rough}
+}
+
 /// 8: resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
 fn resin(u: f32, v: f32) -> Texel {
     let warp = tile_fbm(u, v, 4, 3, 547);
@@ -695,6 +727,41 @@ fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, layer: usize, leve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foliage_cuticle_is_low_relief_and_preserves_baked_tint() {
+        let count = TEX_SIZE*TEX_SIZE;
+        let data = cuticle_pixels();
+        assert_eq!(data.len(), count*8);
+        let (albedo, normal) = data.split_at(count*4);
+        let sums = albedo.chunks_exact(4).fold([0.0f64;4], |mut acc,p| {
+            for i in 0..4 { acc[i] += p[i] as f64 / 255.; }
+            acc
+        });
+        let mean = sums.map(|v|v/count as f64);
+        assert!((0.40..0.46).contains(&mean[0]));
+        assert!((0.42..0.49).contains(&mean[1]));
+        assert!((0.33..0.41).contains(&mean[2]));
+        // Realistic shallow cuticle: no gravel-scale cavities or tilted
+        // microsurface normals dominating the silhouette.
+        let mut energy = 0.0;
+        let mut ao = 0.0;
+        for p in normal.chunks_exact(4) {
+            let nx = p[0] as f64 / 255. * 2. - 1.;
+            let ny = p[1] as f64 / 255. * 2. - 1.;
+            energy += nx*nx + ny*ny;
+            ao += p[2] as f64 / 255.;
+        }
+        assert!(energy/(count as f64) < 0.08);
+        assert!(ao/count as f64 > 0.94);
+        assert!(mean[3] > 0.52 && mean[3] < 0.67);
+        for i in 0..128 {
+            let u=i as f32/128.;
+            let a=cuticle(u,0.);let b=cuticle(u,1.);
+            assert!((a.h-b.h).abs()<1e-5);
+            assert!((a.rgb[1]-b.rgb[1]).abs()<1e-5);
+        }
+    }
 
     /// The tables give the same waves as adding them up one by one.
     #[test]
