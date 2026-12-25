@@ -38,3 +38,9 @@ pub use types::{
     GraphicsMode, HudVertex, InstanceRaw, MeshData, RenderStats, SceneUniform, TimeOfDay,
     Vertex, CreatureInstance,
 };
+
+// Optional art geometry tools.
+pub mod art_patch;
+pub mod art_terrazzo;
+pub mod art_transport;
+pub mod art_wulff;
