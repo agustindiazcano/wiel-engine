@@ -2,6 +2,12 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
+## Cuartos detrás de las ventanas (2026-12-24, rama `feat/window-rooms`, sin publicar)
+- `room_color` y `room_light` en `common.wgsl` dibujan paredes, puerta, muebles y lámpara siguiendo la mirada dentro de una caja. No usan texturas ni geometría.
+- `vs_static.wgsl` reconoce los vidrios por el número de parte negativo (`Vertex::room_part` en `types.rs`). El vértice no creció. Las mallas que no lo usan se ven igual.
+- Costo sobre una escena urbana en una UHD 620, comparado con `abshaders` en TOASTER: 7,42 contra 7,46 ms y 7,67 contra 7,46 ms. No hay diferencia medible.
+- 38 tests nativos pasan. No se probó en el navegador ni con el backend GL.
+
 ## Engine v0.1.5
 
 Call `use_static_occluders(true)` before `begin_frame` to feed the CPU visibility grid from subsequent visible static draws. The grid tests later submissions only. Up to eight large triangles per mesh LOD are cached at upload and up to 256 triangles are processed per active view. Water, wind deformation, terrain chunks and back faces are excluded. Applications with manually curated panels can leave automatic surfaces off. Native checks and 37 tests passed.

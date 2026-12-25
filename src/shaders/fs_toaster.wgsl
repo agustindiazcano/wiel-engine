@@ -128,6 +128,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let fx = in.world_pos.w;
     let fog_t = in.world_normal.w;
 
+    if (in.mat_id == MAT_ROOM) {
+        let to_cam = scene.camera_pos.xyz - in.world_pos.xyz;
+        let dist = length(to_cam);
+        let v = to_cam / max(dist, 1e-4);
+        let n = normalize(in.world_normal.xyz);
+        let room = room_light(in, n, v, dist);
+        let on = in.mat_params.y;
+        let pane = in.tint.rgb * mix(scene.sky_color.rgb * scene.sun_dir.w, vec3<f32>(GLOW_STRENGTH), on);
+        let sky = sky_env(reflect(-v, n)) * (room.mirror * min(scene.sun_dir.w * 1.4, 1.0));
+        let col = mix(room.color, pane, room.flat_pane) + sky + in.tint.rgb * eval_tactical_lights(in.world_pos.xyz, n);
+        return vec4<f32>(view_filter(tonemap_aces(mix(col, scene.fog_color.rgb, fog_t))), 1.0);
+    }
+
     // Emissive fast-path (tracers, muzzle flashes, sparks)
     if (fx > 0.5) {
         let emissive = in.tint.rgb * fx;

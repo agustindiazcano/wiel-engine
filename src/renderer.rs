@@ -2503,6 +2503,24 @@ mod shader_tests {
         assert!(wgsl!("common.wgsl").contains(&constant));
     }
 
+    /// The shader reads the place of a corner of a window as `Vertex::room_part` writes it.
+    #[test]
+    fn room_corners_survive_the_part_id() {
+        assert!(wgsl!("common.wgsl").contains("const ROOM_COLUMNS: f32 = 9.0;"));
+        let mut seen = std::collections::HashSet::new();
+        for row in 0..13 {
+            for column in 0..9 {
+                let (x, y) = (column as f32 * 0.5, row as f32 * 0.25);
+                let part = crate::types::Vertex::room_part(x, y);
+                assert!(part < 0 && seen.insert(part));
+                // As in `room_corner`, from the normalized byte
+                let c = (part as f32 / 127.0 * -127.0).round() - 1.0;
+                let r = (c / 9.0).floor();
+                assert_eq!(((c - r * 9.0) * 0.5, r * 0.25), (x, y));
+            }
+        }
+    }
+
     #[test]
     fn scene_shaders_validate() {
         let modules = [
