@@ -1,0 +1,25 @@
+{
+  "vertices": 15898,
+  "triangles": 31792,
+  "max_index": 15897,
+  "normal_length_max_error": 1.1920928955078125e-07,
+  "source_diffuse_sha256": "2b48c669a1787d708b1c10b3c726fddf9007099d5eb8873e316d388a8079a12b",
+  "source_image_bytes": 1046404,
+  "GLB_BIN_bytes": {
+    "uniform": 635896,
+    "baked": 635896
+  },
+  "GLB_file_bytes": {
+    "uniform": 637084,
+    "baked": 637084
+  },
+  "vertex_color_bytes": 63592,
+  "vertex_color_linear_mean": [
+    0.2682155109627377,
+    0.23681619767219805,
+    0.14382790573669582
+  ],
+  "vertex_color_change_count": 15894,
+  "texture_images_embedded": 0,
+  "note": "No UV, normal map, roughness texture or image embedded; actual diffuse spatial color sample only. No shader changes. 1m source scale, arbitrary neutral crop offset; not calibrated species."
+}
