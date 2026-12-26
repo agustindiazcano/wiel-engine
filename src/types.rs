@@ -362,14 +362,16 @@ pub struct SceneUniform {
 pub struct HudVertex {
     pub pos: [f32; 2],
     pub color: [u8; 4],
+    pub uv: [u16; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<HudVertex>() == 12);
+const _: () = assert!(std::mem::size_of::<HudVertex>() == 16);
 
 impl HudVertex {
-    pub const ATTRIBS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![
+    pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
         0 => Float32x2,
         1 => Unorm8x4,
+        2 => Unorm16x2,
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {

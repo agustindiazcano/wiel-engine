@@ -465,7 +465,8 @@ pub struct Renderer {
     sprite_buffer: wgpu::Buffer,
 
     // Dynamic 2D HUD batching
-    hud_vertices: Vec<HudVertex>,
+    pub(crate) hud_vertices: Vec<HudVertex>,
+    hud_bind_group: wgpu::BindGroup,
     hud_buffer: wgpu::Buffer,
     hud_capacity: usize,
 
@@ -859,9 +860,10 @@ impl Renderer {
         );
 
         // 2D HUD pipelines (alpha blending)
+        let (hud_bgl, hud_bind_group) = create_hud_atlas(&device, &queue);
         let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pipeline_layout"),
-            bind_group_layouts: &[],
+            bind_group_layouts: &[&hud_bgl],
             push_constant_ranges: &[],
         });
         let hud_pipe = |depth_stencil| {
@@ -979,6 +981,7 @@ impl Renderer {
             sprites: Vec::with_capacity(MAX_SPRITES),
             sprite_buffer,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
+            hud_bind_group,
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
@@ -1616,24 +1619,6 @@ impl Renderer {
         }
     }
 
-    /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
-    pub fn submit_hud_rect(&mut self, x01: f32, y01: f32, w01: f32, h01: f32, color: [f32; 4]) {
-        let x0 = x01 * 2.0 - 1.0;
-        let x1 = (x01 + w01) * 2.0 - 1.0;
-        let y0 = 1.0 - y01 * 2.0;
-        let y1 = 1.0 - (y01 + h01) * 2.0;
-        let color = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-
-        self.hud_vertices.extend_from_slice(&[
-            HudVertex { pos: [x0, y0], color },
-            HudVertex { pos: [x0, y1], color },
-            HudVertex { pos: [x1, y1], color },
-            HudVertex { pos: [x0, y0], color },
-            HudVertex { pos: [x1, y1], color },
-            HudVertex { pos: [x1, y0], color },
-        ]);
-    }
-
     /// Waits until the next frame can start and takes its image, unless it is already held.
     /// Called right after presenting, before input is read and the world moves, so a frame shows
     /// the newest state instead of one that already waited a whole refresh.
@@ -2252,6 +2237,7 @@ impl Renderer {
             return 0;
         }
         pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.hud_bind_group, &[]);
         pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
         pass.draw(0..self.hud_vertices.len() as u32, 0..1);
         1
@@ -3006,6 +2992,55 @@ fn create_sprite_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+/// Texture with the letters and shapes of the HUD, and how the shader reads it.
+fn create_hud_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    use crate::hud::glyphs::{HEIGHT, WIDTH};
+    use wgpu::util::DeviceExt;
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("hud_atlas"),
+            size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &crate::hud::atlas(),
+    );
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("hud_sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("hud_bgl"),
+        entries: &[
+            entry(0, wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            }),
+            entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        ],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("hud_bind_group"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    });
+    (layout, group)
 }
 
 fn create_hud_pipeline(
