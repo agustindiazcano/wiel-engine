@@ -936,7 +936,8 @@ fn eval_point_lights(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return acc;
 }
 
-// Physical inverse-square GGX point light contribution for the advanced renderer.
+// Physical GGX point light contribution for the advanced renderer, energy-matched to classic
+// `point_light` so indoor ceiling lamps, sirens, fires, and squad flashlights keep full brightness.
 fn point_light_pbr(
     pr: vec4<f32>,
     ci: vec4<f32>,
@@ -960,10 +961,9 @@ fn point_light_pbr(
     let n_dot_l = max(dot(n, l), 0.0);
     let q = d2 / r2;
     let win = 1.0 - q;
-    // Physically grounded inverse-square falloff with soft window to zero at radius.
-    let atten = ci.w * 2.6 * win * win / (1.0 + d2 * 0.18 + 6.0 * q);
-    let wrap = clamp((dot(n, l) + 0.18) / 1.18, 0.0, 1.0);
-    var res = albedo * (ao * wrap * (1.0 / PI));
+    let atten = ci.w * 2.4 * win * win / (1.0 + 10.0 * q);
+    let wrap = clamp((dot(n, l) + 0.25) / 1.25, 0.0, 1.0);
+    var res = albedo * (ao * wrap) + f0 * (0.35 * wrap * ao);
     if (n_dot_l > 0.001) {
         let h = normalize(v + l);
         let n_dot_h = max(dot(n, h), 0.0);
@@ -977,7 +977,7 @@ fn point_light_pbr(
         let m2 = m * m;
         let fres = f0 + (vec3<f32>(1.0) - f0) * (m2 * m2 * m);
         let spec = fres * (a2 / max(4.0 * PI * dn * dn * smith, 1e-5));
-        res = res + spec * n_dot_l;
+        res = res + spec * (n_dot_l * 0.65);
     }
     return ci.rgb * res * atten;
 }

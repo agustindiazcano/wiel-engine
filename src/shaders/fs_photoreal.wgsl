@@ -238,32 +238,39 @@ fn sample_hex_albedo(uv: vec2<f32>, layer: i32, lod: f32) -> vec4<f32> {
 }
 
 // Distance-attenuated WGSL Shader Twin micro-detail (< 8 m * zoom). Returns (dSlope.xy, dRough, dAlbedo).
+// Preserves the authored texture palette while adding subtle close-up micro-relief.
 fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) -> vec4<f32> {
-    if (mat_id == MAT_TERRAIN || mat_id == MAT_ROCK || mat_id == MAT_STONE || mat_id == MAT_CONCRETE) {
+    if (mat_id == MAT_TERRAIN || mat_id == MAT_ROCK || mat_id == MAT_STONE) {
         let f1 = air_noise(uv * 22.0);
         let f2 = air_noise(uv * 54.0 + 13.1);
         let gx = (air_noise(uv * 22.0 + vec2<f32>(0.12, 0.0)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.3, 0.0)) - f2);
         let gy = (air_noise(uv * 22.0 + vec2<f32>(0.0, 0.12)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.1, 0.2)) - f2);
         // Snow/ice crystal micro-glints on bright cold surfaces (`ANTARCTICA`).
         let glint = select(0.0, step(0.965, air_hash(floor(p.xz * 48.0 + p.y * 12.0))) * -0.45, luma_base > 0.58 && mat_id == MAT_TERRAIN);
-        return vec4<f32>(gx * 1.4, gy * 1.4, glint + (f2 - 0.5) * 0.08, (f1 - 0.5) * 0.14);
+        return vec4<f32>(gx * 1.1, gy * 1.1, glint + (f2 - 0.5) * 0.07, (f1 - 0.5) * 0.06);
+    }
+    if (mat_id == MAT_CONCRETE) {
+        let f1 = air_noise(uv * 26.0);
+        let gx = air_noise(uv * 26.0 + vec2<f32>(0.14, 0.0)) - f1;
+        let gy = air_noise(uv * 26.0 + vec2<f32>(0.0, 0.14)) - f1;
+        return vec4<f32>(gx * 0.45, gy * 0.45, (f1 - 0.5) * 0.04, 0.0);
     }
     if (mat_id == MAT_WOOD || mat_id == MAT_BARK) {
-        let fiber = sin(uv.x * 160.0 + air_noise(uv * 16.0) * 6.0);
-        return vec4<f32>(fiber * 0.22, (air_noise(uv * 32.0) - 0.5) * 0.18, fiber * 0.04, fiber * 0.05);
+        let fiber = sin(uv.x * 110.0 + air_noise(uv * 16.0) * 5.0);
+        return vec4<f32>(fiber * 0.16, (air_noise(uv * 28.0) - 0.5) * 0.12, fiber * 0.03, fiber * 0.02);
     }
     if (mat_id == MAT_MOLDED || mat_id == MAT_ANODIZED || mat_id == MAT_GUNMETAL) {
-        let grain = air_noise(uv * 72.0) - 0.5;
-        let brush = sin(uv.x * 240.0 + grain * 2.0) * select(0.05, 0.16, mat_id != MAT_MOLDED);
-        return vec4<f32>(grain * 0.35, brush, grain * 0.06, grain * 0.04);
+        // Subtle roughness-only micro-variation so smooth anodized/painted industrial panels stay crisp.
+        let grain = air_noise(vec2<f32>(p.x + p.z, p.y) * 19.0) - 0.5;
+        return vec4<f32>(0.0, 0.0, grain * 0.025, 0.0);
     }
     if (mat_id == MAT_RESIN || mat_id == MAT_CHITIN) {
         let v1 = air_noise(uv * 28.0);
         let vein = pow(1.0 - abs(v1 * 2.0 - 1.0), 4.0);
-        return vec4<f32>((v1 - 0.5) * 0.7, (vein - 0.3) * 0.5, -vein * 0.18, vein * 0.10);
+        return vec4<f32>((v1 - 0.5) * 0.55, (vein - 0.3) * 0.40, -vein * 0.14, vein * 0.05);
     }
-    let fine = air_noise(uv * 38.0) - 0.5;
-    return vec4<f32>(fine * 0.25, fine * 0.25, fine * 0.04, fine * 0.04);
+    let fine = air_noise(p.xz * 18.0 + p.y * 14.0) - 0.5;
+    return vec4<f32>(fine * 0.10, fine * 0.10, fine * 0.02, 0.0);
 }
 
 // Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `v` points to the
@@ -382,12 +389,15 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
     var bounce = vec3<f32>(ao);
     var spec_ao = ao;
     if (FX) {
-        // Skylighting attenuates open-sky fill & reflections under roofs, bridges, and deep alleys.
-        irrad = mix(scene.ground_color.rgb * ambient_strength * 0.65, irrad, sky_vis);
+        // Skylighting attenuates open-sky fill & reflections under roofs/bridges on outdoor maps,
+        // without crushing underground maps (sun_color == 0, e.g. HOLLOW STATION / THE VAULT).
+        let outdoor = clamp(max(scene.sun_color.r, max(scene.sun_color.g, scene.sun_color.b)) * 1.1, 0.0, 1.0);
+        let eff_sky = mix(1.0, sky_vis, outdoor);
+        irrad = mix(scene.ground_color.rgb * ambient_strength * 0.75, irrad, eff_sky);
         // Sunlight that the ground throws back at whatever looks down on it.
         let ground = scene.ground_color.rgb / max(max(scene.ground_color.r, max(scene.ground_color.g, scene.ground_color.b)), 0.05);
-        irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y) * sky_vis);
-        env = mix(mirrored(in.world_pos.xyz, r_dir, roughness, in.clip_pos.xy) * mix(0.22, 1.0, sky_vis), hemi * sky_vis, roughness * roughness);
+        irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y) * eff_sky);
+        env = mix(mirrored(in.world_pos.xyz, r_dir, roughness, in.clip_pos.xy) * mix(0.42, 1.0, eff_sky), hemi * mix(0.42, 1.0, eff_sky), roughness * roughness);
         // Light that bounces inside a corner takes its color (Jimenez et al. 2016).
         bounce = max(vec3<f32>(ao), ((ao * (2.0404 * albedo - 0.3324) + (0.6417 - 4.7951 * albedo)) * ao + (2.7552 * albedo + 0.6903)) * ao);
         spec_ao = clamp(pow(n_dot_v + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
@@ -420,10 +430,10 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         if (in_cone) {
             let cone = smoothstep(0.75, 0.94, along * inv_d);
             let range_fade = 1.0 - d / SPOT_RANGE;
-            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
-            radiance = vec3<f32>(3.8, 3.5, 2.95) * atten;
-            // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
-            color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
+            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.032 * d + 0.007 * d2);
+            radiance = vec3<f32>(4.6, 4.3, 3.7) * atten;
+            // Soft bounce inside the cone (including metallic floor sheen) so corridors & terrain read clearly in the dark.
+            color = color + (albedo * vec3<f32>(0.44, 0.42, 0.36) + f0 * vec3<f32>(0.24, 0.23, 0.20)) * (atten * mix(0.65, 1.0, ao));
         }
         if (in_muzzle) {
             let range_fade = 1.0 - d / MUZZLE_RANGE;
@@ -508,7 +518,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var large = vec3<f32>(1.0);
     if (FX) {
         suv.lod = clamp(suv.lod + scene.fx[5].x, 0.0, 9.0);
-        if (scene.fx[5].y > 0.0 && mp.x < 0.72) {
+        if (scene.fx[5].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK || in.mat_id == MAT_STONE)) {
             large = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv.yx * 0.117 + 0.37, layer, max(suv.lod - 3.1, 1.0)).rgb;
             large = clamp(0.35 + 1.30 * large, vec3<f32>(0.6), vec3<f32>(1.4));
         }
@@ -550,8 +560,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var ar: vec4<f32>;
     var nh: vec4<f32>;
-    if (FX && scene.fx[6].y > 0.0 && mp.x < 0.72 && !FAR && dist < 140.0) {
-        // Hex-tiling eliminates visible grid repetition across wide ground & cliff planes.
+    if (FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) && !FAR && dist < 140.0) {
+        // Hex-tiling eliminates visible grid repetition across wide terrain & rock planes
+        // without altering painted walls, concrete tiles, or industrial interiors.
         ar = sample_hex_albedo(uv, layer, suv.lod);
         nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
     } else if (FX && scene.fx[4].w > 1.0) {

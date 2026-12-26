@@ -172,28 +172,34 @@ fn fs_occlusion(in: FsIn) -> OccOut {
                             continue;
                         }
                         let inv_d = inverseSqrt(dist2);
-                        let h_front = dot(delta, view_dir) * inv_d;
+                        // Measure elevation above the surface tangent plane so flat floors/walls never self-occlude.
+                        let elev_front = dot(delta, n) * inv_d;
+                        if (elev_front <= 0.04) {
+                            continue;
+                        }
+                        let dist = dist2 * inv_d;
+                        let falloff = 1.0 - smoothstep(radius * 0.45, radius * 1.15, dist);
+                        if (falloff <= 0.01) {
+                            continue;
+                        }
                         let back = delta - view_dir * thickness;
-                        let h_back = dot(back, view_dir) * inverseSqrt(max(dot(back, back), 1e-5));
-                        let lo = min(h_front, h_back);
-                        let hi = max(h_front, h_back);
-                        // Map hemisphere side into left [0..16] or right [16..32] half of the bitmask.
-                        let norm_lo = select(-hi, lo, side > 0);
-                        let norm_hi = select(-lo, hi, side > 0);
-                        let sector = sector_bitmask(norm_lo * 0.5 + select(-0.5, 0.5, side > 0), norm_hi * 0.5 + select(-0.5, 0.5, side > 0));
+                        let elev_back = max(dot(back, n) * inverseSqrt(max(dot(back, back), 1e-5)), 0.0);
+                        let lo = clamp(min(elev_front, elev_back), 0.0, 1.0) * falloff;
+                        let hi = clamp(max(elev_front, elev_back), 0.0, 1.0) * falloff;
+                        // Map hemisphere side into left [0..16) or right [16..32) half of the bitmask.
+                        let sector = select(sector_bitmask(-hi, -lo), sector_bitmask(lo, hi), side > 0);
                         let new_bits = sector & (~bitmask);
                         if (new_bits != 0u) {
                             bitmask = bitmask | sector;
                             if (want_gi) {
-                                let ndotl = max(dot(n, delta * inv_d), 0.0);
-                                if (ndotl > 0.02) {
+                                let ndotl = max(elev_front, 0.0);
+                                if (ndotl > 0.04) {
                                     let old_clip = post.prev_view_proj * vec4<f32>(q + post.eye.xyz, 1.0);
                                     if (old_clip.w > 0.1) {
                                         let suv = vec2<f32>(old_clip.x / old_clip.w * 0.5 + 0.5, 0.5 - old_clip.y / old_clip.w * 0.5);
                                         if (all(suv > vec2<f32>(0.01)) && all(suv < vec2<f32>(0.99))) {
-                                            let rad = min(textureSampleLevel(tex_a, smp, suv, 0.0).rgb, vec3<f32>(6.0));
+                                            let rad = min(textureSampleLevel(tex_a, smp, suv, 0.0).rgb, vec3<f32>(4.5));
                                             let w_bits = f32(countOneBits(new_bits)) / 32.0;
-                                            let falloff = 1.0 - smoothstep(radius * 0.4, radius * 1.4, dist2 * inv_d);
                                             gi_accum += rad * (w_bits * ndotl * falloff);
                                         }
                                     }
@@ -204,9 +210,9 @@ fn fs_occlusion(in: FsIn) -> OccOut {
                 }
                 vis_sum += 1.0 - f32(countOneBits(bitmask)) / 32.0;
             }
-            ambient = clamp(pow(vis_sum / f32(slices), 1.15), 0.0, 1.0);
-            let gi_gain = select(2.6, 3.4, gi_mode >= 2.5);
-            gi_accum = gi_accum * (gi_gain / f32(slices));
+            ambient = clamp(pow(vis_sum / f32(slices), 1.05), 0.22, 1.0);
+            let gi_gain = select(2.0, 2.8, gi_mode >= 2.5);
+            gi_accum = min(gi_accum * (gi_gain / f32(slices)), vec3<f32>(1.5));
         }
         ambient = mix(ambient, 1.0, smoothstep(110.0, 180.0, z));
         gi_accum = gi_accum * (1.0 - smoothstep(85.0, 150.0, z));
