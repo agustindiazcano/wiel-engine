@@ -98,3 +98,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Neutral photographic diffuse material witness (2026-12-26)
 - Standalone normalized metric UV and linear mip atlas viewer, opt-in only. Photographic wood/carpet visually better than matte; 4× anisotropy reduced native 2× reference sampling error across four views, preserves material-group reflectance and uses cached patch transport. Independent Cycles/visual review. Not photoreal, shared-renderer integration or hardware FPS. See tools/neutral-light-bake/TEXTURES.md.
+
+## Neutral unoccluded rectangular light dielectric optics (2026-12-26)
+- Standalone NumPy reference and native wgpu compute, clustered exact GGX directional albedo table, reduced reciprocal diffuse complement, physical rectangle solid angle, exact angular-half-plane/Duffy quadrature and empirically gated adaptive tiers. Independent white furnace, rotated/translated, peak-aligned, clipped, millimetre/large-coordinate, real stone/wood source and Cycles direct specular controls. No scene occlusion, indirect glossy or game/main/default changes. Only software compute evidence. See tools/neutral-area-optics/README.md.
