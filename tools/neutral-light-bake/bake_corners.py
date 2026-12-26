@@ -30,6 +30,7 @@ def bake(scene,bake):
             if not np.isfinite(value).all() or (value>np.finfo(np.float32).max).any():raise ValueError("corner radiance exceeds float32")
             radiance[keep]=value
             output[f'{mode}_{name}']=radiance
+    output["scene_sha256"]=np.array(scene_fingerprint(scene))
     return output
 
 if __name__=='__main__':
