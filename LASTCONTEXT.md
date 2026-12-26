@@ -89,3 +89,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Siguiente paso
 - Revisar la API pública (ver `PENDING.md`).
+
+## Neutral ceramic material witness
+Optional ID23 models opaque dielectric glaze with F0=.04, illustrative roughness .20 and no material texture read. Actual 256-ID compute audit and 12 neutral legacy renders exact except intended reserved ID. No default or game asset assignments. See docs/ART_CERAMIC_GLAZE.md.

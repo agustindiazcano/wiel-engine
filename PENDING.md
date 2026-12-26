@@ -31,3 +31,6 @@
 - [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
 - [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).
 - [ ] 🟢 **Sonido fuera de Windows**.
+
+- [x] Opt-in textureless dielectric glazed ceramic ID 23 with explicit legacy ID compatibility and neutral native validation. See docs/ART_CERAMIC_GLAZE.md.
+- [ ] Evaluate ceramic on hardware and adopt only after compatible game engine pin is available.

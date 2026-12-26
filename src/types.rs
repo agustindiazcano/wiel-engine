@@ -102,6 +102,9 @@ pub const MAT_GLOW: u8 = MAT_COUNT as u8;
 pub const MAT_WATER: u8 = MAT_GLOW + 1;
 /// Sandy bottom of the clear sea.
 pub const MAT_SEABED: u8 = MAT_WATER + 1;
+/// Opt-in opaque dielectric ceramic glaze; no texture layer. ID 22 is
+/// reserved for the shader-only room material, so this vertex ID is 23.
+pub const MAT_GLAZED_CERAMIC: u8 = 23;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
