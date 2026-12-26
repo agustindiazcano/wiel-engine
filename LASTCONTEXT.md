@@ -107,3 +107,6 @@ Optional ID23 models opaque dielectric glaze with F0=.04, illustrative roughness
 
 ### Offline neutral indirect material response
 Two camera witnesses of a fixed decorative room, same geometry/exposure, nonfloor pixels unchanged. Matched matte to hybrid coated floor raw reference RMSE improved 40.58% and 16.65%; compressed angular evaluation stage 5.68× CPU with .04774% additional relative L2 on actual paired samples. Nine tests and independent visual/numerical review; no GPU FPS claim or runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
+
+### Neutral textile and sampled profile witness
+Exact projected-area Charlie sheen with conservative numerical budget; independently validated angular table. Same static decorative cushion and physical source maps, 14,080→7,488 triangles, unchanged overall appearance in two actual Cycles controls. Repeat seed confirms texture detail (correlation .899/.879 vs matte .058). 11 tests passed. The additional volumetric sheen in Cycles is subtle; no photoreal, GPU or production claim. See `tools/neutral-textile/README.md`.

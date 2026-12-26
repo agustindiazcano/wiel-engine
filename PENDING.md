@@ -47,3 +47,5 @@
 - [ ] For any future neutral architectural optical integration, explicitly validate occluded direct transport and separate indirect/specular energy; measure real hardware, filter signed normal distributions and respect geometry/shading horizon decisions. No shared renderer defaults or runtime scene adoption from this witness.
 
 - [x] Opt-in offline neutral angular indirect material response: calibrated diffuse-complement directional moments and one nonemissive glossy response. Two independent cameras; 9 tests; no runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
+
+- [x] Opt-in neutral textile optics and static adaptive profile: reciprocal Charlie directional response, actual photographed textile swatch and contact-preserving mesh refinement, 11 test groups. No game/runtime changes. See `tools/neutral-textile/README.md`.
