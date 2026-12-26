@@ -92,3 +92,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Neutral ceramic material witness
 Optional ID23 models opaque dielectric glaze with F0=.04, illustrative roughness .20 and no material texture read. Actual 256-ID compute audit and 12 neutral legacy renders exact except intended reserved ID. No default or game asset assignments. See docs/ART_CERAMIC_GLAZE.md.
+
+## Neutral static diffuse transport study (2026-12-26)
+- Offline tools/neutral-light-bake: bounded cosine BVH trace, reciprocal conservative exchange, explicit unresolved power, normalized RGB solve, cached geometry relight and scene-bound corner radiance. Eight tests and Blender neutral fixture/gallery exercised; no engine shader, runtime or default change. Reference comparison and limitations documented in the tool README.

@@ -34,3 +34,6 @@
 
 - [x] Opt-in textureless dielectric glazed ceramic ID 23 with explicit legacy ID compatibility and neutral native validation. See docs/ART_CERAMIC_GLAZE.md.
 - [ ] Evaluate ceramic on hardware and adopt only after compatible game engine pin is available.
+
+- [x] Standalone neutral static diffuse light bake tool with conservative reciprocal transport, cached relighting and per-corner radiance export. See tools/neutral-light-bake/README.md.
+- [ ] Future neutral architectural viewer: integrate baked diffuse radiance as a separate optional channel, with calibrated direct/specular separation, sparse transport and reference checks. Do not change existing graphics defaults from this pilot.
