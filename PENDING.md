@@ -42,3 +42,5 @@
 
 - [x] Standalone neutral finite-area dielectric reflectance: deterministic directional albedo, reciprocal energy complement, exact angular-domain clipping, tested native compute and adaptive order. See tools/neutral-area-optics/README.md.
 - [ ] For any future neutral architectural optical integration, explicitly validate occluded direct transport and separate indirect/specular energy; measure real hardware, filter signed normal distributions and respect geometry/shading horizon decisions. No shared renderer defaults or runtime scene adoption from this witness.
+
+- [x] Opt-in offline neutral angular indirect material response: calibrated diffuse-complement directional moments and one nonemissive glossy response. Two independent cameras; 9 tests; no runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.

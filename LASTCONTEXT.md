@@ -101,3 +101,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Neutral unoccluded rectangular light dielectric optics (2026-12-26)
 - Standalone NumPy reference and native wgpu compute, clustered exact GGX directional albedo table, reduced reciprocal diffuse complement, physical rectangle solid angle, exact angular-half-plane/Duffy quadrature and empirically gated adaptive tiers. Independent white furnace, rotated/translated, peak-aligned, clipped, millimetre/large-coordinate, real stone/wood source and Cycles direct specular controls. No scene occlusion, indirect glossy or game/main/default changes. Only software compute evidence. See tools/neutral-area-optics/README.md.
+
+### Offline neutral indirect material response
+Two camera witnesses of a fixed decorative room, same geometry/exposure, nonfloor pixels unchanged. Matched matte to hybrid coated floor raw reference RMSE improved 40.58% and 16.65%; compressed angular evaluation stage 5.68× CPU with .04774% additional relative L2 on actual paired samples. Nine tests and independent visual/numerical review; no GPU FPS claim or runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
