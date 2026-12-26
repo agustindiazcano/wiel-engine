@@ -26,7 +26,13 @@ struct SceneUniform {
     // [3] xy = pixels drawn, zw = depth buffer to meters: w / (depth - z)
     // [4] xy = 1 / size of the images, z = frame, w = anisotropy
     // [5] x = mip bias, y = 1 with detail on the surfaces, z = 1 with the depth of the scene, w = 1 with the last frame
-    fx: array<vec4<f32>, 6>,
+    // [6] x = physical sky & aerial perspective, y = hex-tiling & terrain blend, z = close-range WGSL Shader Twins, w = wet ripples & unit sheen
+    // [7] rgb = Jerlov deep-water scatter tint, w = zoom factor (ADS/scope brings detail closer)
+    // [8] x = gi_mode (0 off, 1 SSILVB AO, 2 SSILVB GI half, 3 SSILVB GI high), y = skylighting, z = capsule_shadows, w = cloud_mode (0..3)
+    // [9] x = active capsule shadow count, yzw = reserved
+    fx: array<vec4<f32>, 10>,
+    // Analytical soft grounding shadow capsules: [center.xyz, radius]
+    capsules: array<vec4<f32>, 16>,
 };
 
 // The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the
@@ -64,6 +70,9 @@ var far_shadow_map: texture_depth_2d;
 // `shadow_map` without the comparison.
 @group(0) @binding(12)
 var shadow_depth: texture_2d<f32>;
+// Half-res SSILVB 1-bounce screen-space global illumination (SVGF-filtered linear HDR).
+@group(0) @binding(13)
+var screen_gi: texture_2d<f32>;
 
 const PI: f32 = 3.14159265359;
 // Must match SHADOW_MAP_SIZE in renderer.rs.
@@ -88,6 +97,8 @@ const MAT_ROCK: u32 = 12u;
 const MAT_CAMO: u32 = 13u;
 const MAT_CHITIN: u32 = 14u;
 const MAT_TWILL: u32 = 15u;
+const MAT_MOLDED: u32 = 16u;
+const MAT_ANODIZED: u32 = 17u;
 // Waves of the water shader.
 const MAT_RIPPLE: u32 = 18u;
 // Self-lit: no texture layer, drawn through the emissive path.
@@ -286,9 +297,11 @@ fn sky_blurred(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
     return textureSampleLevel(sky_image, clamp_sampler, octahedron(dir), roughness * SKY_MIPS).rgb;
 }
 
-// Interleaved gradient noise (Jimenez), moved every frame.
+// Spatiotemporal blue-noise approximation (R2 golden-ratio sequence over IGN):
+// suppresses temporal white-noise flicker when accumulated under TAA.
 fn screen_noise(pixel: vec2<f32>) -> f32 {
-    let p = pixel + 5.588238 * (scene.fx[4].z % 64.0);
+    let f = scene.fx[4].z % 64.0;
+    let p = pixel + vec2<f32>(0.754877666 * f * 37.0, 0.569840291 * f * 37.0);
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
@@ -366,6 +379,13 @@ fn cloud_shade(p: vec3<f32>) -> f32 {
         return 1.0;
     }
     let l = scene.sun_dir.xyz;
+    if (FX && scene.fx[6].x > 0.0) {
+        // Synchronized with the sky cloud deck heading and scale.
+        let drift = scene.camera_pos.w * 0.006;
+        let q = (p.xz + l.xz / max(l.y, 0.22) * (180.0 - p.y)) * 0.0052 + vec2<f32>(drift, drift * 0.4) * 1.65;
+        let d = air_noise(q) * 0.55 + air_noise(q * 2.1 + 3.1) * 0.30 + air_noise(q * 4.3 + 7.7) * 0.15;
+        return 1.0 - scene.fx[2].y * smoothstep(0.455, 0.675, d);
+    }
     let q = (p.xz + l.xz / max(l.y, 0.2) * (60.0 - p.y)) * 0.017 + scene.camera_pos.w * vec2<f32>(0.030, 0.012);
     let d = air_noise(q) * 0.68 + air_noise(q * 2.7 + 9.0) * 0.32;
     return 1.0 - scene.fx[2].y * smoothstep(0.46, 0.68, d);
@@ -390,6 +410,16 @@ fn air(p: vec3<f32>, v: vec3<f32>, t: f32, fog: vec3<f32>) -> vec4<f32> {
         // The horizon of the sky and the fog of the map are the same color.
         let level = normalize(vec3<f32>(-v.x, max(-v.y, 0.03), -v.z));
         color = mix(fog, sky_blurred(level, 0.75), 0.35);
+    }
+    if (scene.fx[6].x > 0.0) {
+        // Physical Rayleigh + Mie aerial perspective: distant mountains/skylines pick up
+        // sky-blue Rayleigh in-scattering and warm forward Mie sun scatter.
+        let view_dir = -v;
+        let mu = max(dot(view_dir, scene.sun_dir.xyz), 0.0);
+        let mie = 0.18 / pow(1.28 - 1.12 * mu, 1.5);
+        let rayleigh_tint = mix(color, scene.sky_color.rgb * 1.15, smoothstep(40.0, 420.0, dist) * 0.38);
+        let sun_scatter = scene.sun_color.rgb * (mie * smoothstep(25.0, 260.0, dist) * 0.16 * max(scene.sun_dir.y + 0.15, 0.0));
+        color = rayleigh_tint + sun_scatter;
     }
     return vec4<f32>(color, hide);
 }
@@ -580,6 +610,13 @@ fn waves(p: vec2<f32>) -> vec3<f32> {
 // Light scattered back by deep clear water.
 const SCATTER: vec3<f32> = vec3<f32>(0.010, 0.115, 0.170);
 
+fn sea_scatter_color() -> vec3<f32> {
+    if (FX) {
+        return scene.fx[7].rgb;
+    }
+    return SCATTER;
+}
+
 // Shadows on the water fade out at the edge of the shadow map instead of ending in a straight line.
 fn water_shadow(shadow: f32, coord: vec2<f32>) -> f32 {
     let e = abs(coord - 0.5) * 2.0;
@@ -743,7 +780,7 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
     let clear = exp(-path * vec3<f32>(0.290, 0.066, 0.050));
     let web = caustics(p.xz, t) * (1.0 - exp(-depth * 1.6)) * exp(-depth * 0.16) * shadow;
     var col = lit * clear * (0.86 + 1.25 * web * max(scene.sun_dir.y, 0.0));
-    col = col + SCATTER * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
+    col = col + sea_scatter_color() * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
     // Foam where the waves run up a beach or lap a hull.
     let run = 0.34 + 0.16 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.10 * sin(p.x * 1.3 + p.z * 1.7 + t * 1.3);
     if (depth < run) {
@@ -760,7 +797,7 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
 // Bottom of the open sea, fog included: the mesh is a coarse plane.
 fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
     let dist = length(scene.camera_pos.xyz - p);
-    var col = SCATTER * water_light(1.0);
+    var col = sea_scatter_color() * water_light(1.0);
     if (golden_optics()) {
         col = light_brake(vec3<f32>(0.0), p, -p.y, 1.0);
     }
@@ -815,9 +852,15 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -
     var a = mix(1.0, fres, clear);
     let mirror_sky = mirrored(p, r, 0.05, pixel);
     var col = mix(body * light, mirror_sky, fres);
-    // Light through the crests that lean toward the viewer.
+    // Light through the crests that lean toward the viewer (wave-crest subsurface scattering).
     let crest = max(r1.a * 0.65 + r2.a * 0.35 - 0.55, 0.0);
-    col = mix(col, mirror_sky * fres + vec3<f32>(0.004, 0.060, 0.055) * light * crest, clear);
+    var crest_sss = vec3<f32>(0.004, 0.060, 0.055) * light * crest;
+    if (FX) {
+        let back_sun = pow(max(dot(-v, l), 0.0), 3.0);
+        let thin_glow = sea_scatter_color() * vec3<f32>(0.6, 2.2, 1.9);
+        crest_sss = crest_sss + thin_glow * scene.sun_color.rgb * (crest * (0.35 + 1.45 * back_sun) * shadow);
+    }
+    col = mix(col, mirror_sky * fres + crest_sss, clear);
     // The shadow of a ship darkens the water, not only what is under it.
     let dim = (1.0 - shadow) * 0.30 * clear;
     a = a + (1.0 - a) * dim;
@@ -891,6 +934,142 @@ fn eval_point_lights(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         acc += point_light(scene.point_lights[22], scene.point_lights[23], p, n);
     }
     return acc;
+}
+
+// Physical inverse-square GGX point light contribution for the advanced renderer.
+fn point_light_pbr(
+    pr: vec4<f32>,
+    ci: vec4<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let to_l = pr.xyz - p;
+    let d2 = dot(to_l, to_l);
+    let r2 = pr.w * pr.w;
+    if (d2 >= r2 || r2 <= 1e-6) {
+        return vec3<f32>(0.0);
+    }
+    let inv_d = inverseSqrt(max(d2, 1e-6));
+    let l = to_l * inv_d;
+    let n_dot_l = max(dot(n, l), 0.0);
+    let q = d2 / r2;
+    let win = 1.0 - q;
+    // Physically grounded inverse-square falloff with soft window to zero at radius.
+    let atten = ci.w * 2.6 * win * win / (1.0 + d2 * 0.18 + 6.0 * q);
+    let wrap = clamp((dot(n, l) + 0.18) / 1.18, 0.0, 1.0);
+    var res = albedo * (ao * wrap * (1.0 / PI));
+    if (n_dot_l > 0.001) {
+        let h = normalize(v + l);
+        let n_dot_h = max(dot(n, h), 0.0);
+        let h_dot_v = max(dot(h, v), 0.0);
+        let a = roughness * roughness;
+        let a2 = a * a;
+        let dn = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+        let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+        let smith = (n_dot_v * (1.0 - k) + k) * (n_dot_l * (1.0 - k) + k);
+        let m = clamp(1.0 - h_dot_v, 0.0, 1.0);
+        let m2 = m * m;
+        let fres = f0 + (vec3<f32>(1.0) - f0) * (m2 * m2 * m);
+        let spec = fres * (a2 / max(4.0 * PI * dn * dn * smith, 1e-5));
+        res = res + spec * n_dot_l;
+    }
+    return ci.rgb * res * atten;
+}
+
+fn eval_point_lights_pbr(
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let count = scene.light_count.x;
+    var acc = vec3<f32>(0.0);
+    if (count > 0.0) {
+        acc += point_light_pbr(scene.point_lights[0], scene.point_lights[1], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[2], scene.point_lights[3], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[4], scene.point_lights[5], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[6], scene.point_lights[7], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    if (count > 4.0) {
+        acc += point_light_pbr(scene.point_lights[8], scene.point_lights[9], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[10], scene.point_lights[11], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[12], scene.point_lights[13], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[14], scene.point_lights[15], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    if (count > 8.0) {
+        acc += point_light_pbr(scene.point_lights[16], scene.point_lights[17], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[18], scene.point_lights[19], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[20], scene.point_lights[21], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[22], scene.point_lights[23], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    return acc;
+}
+
+// Analytical soft grounding shadow occlusion from nearby unit & vehicle capsules.
+fn capsule_occlude(cap: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let r = cap.w;
+    if (r <= 0.01) {
+        return 1.0;
+    }
+    let to_c = cap.xyz - p;
+    let d2 = dot(to_c, to_c);
+    let max_r = r * 4.5;
+    if (d2 >= max_r * max_r || d2 < 1e-4) {
+        return 1.0;
+    }
+    let inv_d = inverseSqrt(d2);
+    let dir = to_c * inv_d;
+    let facing = max(dot(n, dir), 0.0);
+    if (facing <= 0.01) {
+        return 1.0;
+    }
+    let sin_a = clamp(r * inv_d, 0.0, 0.99);
+    // Soft solid-angle ambient occlusion under feet, bodies, and vehicle undersides.
+    let occ = sin_a * sin_a * facing * smoothstep(max_r, r * 0.8, d2 * inv_d);
+    return clamp(1.0 - occ * 0.85, 0.25, 1.0);
+}
+
+fn eval_capsule_shadows(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let count = scene.fx[9].x;
+    if (count <= 0.0) {
+        return 1.0;
+    }
+    var vis = 1.0;
+    if (count > 0.0) {
+        vis *= capsule_occlude(scene.capsules[0], p, n);
+        vis *= capsule_occlude(scene.capsules[1], p, n);
+        vis *= capsule_occlude(scene.capsules[2], p, n);
+        vis *= capsule_occlude(scene.capsules[3], p, n);
+    }
+    if (count > 4.0) {
+        vis *= capsule_occlude(scene.capsules[4], p, n);
+        vis *= capsule_occlude(scene.capsules[5], p, n);
+        vis *= capsule_occlude(scene.capsules[6], p, n);
+        vis *= capsule_occlude(scene.capsules[7], p, n);
+    }
+    if (count > 8.0) {
+        vis *= capsule_occlude(scene.capsules[8], p, n);
+        vis *= capsule_occlude(scene.capsules[9], p, n);
+        vis *= capsule_occlude(scene.capsules[10], p, n);
+        vis *= capsule_occlude(scene.capsules[11], p, n);
+    }
+    if (count > 12.0) {
+        vis *= capsule_occlude(scene.capsules[12], p, n);
+        vis *= capsule_occlude(scene.capsules[13], p, n);
+        vis *= capsule_occlude(scene.capsules[14], p, n);
+        vis *= capsule_occlude(scene.capsules[15], p, n);
+    }
+    return clamp(vis, 0.22, 1.0);
 }
 
 // Mirror image of one light on moving water, along the reflection `r`. One dot product rules out

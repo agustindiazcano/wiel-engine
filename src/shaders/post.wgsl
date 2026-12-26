@@ -18,7 +18,12 @@ struct Post {
     q0: vec4<f32>,       // taps of the occlusion, contact shadows, steps of the shafts, motion blur
     q1: vec4<f32>,       // sharpen, bloom, vignette, grain
     q2: vec4<f32>,       // curve, exposure, contrast, saturation
-    q3: vec4<f32>,       // join frames, shafts, sharp history, 0
+    q3: vec4<f32>,       // join frames, shafts, sharp history, supersampling
+    q4: vec4<f32>,       // fxaa, halation, color_grade, auto_exposure
+    q5: vec4<f32>,       // gi_mode (0..3), skylighting, heat_haze, spotlights_vol
+    flash_pos: vec4<f32>,
+    flash_dir: vec4<f32>,
+    heat: array<vec4<f32>, 4>, // [uv.x, uv.y, radius, strength]
 };
 
 @group(0) @binding(0) var<uniform> post: Post;
@@ -50,8 +55,10 @@ fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+// Spatiotemporal blue-noise approximation (R2 golden-ratio shift over IGN).
 fn noise(pixel: vec2<f32>, frame: f32) -> f32 {
-    let p = pixel + 5.588238 * (frame % 64.0);
+    let f = frame % 64.0;
+    let p = pixel + vec2<f32>(0.754877666 * f * 37.0, 0.569840291 * f * 37.0);
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
@@ -86,14 +93,37 @@ fn half_offset(p: vec2<i32>) -> vec3<f32> {
     return ray_at((vec2<f32>(q) + 0.5) / (post.size.xy * 0.5)) * textureLoad(tex_raw, q, 0).r;
 }
 
-// ---------------------------------------------------------------- occlusion and contact shadows
-// Occlusion: Scalable Ambient Obscurance (McGuire et al. 2012). r = ambient, g = sun.
+// ---------------------------------------------------------------- SSILVB (Bitmask AO + SSGI) + Skylighting + Contact Shadows
+struct OccOut {
+    @location(0) light: vec4<f32>, // r = SSILVB bitmask AO, g = contact shadow, b = skylighting, a = 1
+    @location(1) gi: vec4<f32>,    // rgb = 1-bounce SSGI radiance, a = confidence
+};
+
+// Maps a slice horizon interval [h0, h1] in [-1, 1] into a 32-bit visibility bitmask (Therrien et al., 2023).
+fn sector_bitmask(h_low: f32, h_high: f32) -> u32 {
+    let a = clamp((h_low + 1.0) * 0.5, 0.0, 1.0);
+    let b = clamp((h_high + 1.0) * 0.5, 0.0, 1.0);
+    let lo = u32(clamp(floor(a * 32.0), 0.0, 31.0));
+    let hi = u32(clamp(ceil(b * 32.0), 0.0, 32.0));
+    if (hi <= lo) {
+        return 0u;
+    }
+    let count = hi - lo;
+    if (count >= 32u) {
+        return 0xffffffffu;
+    }
+    return ((1u << count) - 1u) << lo;
+}
+
 @fragment
-fn fs_occlusion(in: FsIn) -> @location(0) vec4<f32> {
+fn fs_occlusion(in: FsIn) -> OccOut {
+    var out: OccOut;
     let px = vec2<i32>(in.pos.xy);
     let z = half_meters(px);
     if (z > 180.0) {
-        return vec4<f32>(1.0);
+        out.light = vec4<f32>(1.0);
+        out.gi = vec4<f32>(0.0);
+        return out;
     }
     let p = half_offset(px);
     // Of each pair of neighbors, the one on the same surface.
@@ -107,9 +137,81 @@ fn fs_occlusion(in: FsIn) -> @location(0) vec4<f32> {
     n = select(n, -n, dot(n, p) > 0.0);
 
     let turn = noise(in.pos.xy, post.depth.w);
-    var ambient = 1.0;
+    let half_sz = post.size.xy * 0.5;
+    let view_dir = normalize(-p);
+    let gi_mode = post.q5.x;
+    let want_gi = gi_mode >= 1.5 && post.jitter.z > 0.0;
     let taps = i32(post.q0.x);
-    if (taps > 0) {
+
+    var ambient = 1.0;
+    var gi_accum = vec3<f32>(0.0);
+    var sky_vis = 1.0;
+
+    if (gi_mode >= 0.5 && taps > 0) {
+        // SSILVB (Therrien et al., 2023): 32-bit visibility bitmask with finite surface thickness.
+        let slices = select(2, select(3, 4, gi_mode >= 2.5), taps >= 12);
+        let steps_per_side = clamp(taps / (slices * 2), 2, 6);
+        let radius = max(post.sun.w * 1.45, z * 0.032);
+        let reach = min(radius * post.depth.z / z, 110.0);
+        let thickness = 0.42 + 0.018 * z;
+        var vis_sum = 0.0;
+        if (reach > 1.5) {
+            for (var s = 0; s < slices; s = s + 1) {
+                let angle = (f32(s) / f32(slices) + turn) * PI;
+                let dir2 = vec2<f32>(cos(angle), sin(angle));
+                var bitmask = 0u;
+                for (var side = -1; side <= 1; side = side + 2) {
+                    let sdir = dir2 * f32(side);
+                    for (var step_i = 0; step_i < steps_per_side; step_i = step_i + 1) {
+                        let k = (f32(step_i) + 0.35 + 0.45 * fract(turn * 7.13 + f32(s) * 0.37)) / f32(steps_per_side);
+                        let q_px = clamp(px + vec2<i32>(sdir * (k * k * reach + 1.5)), vec2<i32>(0), vec2<i32>(half_sz) - 1);
+                        let q = half_offset(q_px);
+                        let delta = q - p;
+                        let dist2 = dot(delta, delta);
+                        if (dist2 < 1e-5 || dist2 > radius * radius * 2.2) {
+                            continue;
+                        }
+                        let inv_d = inverseSqrt(dist2);
+                        let h_front = dot(delta, view_dir) * inv_d;
+                        let back = delta - view_dir * thickness;
+                        let h_back = dot(back, view_dir) * inverseSqrt(max(dot(back, back), 1e-5));
+                        let lo = min(h_front, h_back);
+                        let hi = max(h_front, h_back);
+                        // Map hemisphere side into left [0..16] or right [16..32] half of the bitmask.
+                        let norm_lo = select(-hi, lo, side > 0);
+                        let norm_hi = select(-lo, hi, side > 0);
+                        let sector = sector_bitmask(norm_lo * 0.5 + select(-0.5, 0.5, side > 0), norm_hi * 0.5 + select(-0.5, 0.5, side > 0));
+                        let new_bits = sector & (~bitmask);
+                        if (new_bits != 0u) {
+                            bitmask = bitmask | sector;
+                            if (want_gi) {
+                                let ndotl = max(dot(n, delta * inv_d), 0.0);
+                                if (ndotl > 0.02) {
+                                    let old_clip = post.prev_view_proj * vec4<f32>(q + post.eye.xyz, 1.0);
+                                    if (old_clip.w > 0.1) {
+                                        let suv = vec2<f32>(old_clip.x / old_clip.w * 0.5 + 0.5, 0.5 - old_clip.y / old_clip.w * 0.5);
+                                        if (all(suv > vec2<f32>(0.01)) && all(suv < vec2<f32>(0.99))) {
+                                            let rad = min(textureSampleLevel(tex_a, smp, suv, 0.0).rgb, vec3<f32>(6.0));
+                                            let w_bits = f32(countOneBits(new_bits)) / 32.0;
+                                            let falloff = 1.0 - smoothstep(radius * 0.4, radius * 1.4, dist2 * inv_d);
+                                            gi_accum += rad * (w_bits * ndotl * falloff);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                vis_sum += 1.0 - f32(countOneBits(bitmask)) / 32.0;
+            }
+            ambient = clamp(pow(vis_sum / f32(slices), 1.15), 0.0, 1.0);
+            let gi_gain = select(2.6, 3.4, gi_mode >= 2.5);
+            gi_accum = gi_accum * (gi_gain / f32(slices));
+        }
+        ambient = mix(ambient, 1.0, smoothstep(110.0, 180.0, z));
+        gi_accum = gi_accum * (1.0 - smoothstep(85.0, 150.0, z));
+    } else if (taps > 0) {
+        // Legacy SAO fallback when GI mode is Off but AO taps > 0.
         let radius = max(post.sun.w, z * 0.022);
         let reach = min(radius * post.depth.z / z, 90.0);
         let r2 = radius * radius;
@@ -128,6 +230,26 @@ fn fs_occlusion(in: FsIn) -> @location(0) vec4<f32> {
         ambient = mix(ambient, 1.0, smoothstep(110.0, 180.0, z));
     }
 
+    // Large-scale Skylighting: probes upward world-Y sky visibility (darkens interiors, roofs, alleys).
+    if (post.q5.y > 0.0) {
+        var blocked = 0.0;
+        let sky_reach = clamp(4.5 * post.depth.z / max(z, 1.0), 8.0, 140.0);
+        for (var i = 0; i < 6; i = i + 1) {
+            let a = (f32(i) / 6.0 + turn) * 2.0 * PI;
+            // Bias rays upward in screen space to catch roofs, canopies, and tall canyon walls.
+            let step_px = vec2<f32>(cos(a) * 0.85, sin(a) * 0.55 - 0.65) * sky_reach * (0.45 + 0.55 * fract(f32(i) * 0.618 + turn));
+            let q = half_offset(px + vec2<i32>(step_px));
+            let dv = q - p;
+            let len2 = dot(dv, dv);
+            if (len2 > 0.25 && len2 < 650.0) {
+                let up_sin = dv.y * inverseSqrt(len2);
+                blocked += smoothstep(0.28, 0.78, up_sin);
+            }
+        }
+        sky_vis = clamp(1.0 - (blocked / 6.0) * 0.85, 0.14, 1.0);
+        sky_vis = mix(sky_vis, 1.0, smoothstep(120.0, 180.0, z));
+    }
+
     var sun = 1.0;
     if (post.q0.y > 0.0 && dot(n, post.sun.xyz) > 0.0) {
         let reach = 0.30 + 0.016 * z;
@@ -141,7 +263,7 @@ fn fs_occlusion(in: FsIn) -> @location(0) vec4<f32> {
             if (any(at < vec2<f32>(0.0)) || any(at > vec2<f32>(1.0))) {
                 break;
             }
-            let behind = clip.w - half_meters(vec2<i32>(at * post.size.xy * 0.5));
+            let behind = clip.w - half_meters(vec2<i32>(at * half_sz));
             if (behind > 0.004 + 0.0022 * z && behind < thick) {
                 sun = smoothstep(0.55, 1.0, k);
                 break;
@@ -149,29 +271,52 @@ fn fs_occlusion(in: FsIn) -> @location(0) vec4<f32> {
         }
         sun = mix(sun, 1.0, smoothstep(90.0, 160.0, z));
     }
-    return vec4<f32>(ambient, sun, 0.0, 1.0);
+    out.light = vec4<f32>(ambient, sun, sky_vis, 1.0);
+    out.gi = vec4<f32>(gi_accum, 1.0);
+    return out;
 }
 
-// Blur that stays on one surface.
+// SIGMA-style tight depth edge-stopping filter for AO/contact/skylight + SVGF-style variance-guided
+// filter for SSILVB indirect GI (tex_b).
 @fragment
-fn fs_occlusion_blur(in: FsIn) -> @location(0) vec4<f32> {
+fn fs_occlusion_blur(in: FsIn) -> OccOut {
     let px = vec2<i32>(in.pos.xy);
     let most = vec2<i32>(post.size.xy * 0.5) - 1;
     let z = half_meters(px);
-    var sum = textureLoad(tex_a, px, 0).rg;
-    var weight = 1.0;
+    let center_l = textureLoad(tex_a, px, 0).rgb;
+    let center_g = textureLoad(tex_b, px, 0).rgb;
+    let center_y = luma(center_g);
+    var sum_l = center_l;
+    var w_l = 1.0;
+    var sum_g = center_g;
+    var w_g = 1.0;
+    let do_gi = post.q5.x >= 1.5;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             if (x == 0 && y == 0) {
                 continue;
             }
             let q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), most);
-            let w = max(1.0 - abs(half_meters(q) - z) / (0.04 * z + 0.03), 0.0);
-            sum += textureLoad(tex_a, q, 0).rg * w;
-            weight += w;
+            let dz = abs(half_meters(q) - z);
+            // Tight SIGMA edge-stop for shadows/AO.
+            let ws = max(1.0 - dz / (0.032 * z + 0.025), 0.0);
+            sum_l += textureLoad(tex_a, q, 0).rgb * ws;
+            w_l += ws;
+            if (do_gi) {
+                // Wider SVGF-style luma + depth bilateral filter for smooth noise-free SSGI bounce.
+                let q2 = clamp(px + vec2<i32>(x * 2, y * 2), vec2<i32>(0), most);
+                let gq = textureLoad(tex_b, q2, 0).rgb;
+                let dz2 = abs(half_meters(q2) - z);
+                let wg = max(1.0 - dz2 / (0.07 * z + 0.08), 0.0) * exp(-abs(luma(gq) - center_y) * 1.4);
+                sum_g += gq * wg;
+                w_g += wg;
+            }
         }
     }
-    return vec4<f32>(sum / weight, 0.0, 1.0);
+    var out: OccOut;
+    out.light = vec4<f32>(sum_l / w_l, 1.0);
+    out.gi = vec4<f32>(select(vec3<f32>(0.0), sum_g / w_g, do_gi), 1.0);
+    return out;
 }
 
 // ---------------------------------------------------------------- light shafts
@@ -179,11 +324,11 @@ fn fs_occlusion_blur(in: FsIn) -> @location(0) vec4<f32> {
 fn fs_shafts(in: FsIn) -> @location(0) vec4<f32> {
     let steps = i32(post.q0.z);
     let ray = ray_at(in.uv);
-    let far = min(half_meters(vec2<i32>(in.pos.xy) * 2), 75.0);
+    let far = min(half_meters(vec2<i32>(in.pos.xy) * 2), 130.0);
     let len = length(ray);
     let dir = ray / len;
     let stride = far / f32(steps);
-    let offset = noise(in.pos.xy, 0.0);
+    let offset = noise(in.pos.xy, post.depth.w);
     var sum = 0.0;
     for (var i = 0; i < steps; i = i + 1) {
         let p = post.eye.xyz + ray * ((f32(i) + offset) * stride);
@@ -192,12 +337,12 @@ fn fs_shafts(in: FsIn) -> @location(0) vec4<f32> {
         if (max(abs(c.x), abs(c.y)) < 1.0 && c.z > 0.0 && c.z < 1.0) {
             lit = textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5), c.z - 0.001);
         }
-        sum += lit * exp(-max(p.y, 0.0) * 0.045);
+        sum += lit * exp(-max(p.y, 0.0) * 0.042);
     }
-    // Forward scattering (Henyey-Greenstein, g = 0.6)
+    // Forward scattering (Henyey-Greenstein, g = 0.62)
     let mu = dot(dir, post.sun.xyz);
-    let phase = 0.64 / (4.0 * PI * pow(1.36 - 1.2 * mu, 1.5));
-    return vec4<f32>(post.sun_color.rgb * (sum * stride * len * 0.009 * max(phase - 0.10, 0.0)), 1.0);
+    let phase = 0.6156 / (4.0 * PI * pow(1.3844 - 1.24 * mu, 1.5));
+    return vec4<f32>(post.sun_color.rgb * (sum * stride * len * 0.0085 * max(phase - 0.09, 0.0)), 1.0);
 }
 
 @fragment
@@ -262,6 +407,20 @@ fn sharp_history(uv: vec2<f32>) -> vec3<f32> {
     return max(sum.rgb / sum.a, vec3<f32>(0.0));
 }
 
+// SGSR 2-style YCoCg color space for crisp temporal variance clipping without RGB chroma smear.
+fn rgb_to_ycocg(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        0.25 * c.r + 0.5 * c.g + 0.25 * c.b,
+        0.5 * c.r - 0.5 * c.b,
+        -0.25 * c.r + 0.5 * c.g - 0.25 * c.b,
+    );
+}
+
+fn ycocg_to_rgb(y: vec3<f32>) -> vec3<f32> {
+    let tmp = y.x - y.z;
+    return max(vec3<f32>(tmp + y.y, y.x + y.z, tmp - y.y), vec3<f32>(0.0));
+}
+
 @fragment
 fn fs_resolve(in: FsIn) -> @location(0) vec4<f32> {
     if (post.q3.x == 0.0) {
@@ -272,30 +431,36 @@ fn fs_resolve(in: FsIn) -> @location(0) vec4<f32> {
     let most = vec2<i32>(post.size.xy) - 1;
     let f = at - base - 0.5;
     let p = vec2<i32>(base);
-    // The pixel and the four beside it. The corners hardly change the result.
-    let c0 = squash(textureLoad(tex_a, clamp(p, vec2<i32>(0), most), 0).rgb);
-    let c1 = squash(textureLoad(tex_a, vec2<i32>(max(p.x - 1, 0), min(p.y, most.y)), 0).rgb);
-    let c2 = squash(textureLoad(tex_a, min(p + vec2<i32>(1, 0), most), 0).rgb);
-    let c3 = squash(textureLoad(tex_a, vec2<i32>(min(p.x, most.x), max(p.y - 1, 0)), 0).rgb);
-    let c4 = squash(textureLoad(tex_a, min(p + vec2<i32>(0, 1), most), 0).rgb);
-    // exp(-2.4 * squared distance), over the one of the middle
-    let side = exp(vec4<f32>(-f.x, f.x, -f.y, f.y) * 4.8 - 2.4);
-    let best = exp(-2.4 * dot(f, f));
+    // The pixel and the four beside it, evaluated in Karis-compressed YCoCg (SGSR 2).
+    let c0 = rgb_to_ycocg(squash(textureLoad(tex_a, clamp(p, vec2<i32>(0), most), 0).rgb));
+    let c1 = rgb_to_ycocg(squash(textureLoad(tex_a, vec2<i32>(max(p.x - 1, 0), min(p.y, most.y)), 0).rgb));
+    let c2 = rgb_to_ycocg(squash(textureLoad(tex_a, min(p + vec2<i32>(1, 0), most), 0).rgb));
+    let c3 = rgb_to_ycocg(squash(textureLoad(tex_a, vec2<i32>(min(p.x, most.x), max(p.y - 1, 0)), 0).rgb));
+    let c4 = rgb_to_ycocg(squash(textureLoad(tex_a, min(p + vec2<i32>(0, 1), most), 0).rgb));
+    // Responsive Lanczos-like kernel weighting subpixel hits higher.
+    let side = exp(vec4<f32>(-f.x, f.x, -f.y, f.y) * 5.2 - 2.6);
+    let best = exp(-2.6 * dot(f, f));
     let sum = c0 + c1 * side.x + c2 * side.y + c3 * side.z + c4 * side.w;
     let total = 1.0 + dot(side, vec4<f32>(1.0));
     // Edges move with what is in front of them.
+    let d0 = textureLoad(tex_raw, clamp(p, vec2<i32>(0), most), 0).r;
     let d1 = textureLoad(tex_raw, clamp(p + vec2<i32>(-1, -1), vec2<i32>(0), most), 0).r;
     let d2 = textureLoad(tex_raw, clamp(p + vec2<i32>(1, -1), vec2<i32>(0), most), 0).r;
     let d3 = textureLoad(tex_raw, clamp(p + vec2<i32>(-1, 1), vec2<i32>(0), most), 0).r;
     let d4 = textureLoad(tex_raw, clamp(p + vec2<i32>(1, 1), vec2<i32>(0), most), 0).r;
-    let near = min(textureLoad(tex_raw, clamp(p, vec2<i32>(0), most), 0).r, min(min(d1, d2), min(d3, d4)));
+    let near = min(d0, min(min(d1, d2), min(d3, d4)));
+    let far_d = max(d0, max(max(d1, d2), max(d3, d4)));
     let now = sum / total;
     let old_uv = moved(in.uv, meters(near));
     if (post.jitter.z == 0.0 || any(old_uv < vec2<f32>(0.0)) || any(old_uv > vec2<f32>(1.0))) {
-        return vec4<f32>(expand(now), 1.0);
+        return vec4<f32>(expand(ycocg_to_rgb(now)), 1.0);
     }
     let mean = (c0 + c1 + c2 + c3 + c4) * 0.2;
-    let spread = sqrt(max((c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3 + c4 * c4) * 0.2 - mean * mean, vec3<f32>(0.0))) * 1.35;
+    let variance = max((c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3 + c4 * c4) * 0.2 - mean * mean, vec3<f32>(0.0));
+    // Tighten variance box on depth edges (disocclusion rejection, SGSR 2 style) to eliminate unit trails.
+    let edge_gap = clamp((meters(far_d) - meters(near)) / max(meters(near) * 0.15, 0.2), 0.0, 1.0);
+    let gamma = mix(1.30, 0.82, edge_gap);
+    let spread = sqrt(variance) * gamma;
     let speed = length((in.uv - old_uv) * post.size.zw);
     var last: vec3<f32>;
     if (post.q3.z > 0.0 && speed > 0.02) {
@@ -303,14 +468,12 @@ fn fs_resolve(in: FsIn) -> @location(0) vec4<f32> {
     } else {
         last = textureSampleLevel(tex_b, smp, old_uv, 0.0).rgb;
     }
-    let old = squash(last);
-    // Toward the colors around, without changing the hue.
+    let old = rgb_to_ycocg(squash(last));
     let away = old - mean;
     let over = abs(away) / max(spread, vec3<f32>(1e-4));
     let kept = mean + away / max(max(over.x, max(over.y, over.z)), 1.0);
-    // Samples that fall on this very pixel are worth more.
-    let share = 0.03 + 0.09 * best + min(speed * 0.004, 0.08);
-    return vec4<f32>(expand(mix(kept, now, share)), 1.0);
+    let share = 0.04 + 0.10 * best + min(speed * 0.005, 0.10) + edge_gap * 0.12;
+    return vec4<f32>(expand(ycocg_to_rgb(mix(kept, now, clamp(share, 0.04, 0.45)))), 1.0);
 }
 
 // ---------------------------------------------------------------- bloom
@@ -451,21 +614,98 @@ fn neutral(c: vec3<f32>) -> vec3<f32> {
     return clamp(mix(x * (new_peak / peak), vec3<f32>(new_peak), g), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Zero-cost artistic color grading presets (post-tonemap linear space).
+fn apply_grade(c: vec3<f32>, mode: f32) -> vec3<f32> {
+    if (mode < 0.5) {
+        return c;
+    }
+    let y = luma(c);
+    if (mode < 1.5) {
+        // Tactical: cool shadow tint + crisp daylight highlights.
+        let cool = mix(vec3<f32>(0.93, 0.98, 1.06), vec3<f32>(1.03, 1.01, 0.98), smoothstep(0.12, 0.72, y));
+        return clamp(c * cool, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (mode < 2.5) {
+        // Filmic: subtle warm highlights, gentle teal-shadow cinema split.
+        let split = mix(vec3<f32>(0.95, 0.99, 1.04), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.15, 0.75, y));
+        return clamp(c * split, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (mode < 3.5) {
+        // Vibrant: punchy saturation and richer greens/blues.
+        let boosted = mix(vec3<f32>(y), c, 1.18);
+        return clamp(boosted * vec3<f32>(1.02, 1.03, 1.04), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    // Gritty: wartime high-contrast slight desaturation.
+    let muted = mix(vec3<f32>(y), c, 0.78);
+    return clamp(muted * vec3<f32>(1.02, 1.00, 0.94), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Fast single-pass FXAA 3.11-style edge anti-aliasing when TAA is off.
+fn fxaa_sample(uv: vec2<f32>, most: vec2<f32>) -> vec3<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(tex_a));
+    let m = tap(uv);
+    let nw = tap(min(uv + vec2<f32>(-t.x, -t.y), most));
+    let ne = tap(min(uv + vec2<f32>(t.x, -t.y), most));
+    let sw = tap(min(uv + vec2<f32>(-t.x, t.y), most));
+    let se = tap(min(uv + vec2<f32>(t.x, t.y), most));
+    let lm = luma(m);
+    let lnw = luma(nw);
+    let lne = luma(ne);
+    let lsw = luma(sw);
+    let lse = luma(se);
+    let lmin = min(lm, min(min(lnw, lne), min(lsw, lse)));
+    let lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
+    let range = lmax - lmin;
+    if (range < max(0.04, lmax * 0.12)) {
+        return m;
+    }
+    var dir = vec2<f32>(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));
+    let reduce = max((lnw + lne + lsw + lse) * 0.03125, 1.0 / 128.0);
+    let rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * rcp, vec2<f32>(-4.0), vec2<f32>(4.0)) * t;
+    let a = 0.5 * (tap(clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2<f32>(0.0), most)) + tap(clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2<f32>(0.0), most)));
+    let b = a * 0.5 + 0.25 * (tap(clamp(uv - dir * 0.5, vec2<f32>(0.0), most)) + tap(clamp(uv + dir * 0.5, vec2<f32>(0.0), most)));
+    let lb = luma(b);
+    return select(b, a, lb < lmin || lb > lmax);
+}
+
 @fragment
 fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
     let most = post.texel.zw - 0.5 / vec2<f32>(textureDimensions(tex_a));
-    let uv = min(in.uv * post.texel.zw, most);
+    var sample_uv = in.uv;
+    if (post.q5.z > 0.0) {
+        // Post-pass thermal shimmer & shockwave distortion around fires, explosions and VTOL jets.
+        let t = post.eye.w;
+        var warp = vec2<f32>(0.0);
+        for (var i = 0; i < 4; i = i + 1) {
+            let h = post.heat[i];
+            if (h.w > 0.01) {
+                let d = sample_uv - h.xy;
+                let r = length(d);
+                if (r < h.z) {
+                    let fall = (1.0 - r / h.z);
+                    let ripple = vec2<f32>(sin(sample_uv.y * 140.0 - t * 18.0 + f32(i) * 3.1), cos(sample_uv.x * 110.0 - t * 14.0));
+                    warp += ripple * (fall * fall * h.w * 0.0045);
+                }
+            }
+        }
+        sample_uv = clamp(sample_uv + warp, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    let uv = min(sample_uv * post.texel.zw, most);
     var hdr = tap(uv);
+    if (post.q4.x > 0.0) {
+        hdr = fxaa_sample(uv, most);
+    }
 
-    var fast = false;
+    var blur_mix = 0.0;
     if (post.q0.w > 0.0) {
         let d = textureLoad(tex_raw, vec2<i32>(in.uv * post.size.xy), 0).r;
         var step = (in.uv - moved(in.uv, meters(d))) * post.q0.w;
         let long = length(step * post.size.zw);
-        fast = long > 1.5 && long < 1000.0 && post.jitter.z > 0.0;
-        if (fast) {
+        if (long > 1.5 && long < 1000.0 && post.jitter.z > 0.0) {
+            blur_mix = smoothstep(1.5, 5.0, long);
             step = step * min(1.0, 0.03 * post.size.w / long);
-            let jitter = noise(in.pos.xy, 0.0) - 0.5;
+            let jitter = noise(in.pos.xy, post.depth.w) - 0.5;
             for (var i = 1; i < 8; i = i + 1) {
                 let q = clamp(in.uv + step * ((f32(i) + jitter) / 8.0 - 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
                 hdr += tap(min(q * post.texel.zw, most));
@@ -473,25 +713,39 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
             hdr = hdr / 8.0;
         }
     }
-    if (post.q1.x > 0.0 && !fast) {
+    if (post.q1.x > 0.0 && blur_mix < 0.99) {
         let t = 1.0 / vec2<f32>(textureDimensions(tex_a));
-        let a = tap(uv + vec2<f32>(t.x, 0.0));
-        let b = tap(uv - vec2<f32>(t.x, 0.0));
-        let c = tap(uv + vec2<f32>(0.0, t.y));
-        let d = tap(uv - vec2<f32>(0.0, t.y));
+        let a = tap(min(uv + vec2<f32>(t.x, 0.0), most));
+        let b = tap(max(uv - vec2<f32>(t.x, 0.0), vec2<f32>(0.0)));
+        let c = tap(min(uv + vec2<f32>(0.0, t.y), most));
+        let d = tap(max(uv - vec2<f32>(0.0, t.y), vec2<f32>(0.0)));
         let low = min(hdr, min(min(a, b), min(c, d)));
         let high = max(hdr, max(max(a, b), max(c, d)));
         // Less where the contrast is already high, so nothing gets a halo (as AMD's CAS).
-        let amount = post.q1.x * sqrt(clamp(luma(low) / max(luma(high), 1e-4), 0.0, 1.0));
+        let amount = post.q1.x * (1.0 - blur_mix) * sqrt(clamp(luma(low) / max(luma(high), 1e-4), 0.0, 1.0));
         hdr = clamp(hdr + (hdr - (a + b + c + d) * 0.25) * amount * 1.6, low * 0.85, high * 1.15);
     }
 
-    hdr += textureSampleLevel(tex_b, smp, in.uv, 0.0).rgb * post.q1.y;
+    let bloom_raw = textureSampleLevel(tex_b, smp, in.uv, 0.0).rgb;
+    // Energy-conserving bloom blend + optional reddish film emulsion halation on extreme highlights.
+    let bloom_energy = clamp(post.q1.y * 0.42, 0.0, 0.45);
+    hdr = mix(hdr, hdr + bloom_raw * (post.q1.y / max(bloom_energy, 1e-4)), bloom_energy);
+    if (post.q4.y > 0.0) {
+        let bright = max(bloom_raw - vec3<f32>(0.35), vec3<f32>(0.0));
+        hdr += bright * vec3<f32>(1.35, 0.34, 0.14) * (post.q4.y * 0.22);
+    }
     if (post.q3.y > 0.0) {
         hdr += textureSampleLevel(tex_c, smp, min(in.uv * post.size.xy * 0.25, post.size.xy * 0.25 - 0.5) / vec2<f32>(textureDimensions(tex_c)), 0.0).rgb;
     }
+    // Gentle scene auto-exposure derived from wide bloom average (lifts dark interiors, tames glare).
+    var exp_scale = post.q2.y;
+    if (post.q4.w > 0.0) {
+        let scene_luma = max(luma(textureSampleLevel(tex_b, smp, vec2<f32>(0.5, 0.5), 0.0).rgb), 0.04);
+        let auto_gain = clamp(pow(0.28 / scene_luma, 0.18), 0.82, 1.24);
+        exp_scale = exp_scale * auto_gain;
+    }
     let centered = (in.uv - 0.5) * vec2<f32>(1.15, 1.0);
-    hdr = hdr * (post.q2.y * (1.0 - smoothstep(0.55, 1.15, length(centered)) * 0.22 * post.q1.z));
+    hdr = hdr * (exp_scale * (1.0 - smoothstep(0.55, 1.15, length(centered)) * 0.22 * post.q1.z));
 
     var c: vec3<f32>;
     if (post.q2.x == 0.0) {
@@ -501,6 +755,7 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
     } else {
         c = neutral(hdr);
     }
+    c = apply_grade(c, post.q4.z);
     c = mix(vec3<f32>(luma(c)), c, post.q2.w);
     // Contrast around the middle gray that the eye sees.
     var s = sqrt(max(c, vec3<f32>(0.0)));

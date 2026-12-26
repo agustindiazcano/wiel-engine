@@ -22,7 +22,7 @@ use crate::math::Frustum;
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -393,6 +393,16 @@ pub struct Renderer {
 
     // Advanced renderer
     quality: Quality,
+    /// Adaptive RAM cache budget (decoupled from GPU presets).
+    memory: crate::memory::MemoryBudget,
+    /// Jerlov deep-water scatter tint (linear RGB).
+    sea_scatter: [f32; 3],
+    /// Analytical soft shadow capsules queued this frame (`[x, y, z, radius]`).
+    capsules: [[f32; 4]; MAX_CAPSULES],
+    capsule_dist2: [f32; MAX_CAPSULES],
+    capsule_len: usize,
+    /// Thermal/shockwave distortion sources queued during the frame (`pos, radius, strength`).
+    heat_sources: Vec<([f32; 3], f32, f32)>,
     /// Whether this frame uses it.
     advanced: bool,
     post: Post,
@@ -465,7 +475,8 @@ pub struct Renderer {
     sprite_buffer: wgpu::Buffer,
 
     // Dynamic 2D HUD batching
-    hud_vertices: Vec<HudVertex>,
+    pub(crate) hud_vertices: Vec<HudVertex>,
+    hud_bind_group: wgpu::BindGroup,
     hud_buffer: wgpu::Buffer,
     hud_capacity: usize,
 
@@ -734,6 +745,7 @@ impl Renderer {
                     count: None,
                 },
                 flat_texture(12, false),
+                flat_texture(13, true),
             ],
         });
         let post = Post::new(&device, &queue, hdr_format);
@@ -748,6 +760,7 @@ impl Renderer {
             last_frame: &post.blank,
             far_shadow: &post.blank_depth,
             sky: &post.blank,
+            screen_gi: &post.black,
             post: &post,
         };
         let scene_bind_group = create_scene_group(&device, &scene_bgl, &plain);
@@ -859,9 +872,10 @@ impl Renderer {
         );
 
         // 2D HUD pipelines (alpha blending)
+        let (hud_bgl, hud_bind_group) = create_hud_atlas(&device, &queue);
         let hud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("hud_pipeline_layout"),
-            bind_group_layouts: &[],
+            bind_group_layouts: &[&hud_bgl],
             push_constant_ranges: &[],
         });
         let hud_pipe = |depth_stencil| {
@@ -927,6 +941,12 @@ impl Renderer {
             bloom,
             uniform: bytemuck::Zeroable::zeroed(),
             quality: Quality::default(),
+            memory: crate::memory::MemoryBudget::default(),
+            sea_scatter: [0.010, 0.115, 0.170],
+            capsules: [[0.0; 4]; MAX_CAPSULES],
+            capsule_dist2: [0.0; MAX_CAPSULES],
+            capsule_len: 0,
+            heat_sources: Vec::with_capacity(16),
             advanced: false,
             post,
             governor: Governor::default(),
@@ -979,6 +999,7 @@ impl Renderer {
             sprites: Vec::with_capacity(MAX_SPRITES),
             sprite_buffer,
             hud_vertices: Vec::with_capacity(INITIAL_HUD_VERTEX_CAPACITY),
+            hud_bind_group,
             hud_buffer,
             hud_capacity: INITIAL_HUD_VERTEX_CAPACITY,
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
@@ -1168,25 +1189,42 @@ impl Renderer {
             sea: look.sea.unwrap_or_else(|| crate::sea::Sea::swell(look.waves.max(0.0), elapsed_time)).pack(),
             prev_view_proj: [[0.0; 4]; 4],
             far_light_view_proj: [[0.0; 4]; 4],
-            fx: [[0.0; 4]; 6],
+            fx: [[0.0; 4]; 10],
+            capsules: [[0.0; 4]; MAX_CAPSULES],
         };
         self.far_key = None;
         if self.advanced {
-            self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail);
+            self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail, (cot / 2.0).max(1.0));
         } else {
             self.post.forget();
         }
         self.light_len = 0;
+        self.capsule_len = 0;
+        self.heat_sources.clear();
     }
 
     /// Settings of PHOTOREAL from the next frame on. The first time that the advanced renderer is
     /// used there is a pause while its shaders are compiled.
     pub fn set_quality(&mut self, quality: Quality) {
-        self.quality = quality;
+        let q = quality.normalized();
+        if q.cache_mode != self.memory.mode {
+            self.memory = crate::memory::MemoryBudget::detect(q.cache_mode);
+        }
+        self.quality = q;
     }
 
     pub fn quality(&self) -> &Quality {
         &self.quality
+    }
+
+    /// Detected OS RAM and active cache budget (decoupled from GPU presets).
+    pub fn memory_budget(&self) -> crate::memory::MemoryBudget {
+        self.memory
+    }
+
+    /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
+    pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
+        self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
     }
 
     /// Whether the frame that began uses the advanced renderer.
@@ -1239,6 +1277,7 @@ impl Renderer {
                 last_frame: &post.blank,
                 far_shadow: &post.blank_depth,
             sky: &post.blank,
+                screen_gi: &post.black,
                 post,
             };
             self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
@@ -1251,6 +1290,7 @@ impl Renderer {
             return;
         }
         let factor = self.governor.step(self.gpu_timer.as_ref().map_or(0.0, |t| t.total_ms()), q.target_fps);
+        let q = self.governor.adjust(q);
         let dir = self.shader_dir.as_deref();
         if self.fancy.is_none() {
             let sky = shaders::module(&self.device, "sky_shader", wgsl!(in dir; "common.wgsl", "sky.wgsl"));
@@ -1282,7 +1322,7 @@ impl Renderer {
             changed = true;
         }
         if changed || self.fancy_groups.is_none() {
-            let [light, depth, a, b] = self.post.scene_inputs();
+            let [light, depth, a, b, gi] = self.post.scene_inputs();
             // The image that is being written is the other one.
             self.fancy_groups = Some([b, a].map(|last_frame| {
                 create_scene_group(&self.device, &self.scene_bgl, &SceneInputs {
@@ -1296,6 +1336,7 @@ impl Renderer {
                     last_frame,
                     far_shadow: self.far_shadow.as_ref().map_or(&self.post.blank_depth, |f| &f.view),
                     sky: &self.post.sky,
+                    screen_gi: gi,
                     post: &self.post,
                 })
             }));
@@ -1304,17 +1345,39 @@ impl Renderer {
 
     /// The part of the uniform that belongs to the advanced renderer.
     #[allow(clippy::too_many_arguments)]
-    fn fill_advanced(&mut self, eye: Vec3, target: Vec3, view_proj: Mat4, light_view_proj: Mat4, look: &SceneLook, time: f32, detail: f32) {
-        let q = self.quality;
+    fn fill_advanced(&mut self, eye: Vec3, target: Vec3, view_proj: Mat4, light_view_proj: Mat4, look: &SceneLook, time: f32, detail: f32, zoom: f32) {
+        let q = self.governor.adjust(self.quality);
         let sun = &look.lighting;
         let space = look.sky.space.is_some();
         let goggles = look.view != crate::lighting::View::Eye;
+        let mut heat_screen = [[0.0f32; 4]; 4];
+        if q.heat_haze && !goggles && !space {
+            let mut n = 0usize;
+            for &(pos, radius, strength) in &self.heat_sources {
+                if n >= 4 || strength <= 0.0 {
+                    continue;
+                }
+                let clip = view_proj * Vec3::from(pos).extend(1.0);
+                if clip.w > 0.5 {
+                    let uvx = clip.x / clip.w * 0.5 + 0.5;
+                    let uvy = 0.5 - clip.y / clip.w * 0.5;
+                    let sr = (radius / clip.w).clamp(0.02, 0.35);
+                    if uvx > -sr && uvx < 1.0 + sr && uvy > -sr && uvy < 1.0 + sr {
+                        heat_screen[n] = [uvx, uvy, sr, strength.clamp(0.0, 1.5)];
+                        n += 1;
+                    }
+                }
+            }
+        }
         let view = post::View {
             eye,
             view_proj,
             light_view_proj,
             sun_dir: sun.sun_dir,
             sun_color: sun.sun_color,
+            flash_pos: self.uniform.flash_pos,
+            flash_dir: self.uniform.flash_dir,
+            heat: heat_screen,
             time,
             scene: look.scene,
             plain: goggles || space,
@@ -1335,14 +1398,55 @@ impl Renderer {
         let (aw, ah) = self.post.allocated();
         // Clouds only pass over places with a sky and a sun.
         let clouds = q.cloud_shadows && !space && !look.sky.alien && look.sky.scorched < 0.3 && look.sky.time_of_day != crate::types::TimeOfDay::Night;
+        let taa = q.uses_taa();
+        let ao_active = q.ao_taps > 0 || q.gi_mode != crate::quality::GiMode::Off;
         u.fx = [
             [self.shadow_size as f32, on(self.far_shadow.is_some()) * FAR_SHADOW_SIZE as f32, q.shadow_filter as f32, detail],
-            [on(q.ao_taps > 0), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
+            [on(ao_active), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
             [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, on(q.parallax), on(q.wet_surfaces) * self.wetness],
             [w as f32, h as f32, 0.0, 0.0],
-            [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(q.taa), q.anisotropy as f32],
-            [if q.taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],
+            [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(taa), q.anisotropy as f32],
+            [if taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],
+            [on(q.physical_sky && !space && !goggles), on(q.terrain_blend), on(q.shader_twins), on(q.wet_ripples)],
+            [self.sea_scatter[0], self.sea_scatter[1], self.sea_scatter[2], zoom],
+            [q.gi_mode as u32 as f32, on(q.skylighting), on(q.capsule_shadows), q.cloud_mode as u32 as f32],
+            [0.0, 0.0, 0.0, 0.0],
         ];
+    }
+
+    /// Queues an analytical grounding shadow capsule for a nearby unit or vehicle.
+    pub fn push_capsule_shadow(&mut self, center: Vec3, radius: f32) {
+        if !self.advanced || !self.quality.capsule_shadows || radius <= 0.05 {
+            return;
+        }
+        let d2 = center.distance_squared(self.camera_pos);
+        if d2 > 42.0 * 42.0 {
+            return;
+        }
+        let slot = if self.capsule_len < MAX_CAPSULES {
+            self.capsule_len += 1;
+            self.capsule_len - 1
+        } else {
+            let (far, far_d2) = self
+                .capsule_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 >= far_d2 {
+                return;
+            }
+            far
+        };
+        self.capsule_dist2[slot] = d2;
+        self.capsules[slot] = [center.x, center.y, center.z, radius];
+    }
+
+    /// Queues a world-space thermal/shockwave distortion source (fires, explosions, VTOL jets).
+    pub fn push_heat_source(&mut self, pos: Vec3, radius: f32, strength: f32) {
+        if self.heat_sources.len() < 16 && strength > 0.01 && radius > 0.1 {
+            self.heat_sources.push((pos.to_array(), radius, strength));
+        }
     }
 
     /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
@@ -1616,24 +1720,6 @@ impl Renderer {
         }
     }
 
-    /// Appends a solid 2D rectangle specified in normalized top-left `(0..1, 0..1)` coordinates.
-    pub fn submit_hud_rect(&mut self, x01: f32, y01: f32, w01: f32, h01: f32, color: [f32; 4]) {
-        let x0 = x01 * 2.0 - 1.0;
-        let x1 = (x01 + w01) * 2.0 - 1.0;
-        let y0 = 1.0 - y01 * 2.0;
-        let y1 = 1.0 - (y01 + h01) * 2.0;
-        let color = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-
-        self.hud_vertices.extend_from_slice(&[
-            HudVertex { pos: [x0, y0], color },
-            HudVertex { pos: [x0, y1], color },
-            HudVertex { pos: [x1, y1], color },
-            HudVertex { pos: [x0, y0], color },
-            HudVertex { pos: [x1, y1], color },
-            HudVertex { pos: [x1, y0], color },
-        ]);
-    }
-
     /// Waits until the next frame can start and takes its image, unless it is already held.
     /// Called right after presenting, before input is read and the world moves, so a frame shows
     /// the newest state instead of one that already waited a whole refresh.
@@ -1712,6 +1798,8 @@ impl Renderer {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
         }
+        self.uniform.fx[9][0] = self.capsule_len as f32;
+        self.uniform.capsules[..self.capsule_len].copy_from_slice(&self.capsules[..self.capsule_len]);
         if let Some((dir, meshes)) = self.dump_request.take() {
             match self.dump_scene(&dir, &meshes) {
                 Ok(()) => println!("[console] scene written to {}", dir.display()),
@@ -2252,6 +2340,7 @@ impl Renderer {
             return 0;
         }
         pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.hud_bind_group, &[]);
         pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
         pass.draw(0..self.hud_vertices.len() as u32, 0..1);
         1
@@ -2627,6 +2716,7 @@ struct SceneInputs<'a> {
     far_shadow: &'a wgpu::TextureView,
     /// Not the real one while it is being drawn.
     sky: &'a wgpu::TextureView,
+    screen_gi: &'a wgpu::TextureView,
     post: &'a Post,
 }
 
@@ -2650,6 +2740,7 @@ fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: 
             sampler(10, &i.post.sampler),
             view(11, i.far_shadow),
             view(12, i.shadow),
+            view(13, i.screen_gi),
         ],
     })
 }
@@ -2811,7 +2902,7 @@ fn scene_pipelines(
             shade: statics(Stage::AfterPrepass),
         }),
         creatures: modules.creatures.iter().map(|m| geo(m, CreatureInstance::desc())).collect(),
-        sky: create_sky_pipeline(device, layout, sky, format),
+        sky: create_sky_pipeline(device, layout, sky, format, shading),
         sprites: create_sprite_pipeline(device, layout, &modules.sprites, format, shading),
         water: statics(Stage::Water),
     }
@@ -2928,7 +3019,9 @@ fn create_sky_pipeline(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    shading: Shading,
 ) -> wgpu::RenderPipeline {
+    let constants = shading.constants();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sky_pipeline"),
         layout: Some(layout),
@@ -2936,7 +3029,7 @@ fn create_sky_pipeline(
             module,
             entry_point: Some("vs_sky"),
             buffers: &[],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         },
         fragment: Some(wgpu::FragmentState {
             module,
@@ -2946,7 +3039,7 @@ fn create_sky_pipeline(
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         }),
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -3006,6 +3099,55 @@ fn create_sprite_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+/// Texture with the letters and shapes of the HUD, and how the shader reads it.
+fn create_hud_atlas(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    use crate::hud::glyphs::{HEIGHT, WIDTH};
+    use wgpu::util::DeviceExt;
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("hud_atlas"),
+            size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &crate::hud::atlas(),
+    );
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("hud_sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("hud_bgl"),
+        entries: &[
+            entry(0, wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            }),
+            entry(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+        ],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("hud_bind_group"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    });
+    (layout, group)
 }
 
 fn create_hud_pipeline(

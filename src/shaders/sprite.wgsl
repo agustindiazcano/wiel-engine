@@ -13,6 +13,7 @@ struct SpriteOut {
     @location(2) params: vec4<f32>,    // xy = offset in the noise, z = heat, w = erosion
     @location(3) light: vec3<f32>,     // direction of the sun seen from the quad
     @location(4) dist: f32,
+    @location(5) world: vec3<f32>,
 };
 
 fn lattice(p: vec2<f32>) -> f32 {
@@ -49,6 +50,7 @@ fn vs_sprite(@builtin(vertex_index) i: u32, s: SpriteIn) -> SpriteOut {
     // Turned back into the axes of the quad
     out.light = vec3<f32>(flat_sun.x * c + flat_sun.y * n, flat_sun.y * c - flat_sun.x * n, dot(sun, back));
     out.dist = distance(world, scene.camera_pos.xyz);
+    out.world = world;
     return out;
 }
 
@@ -81,11 +83,35 @@ fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
         discard;
     }
     let n = normalize(vec3<f32>(in.uv + (noise - 0.5) * 0.5, sqrt(max(1.0 - r2, 0.0)) + 0.25));
-    let lit = 0.5 + 0.5 * dot(n, in.light);
-    let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, 0.7) * scene.sun_dir.w * 1.7;
-    var col = in.color.rgb * (ambient + scene.sun_color.rgb * lit * lit * 0.85) * (0.72 + 0.5 * noise);
+    var col: vec3<f32>;
+    if (FX) {
+        // 6-way procedural lightmap (+X, -X, +Y, -Y, +Z, -Z) + backlit multi-scattering + local point lights.
+        let nx = billow(q + vec2<f32>(0.35, 0.0)) - billow(q - vec2<f32>(0.35, 0.0));
+        let ny = billow(q + vec2<f32>(0.0, 0.35)) - billow(q - vec2<f32>(0.0, 0.35));
+        let lm_pos = vec3<f32>(clamp(0.5 + 0.5 * in.uv.x - nx * 0.55, 0.0, 1.0), clamp(0.5 + 0.5 * in.uv.y - ny * 0.55, 0.0, 1.0), clamp(1.0 - r2 * 0.65, 0.0, 1.0));
+        let lm_neg = vec3<f32>(clamp(0.5 - 0.5 * in.uv.x + nx * 0.55, 0.0, 1.0), clamp(0.5 - 0.5 * in.uv.y + ny * 0.55, 0.0, 1.0), clamp(0.35 + 0.65 * (1.0 - alpha), 0.0, 1.0));
+        let lp = max(in.light, vec3<f32>(0.0));
+        let ln = max(-in.light, vec3<f32>(0.0));
+        let six_way = dot(lm_pos, lp) + dot(lm_neg, ln);
+        // Backlit silver-lining multi-scattering around thin edges of smoke plumes.
+        let backlit = pow(max(-in.light.z, 0.0), 2.0) * (1.0 - alpha * 0.65) * 0.55;
+        let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(0.5 + 0.45 * in.uv.y, 0.0, 1.0)) * scene.sun_dir.w * 1.65;
+        let local_l = eval_point_lights(in.world, vec3<f32>(0.0, 1.0, 0.0)) * 2.2;
+        col = in.color.rgb * (ambient + scene.sun_color.rgb * (six_way * 0.95 + backlit) + local_l) * (0.76 + 0.44 * noise);
+    } else {
+        let lit = 0.5 + 0.5 * dot(n, in.light);
+        let ambient = mix(scene.ground_color.rgb, scene.sky_color.rgb, 0.7) * scene.sun_dir.w * 1.7;
+        col = in.color.rgb * (ambient + scene.sun_color.rgb * lit * lit * 0.85) * (0.72 + 0.5 * noise);
+    }
     let heat = in.params.z * smoothstep(0.05, 0.85, body + noise * 0.35);
-    let fire = mix(vec3<f32>(1.5, 0.16, 0.015), vec3<f32>(3.2, 1.55, 0.42), clamp(heat * 1.15, 0.0, 1.0));
+    var fire = mix(vec3<f32>(1.5, 0.16, 0.015), vec3<f32>(3.2, 1.55, 0.42), clamp(heat * 1.15, 0.0, 1.0));
+    if (FX) {
+        // Physical blackbody radiation (1000 K soot -> crimson -> orange -> 6500 K HDR white-yellow core).
+        let t = clamp(heat * 1.25, 0.0, 1.0);
+        let t2 = t * t;
+        let t4 = t2 * t2;
+        fire = vec3<f32>(1.8 * t + 3.4 * t2, 0.12 * t + 2.2 * t2 * t + 1.6 * t4, 0.02 * t + 2.4 * t4 * t);
+    }
     col = mix(col, fire, clamp(in.params.z * 1.6, 0.0, 1.0) * clamp(heat * 2.4, 0.0, 1.0));
     col = mix(col, scene.fog_color.rgb, fog_factor(in.dist));
     if (is_toaster()) {
