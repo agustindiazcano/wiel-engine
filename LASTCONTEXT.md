@@ -89,3 +89,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Siguiente paso
 - Revisar la API pública (ver `PENDING.md`).
+
+## Neutral static diffuse transport study (2026-12-26)
+- Offline tools/neutral-light-bake: bounded cosine BVH trace, reciprocal conservative exchange, explicit unresolved power, normalized RGB solve, cached geometry relight and scene-bound corner radiance. Eight tests and Blender neutral fixture/gallery exercised; no engine shader, runtime or default change. Reference comparison and limitations documented in the tool README.

@@ -31,3 +31,6 @@
 - [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
 - [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).
 - [ ] 🟢 **Sonido fuera de Windows**.
+
+- [x] Standalone neutral static diffuse light bake tool with conservative reciprocal transport, cached relighting and per-corner radiance export. See tools/neutral-light-bake/README.md.
+- [ ] Future neutral architectural viewer: integrate baked diffuse radiance as a separate optional channel, with calibrated direct/specular separation, sparse transport and reference checks. Do not change existing graphics defaults from this pilot.
