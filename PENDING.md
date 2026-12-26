@@ -36,3 +36,6 @@
 - [ ] Future neutral architectural viewer: integrate baked diffuse radiance as a separate optional channel, with calibrated direct/specular separation, sparse transport and reference checks. Do not change existing graphics defaults from this pilot.
 
 - [x] Independent neutral baked-radiance wgpu viewer, compact exact indexed corners, fp16 validation and display-only path. One draw per neutral view, no live transport. Next: optional calibrated material/lightmap texture and contact validation; no shared renderer defaults.
+
+- [x] Standalone neutral diffuse photograph viewer: patch-average relight, exact periodic area normalization, linear mip atlas and one indexed native draw. See tools/neutral-light-bake/TEXTURES.md.
+- [ ] Optional neutral material optics: physically directional normal response, calibrated separate glossy transport and contact refinement; actual hardware profiling before adoption. No shared renderer default changes.

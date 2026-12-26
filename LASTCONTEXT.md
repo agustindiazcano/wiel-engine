@@ -95,3 +95,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Neutral baked-radiance viewer (2026-12-26)
 - Related to static diffuse bake PR: native standalone example reads scene-bound NLB1 mesh, exact indexed corners, half-float radiance, correct front/back, HDR audit or display-only. Actual neutral gallery 72.32% fewer vertex/index bytes; software native/CPU image controls, independent QA, no real GPU FPS or game integration. Reproduction and limits in tools/neutral-light-bake/README.md.
+
+## Neutral photographic diffuse material witness (2026-12-26)
+- Standalone normalized metric UV and linear mip atlas viewer, opt-in only. Photographic wood/carpet visually better than matte; 4× anisotropy reduced native 2× reference sampling error across four views, preserves material-group reflectance and uses cached patch transport. Independent Cycles/visual review. Not photoreal, shared-renderer integration or hardware FPS. See tools/neutral-light-bake/TEXTURES.md.
