@@ -61,7 +61,8 @@ src/                         # Librería `wiel_engine`
     ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
     ├── shadow_restore.wgsl # Arranca el mapa de sombras desde la caché estática
     ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
-    └── hud.wgsl         # Overlays 2D en 1 draw call
+    └── hud.wgsl         # Overlays 2D en 1 draw call: formas y letras desde el atlas de `src/hud.rs`
+assets/font/                 # Atlas de Rajdhani e íconos del HUD (OFL); lo genera tools/font/bake.py, junto con src/hud/glyphs.rs
 examples/hello.rs            # Escena mínima, sin nada del juego
 web/                         # wiel3d: el motor para la web, como paquete de npm
 ├── src/                     # Capa WASM (`Engine`): escena, lotes de instancias, formas y .glb
