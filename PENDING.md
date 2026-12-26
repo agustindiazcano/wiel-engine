@@ -2,6 +2,7 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [ ] 🟡 **Pase 2D nuevo, `v0.1.9`** (`src/hud.rs`, `assets/font/`): falta probarlo en el navegador y con GL.
 - [x] **Renderer avanzado, `v0.1.8`** (`quality.rs`, `post.rs`): calidad configurable de PHOTOREAL. Ver `docs/PERFORMANCE_ARCHITECTURE.md`.
 - [ ] 🟡 **Renderer avanzado**: velocidad por objeto para TAA y desenfoque, historia en un formato más chico, y medir en una placa dedicada.
 - [ ] 🔴 **Publicar los cuartos tras las ventanas** (rama `feat/window-rooms`) como `v0.1.6`: falta el permiso del autor.
