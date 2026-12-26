@@ -2,7 +2,7 @@
 
 > **Última actualización**: 2026-12-24 (ART)
 
-## Pase 2D nuevo (2026-12-26, sin publicar)
+## Pase 2D nuevo (2026-12-26, versión `v0.1.9`)
 - `src/hud.rs`: rectángulos redondeados, bordes, degradados, brillos y 18 íconos, además del `submit_hud_rect` de siempre. Todo sigue saliendo en 1 draw call.
 - `src/font.rs` usa Rajdhani (licencia OFL, en `assets/font/OFL.txt`) desde un atlas de distancias, `assets/font/hud.sdf` (182 KB). Se genera con `tools/font/bake.py`, que también escribe `src/hud/glyphs.rs`: no editarlo a mano.
 - Las letras ya no miden todas lo mismo: medir con `measure_width` y cortar con `fit`. Ninguno de los 967 textos medidos del juego quedó más ancho que antes.
