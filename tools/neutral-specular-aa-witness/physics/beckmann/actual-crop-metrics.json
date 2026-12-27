@@ -1,0 +1,182 @@
+{
+  "scope": "Actual CC0 normal-map slopes; synthetic equal-weight intrinsic isotropic Beckmann r. Exact L2 slope density vs moment-fit using analytical Gaussian products. Not visual error, BRDF radiance, runtime or calibrated coating. 0.1 gate illustrative, not perceptual.",
+  "source": "https://polyhaven.com/a/blue_metal_plate",
+  "author": "Rob Tuytel",
+  "source_sha256": "4cd3069a918cf891295b369b26f47c0a0631c634d0fd1006b6b7412a8f2b3550",
+  "crop": [
+    640,
+    640,
+    1408,
+    1408
+  ],
+  "cases": [
+    {
+      "block": 4,
+      "roughness_r": 0.08,
+      "footprints": 36864,
+      "texels_per_footprint": 16,
+      "cpu_analysis_s": 0.38516546999744605,
+      "anisotropic_fit_relL2_quantiles": [
+        0.07318593359508242,
+        0.18738248585947853,
+        0.33058516225583057,
+        0.4020991073516922,
+        0.578053134539662,
+        0.9807733725599727
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.10880057947792049,
+        0.2917787105438354,
+        0.42799630167101055,
+        0.5016675116808302,
+        0.6702017256282572,
+        0.9911777870575693
+      ],
+      "anisotropic_better_fraction": 0.8674587673611112,
+      "anisotropic_illustrative_gate_pass_fraction": 0.12736002604166666,
+      "anisotropic_mean_components_if_exact_on_fail": 14.089599609375,
+      "isotropic_illustrative_gate_pass_fraction": 0.099365234375,
+      "isotropic_mean_components_if_exact_on_fail": 14.509521484375
+    },
+    {
+      "block": 4,
+      "roughness_r": 0.15,
+      "footprints": 36864,
+      "texels_per_footprint": 16,
+      "cpu_analysis_s": 0.36067588700097986,
+      "anisotropic_fit_relL2_quantiles": [
+        0.0006977493610638798,
+        0.006084259000246872,
+        0.020489643893935077,
+        0.02908742678830201,
+        0.09008156214391098,
+        0.8761927206674942
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.0043419755536158195,
+        0.026714317342609616,
+        0.05833900586817021,
+        0.07663937540850013,
+        0.17056008384815177,
+        0.943561895059386
+      ],
+      "anisotropic_better_fraction": 0.9093153211805556,
+      "anisotropic_illustrative_gate_pass_fraction": 0.9905056423611112,
+      "anisotropic_mean_components_if_exact_on_fail": 1.1424153645833326,
+      "isotropic_illustrative_gate_pass_fraction": 0.9739040798611112,
+      "isotropic_mean_components_if_exact_on_fail": 1.3914388020833326
+    },
+    {
+      "block": 4,
+      "roughness_r": 0.25,
+      "footprints": 36864,
+      "texels_per_footprint": 16,
+      "cpu_analysis_s": 0.36237253899889765,
+      "anisotropic_fit_relL2_quantiles": [
+        9.219073734121322e-06,
+        0.0002910046894918045,
+        0.0010592040954118004,
+        0.001550337602109439,
+        0.006060898821266218,
+        0.5867263515267475
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.0002849017514161255,
+        0.003490803679421243,
+        0.007923123756377931,
+        0.010698585969646752,
+        0.026872133272867412,
+        0.736475183757875
+      ],
+      "anisotropic_better_fraction": 0.9101019965277778,
+      "anisotropic_illustrative_gate_pass_fraction": 0.9985622829861112,
+      "anisotropic_mean_components_if_exact_on_fail": 1.0215657552083326,
+      "isotropic_illustrative_gate_pass_fraction": 0.9972059461805556,
+      "isotropic_mean_components_if_exact_on_fail": 1.0419108072916663
+    },
+    {
+      "block": 8,
+      "roughness_r": 0.08,
+      "footprints": 9216,
+      "texels_per_footprint": 64,
+      "cpu_analysis_s": 1.1531377150022308,
+      "anisotropic_fit_relL2_quantiles": [
+        0.11330657834370622,
+        0.19478592145949084,
+        0.315490348984374,
+        0.3688948809278928,
+        0.585648842144111,
+        0.9401520272558078
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.17148010024828886,
+        0.29274427159092953,
+        0.3882299984279605,
+        0.44797114632138724,
+        0.664842588413389,
+        0.9399947874297077
+      ],
+      "anisotropic_better_fraction": 0.9287109375,
+      "anisotropic_illustrative_gate_pass_fraction": 0.06749131944444445,
+      "anisotropic_mean_components_if_exact_on_fail": 59.748046875,
+      "isotropic_illustrative_gate_pass_fraction": 0.038411458333333336,
+      "isotropic_mean_components_if_exact_on_fail": 61.580078125
+    },
+    {
+      "block": 8,
+      "roughness_r": 0.15,
+      "footprints": 9216,
+      "texels_per_footprint": 64,
+      "cpu_analysis_s": 1.2250153650020366,
+      "anisotropic_fit_relL2_quantiles": [
+        0.0023260587812975317,
+        0.007176136158200861,
+        0.020296087743849917,
+        0.03157257102635708,
+        0.17457464357320127,
+        0.7527270564903114
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.01236198004667797,
+        0.029533924471429832,
+        0.057363767231991936,
+        0.07456083327168345,
+        0.229679292268996,
+        0.7730150115209901
+      ],
+      "anisotropic_better_fraction": 0.9740668402777778,
+      "anisotropic_illustrative_gate_pass_fraction": 0.9844835069444444,
+      "anisotropic_mean_components_if_exact_on_fail": 1.9775390625000016,
+      "isotropic_illustrative_gate_pass_fraction": 0.9724392361111112,
+      "isotropic_mean_components_if_exact_on_fail": 2.736328124999997
+    },
+    {
+      "block": 8,
+      "roughness_r": 0.25,
+      "footprints": 9216,
+      "texels_per_footprint": 64,
+      "cpu_analysis_s": 1.2923236720016575,
+      "anisotropic_fit_relL2_quantiles": [
+        9.413284670703322e-05,
+        0.0003444063647370403,
+        0.0011045012752202332,
+        0.0018458620057199664,
+        0.017328077354835995,
+        0.3882724926589215
+      ],
+      "isotropic_fit_relL2_quantiles": [
+        0.0014456851558090548,
+        0.003922102505383881,
+        0.008178581659410225,
+        0.010970804299048982,
+        0.04023754547898125,
+        0.4303357968545685
+      ],
+      "anisotropic_better_fraction": 0.9765625,
+      "anisotropic_illustrative_gate_pass_fraction": 0.9972873263888888,
+      "anisotropic_mean_components_if_exact_on_fail": 1.170898437500003,
+      "isotropic_illustrative_gate_pass_fraction": 0.9956597222222222,
+      "isotropic_mean_components_if_exact_on_fail": 1.2734375000000009
+    }
+  ]
+}

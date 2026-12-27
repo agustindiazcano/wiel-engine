@@ -1,0 +1,89 @@
+{
+  "scope": "Fixed view/light direct GGX chart; translating ideal axis-aligned box over piecewise-constant texels. Exact post-shaded box is mathematical reference; point or averaged material before shading compared against expected frame-to-frame changes. Not native rendered animation or general temporal AA/photoreal claim.",
+  "cases": [
+    {
+      "footprint_texels": 2,
+      "physical_width_m_at_source": 0.00390625,
+      "frames": 48,
+      "grid": [
+        64,
+        64
+      ],
+      "translation_texels_per_frame": [
+        0.19,
+        0.13
+      ],
+      "static_spec_rmse": {
+        "before_shade": 0.004002051866204138,
+        "point": 0.00650366354229542
+      },
+      "temporal_increment_spec_residual_rmse": {
+        "before_shade": 0.0011323125172357127,
+        "point": 0.0065613792629724416
+      }
+    },
+    {
+      "footprint_texels": 4,
+      "physical_width_m_at_source": 0.0078125,
+      "frames": 48,
+      "grid": [
+        64,
+        64
+      ],
+      "translation_texels_per_frame": [
+        0.19,
+        0.13
+      ],
+      "static_spec_rmse": {
+        "before_shade": 0.006381471962628609,
+        "point": 0.00941542137357411
+      },
+      "temporal_increment_spec_residual_rmse": {
+        "before_shade": 0.0010890321607265594,
+        "point": 0.006730862778930182
+      }
+    },
+    {
+      "footprint_texels": 8,
+      "physical_width_m_at_source": 0.015625,
+      "frames": 48,
+      "grid": [
+        64,
+        64
+      ],
+      "translation_texels_per_frame": [
+        0.19,
+        0.13
+      ],
+      "static_spec_rmse": {
+        "before_shade": 0.010403168412048816,
+        "point": 0.01647032885598512
+      },
+      "temporal_increment_spec_residual_rmse": {
+        "before_shade": 0.0008245841142402849,
+        "point": 0.007069500743693243
+      }
+    },
+    {
+      "footprint_texels": 12,
+      "physical_width_m_at_source": 0.0234375,
+      "frames": 48,
+      "grid": [
+        64,
+        64
+      ],
+      "translation_texels_per_frame": [
+        0.19,
+        0.13
+      ],
+      "static_spec_rmse": {
+        "before_shade": 0.01351077573646017,
+        "point": 0.021943100270734765
+      },
+      "temporal_increment_spec_residual_rmse": {
+        "before_shade": 0.0006403461227318191,
+        "point": 0.0071107233355405365
+      }
+    }
+  ]
+}
