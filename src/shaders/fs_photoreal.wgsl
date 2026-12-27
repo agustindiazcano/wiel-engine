@@ -512,6 +512,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
     let geo_n = select(nominal_n, -nominal_n, underside);
     let mp = in.mat_params;
+    // Plain opaque porcelain glaze: zero metallicity, no microtexture, bounded smooth dielectric lobe.
+    if (in.mat_id == MAT_GLAZED_CERAMIC) {
+        let r = select(0.20, specular_aa_roughness(0.20, dndx, dndy), FX);
+        return shade(in, vec4<f32>(0.5, 0.5, 0.5, r), 1.0, geo_n, geo_n, mp, v, fog_col);
+    }
     var suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
     let layer = i32(select(in.mat_id, CUTICLE_LAYER, in.mat_id == MAT_FOLIAGE));
     // A second, much larger copy of the texture hides that the ground repeats.

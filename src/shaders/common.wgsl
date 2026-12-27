@@ -108,6 +108,8 @@ const MAT_SEABED: u32 = 21u;
 const MAT_LAST: f32 = 21.0;
 // Window with a room behind it. Never stored in a vertex: `vs_static.wgsl` sets it (`Vertex::room_part`).
 const MAT_ROOM: u32 = 22u;
+// Opt-in textureless vitreous glaze, dielectric exterior.
+const MAT_GLAZED_CERAMIC: u32 = 23u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -137,7 +139,9 @@ struct VertexOutput {
 };
 
 fn unpack_mat(a: f32) -> u32 {
-    return u32(clamp(round(a * 255.0), 0.0, MAT_LAST));
+    let id = round(a * 255.0);
+    if (id == f32(MAT_GLAZED_CERAMIC)) { return MAT_GLAZED_CERAMIC; }
+    return u32(clamp(id, 0.0, MAT_LAST));
 }
 
 // x = tiles per meter, y = POM depth (0 = no parallax), z = metallic, w = dielectric F0.
@@ -160,6 +164,8 @@ fn material_params(id: u32) -> vec4<f32> {
         case 15u: { return vec4<f32>(7.00, 0.0, 0.0, 0.03); }
         case 16u: { return vec4<f32>(8.00, 0.0, 0.0, 0.04); }
         case 17u: { return vec4<f32>(8.00, 0.0, 0.30, 0.05); }
+        // n=1.50 gives dielectric F0=((n-1)/(n+1))^2=0.04.
+        case MAT_GLAZED_CERAMIC: { return vec4<f32>(1.0, 0.0, 0.0, 0.04); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
 }
