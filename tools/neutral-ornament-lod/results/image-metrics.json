@@ -1,0 +1,114 @@
+{
+  "gated-balanced-appearance-overview": {
+    "silhouette_iou": 0.9994447576580732,
+    "silhouette_edge_p95_px_bidir": [
+      1.0,
+      1.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      1.0,
+      1.0
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric.",
+    "full_rmse_display_code": 2.143994121452779,
+    "object_roi_rmse_display_code": 4.241753182308523,
+    "object_roi_mae_display_code": 1.9653429119755808,
+    "pixel_exact_fraction": 0.8272059461805555
+  },
+  "gated-balanced-geometry-overview": {
+    "silhouette_iou": 0.9995002562788313,
+    "silhouette_edge_p95_px_bidir": [
+      0.0,
+      0.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      1.0,
+      1.0
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric.",
+    "full_rmse_display_code": 2.8917951210261665,
+    "object_roi_rmse_display_code": 5.729851701741314,
+    "object_roi_mae_display_code": 2.4935474685346546,
+    "pixel_exact_fraction": 0.8195865885416667
+  },
+  "gated-aggressive-appearance-overview": {
+    "silhouette_iou": 0.9983433670637462,
+    "silhouette_edge_p95_px_bidir": [
+      1.0,
+      1.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      2.0,
+      1.4142135623730951
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric."
+  },
+  "gated-aggressive-geometry-overview": {
+    "silhouette_iou": 0.9963535751189144,
+    "silhouette_edge_p95_px_bidir": [
+      1.0,
+      1.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      1.4142135623730951,
+      1.4142135623730951
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric."
+  },
+  "gated-balanced-appearance-macro": {
+    "silhouette_iou": 0.9996500311959897,
+    "silhouette_edge_p95_px_bidir": [
+      1.0,
+      1.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      1.4142135623730951,
+      1.4142135623730951
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric.",
+    "full_rmse_display_code": 4.802528148836857,
+    "object_roi_rmse_display_code": 5.472984499425118,
+    "object_roi_mae_display_code": 2.673379183071454,
+    "pixel_exact_fraction": 0.47124891493055554
+  },
+  "gated-balanced-geometry-macro": {
+    "silhouette_iou": 0.9996615031554791,
+    "silhouette_edge_p95_px_bidir": [
+      1.0,
+      1.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      1.4142135623730951,
+      1.4142135623730951
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric.",
+    "full_rmse_display_code": 6.1713204450813945,
+    "object_roi_rmse_display_code": 7.0726123178811235,
+    "object_roi_mae_display_code": 3.3134609868043605,
+    "pixel_exact_fraction": 0.4584906684027778
+  },
+  "gated-aggressive-appearance-macro": {
+    "silhouette_iou": 0.9982624353430973,
+    "silhouette_edge_p95_px_bidir": [
+      2.0,
+      2.0
+    ],
+    "silhouette_edge_max_px_sampled": [
+      3.605551275463989,
+      8.0
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric."
+  },
+  "gated-aggressive-geometry-macro": {
+    "silhouette_iou": 0.998584852907862,
+    "silhouette_edge_p95_px_bidir": [
+      1.4142135623730951,
+      1.4142135623730951
+    ],
+    "silhouette_edge_max_px_sampled": [
+      3.605551275463989,
+      3.605551275463989
+    ],
+    "silhouette_scope": "Approximate 2x rasterized opaque silhouette, excludes viewport border from edge metric."
+  }
+}

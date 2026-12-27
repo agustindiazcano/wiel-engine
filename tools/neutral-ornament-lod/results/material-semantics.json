@@ -1,0 +1,37 @@
+{
+  "decoded_jpeg_RGB_quantiles": [
+    [
+      0.0,
+      67.0,
+      203.0
+    ],
+    [
+      0.0,
+      110.0,
+      247.0
+    ],
+    [
+      220.0,
+      143.0,
+      255.0
+    ],
+    [
+      255.0,
+      184.0,
+      255.0
+    ],
+    [
+      255.0,
+      209.0,
+      255.0
+    ]
+  ],
+  "quantile_levels": [
+    0,
+    0.01,
+    0.5,
+    0.99,
+    1
+  ],
+  "authored_gltf_semantics": "G=roughness, B=metallic in metallicRoughnessTexture, no occlusionTexture declaration; R not utilized as AO in this glTF. Import uses Non-Color. Metadata describes wood, map B median255 indicates authored predominantly metallic shading; do not claim real specimen composition."
+}

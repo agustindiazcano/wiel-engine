@@ -1,0 +1,60 @@
+{
+  "recodes": [
+    {
+      "source": "lion_head_nor_gl_2k.jpg",
+      "source_bytes": 3282983,
+      "output_bytes": 3070978,
+      "progressive": true,
+      "exact_decoded_pixels": true,
+      "checked_metadata_equal": true,
+      "wall_s": 0.26461648999975296,
+      "source_sha256": "1f4b9dbff129564ee81223559b727c1e95abc2526f692e7fca523fa58eebd367",
+      "output_sha256": "766aba2f31c67bc9d4f187573331da2c3b378bfce098b732bac07355fa0558d1"
+    },
+    {
+      "source": "lion_head_diff_2k.jpg",
+      "source_bytes": 2129462,
+      "output_bytes": 1983402,
+      "progressive": true,
+      "exact_decoded_pixels": true,
+      "checked_metadata_equal": true,
+      "wall_s": 0.21520180200604955,
+      "source_sha256": "82ef83c57f1fec398a335041420de47d194ab6ac572c5e7b085ff0ebf2421903",
+      "output_sha256": "e0922aaa5ae51253a95cd5011dbe6cc9ef04070d44d5e29f91bb3a1c63dfb5f7"
+    },
+    {
+      "source": "lion_head_arm_2k.jpg",
+      "source_bytes": 2292619,
+      "output_bytes": 2113196,
+      "progressive": true,
+      "exact_decoded_pixels": true,
+      "checked_metadata_equal": true,
+      "wall_s": 0.1643024119985057,
+      "source_sha256": "c3a393db6e5de10da0d0e3d62273bfe0cc0d8548e838dfdfa4b5542091de2a77",
+      "output_sha256": "d3bda22d730ecb7415c2fc37cd219ffabb3390e8443777fe6e0f9aef4181c829"
+    }
+  ],
+  "packed": {
+    "glb_bytes": 7730064,
+    "mesh_buffer_bytes": 560676,
+    "images": [
+      {
+        "name": "lion_head_nor_gl",
+        "sha256": "766aba2f31c67bc9d4f187573331da2c3b378bfce098b732bac07355fa0558d1",
+        "bytes": 3070978
+      },
+      {
+        "name": "lion_head_diff",
+        "sha256": "e0922aaa5ae51253a95cd5011dbe6cc9ef04070d44d5e29f91bb3a1c63dfb5f7",
+        "bytes": 1983402
+      },
+      {
+        "name": "lion_head_metal-lion_head_rough",
+        "sha256": "d3bda22d730ecb7415c2fc37cd219ffabb3390e8443777fe6e0f9aef4181c829",
+        "bytes": 2113196
+      }
+    ],
+    "file_sha256": "6dd01e07e82eabed04944ab61cb88462c41ebe6517d763e050b066c00bd8fecc",
+    "exact_roundtrip": true
+  }
+}

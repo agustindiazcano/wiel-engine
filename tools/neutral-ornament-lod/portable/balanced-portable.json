@@ -1,0 +1,23 @@
+{
+  "glb_bytes": 8267552,
+  "mesh_buffer_bytes": 560676,
+  "images": [
+    {
+      "name": "lion_head_nor_gl",
+      "sha256": "1f4b9dbff129564ee81223559b727c1e95abc2526f692e7fca523fa58eebd367",
+      "bytes": 3282983
+    },
+    {
+      "name": "lion_head_diff",
+      "sha256": "82ef83c57f1fec398a335041420de47d194ab6ac572c5e7b085ff0ebf2421903",
+      "bytes": 2129462
+    },
+    {
+      "name": "lion_head_metal-lion_head_rough",
+      "sha256": "c3a393db6e5de10da0d0e3d62273bfe0cc0d8548e838dfdfa4b5542091de2a77",
+      "bytes": 2292619
+    }
+  ],
+  "file_sha256": "75eddbefdbf99a117a20f29c8f00b9755af0979f49acae5c9c8e16d5d79d13f0",
+  "exact_roundtrip": true
+}
