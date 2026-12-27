@@ -1,0 +1,41 @@
+{
+  "source": "https://polyhaven.com/a/blue_metal_plate",
+  "author": "Rob Tuytel",
+  "license": "CC0",
+  "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/blue_metal_plate/blue_metal_plate_nor_gl_2k.jpg",
+  "source_sha256": "4cd3069a918cf891295b369b26f47c0a0631c634d0fd1006b6b7412a8f2b3550",
+  "source_md5": "c460b1b25b5d418218982d8b100822b8",
+  "repeat_m": [
+    2.5,
+    2.5
+  ],
+  "crop_px": [
+    640,
+    640,
+    1408,
+    1408
+  ],
+  "crop_physical_m": 0.9375,
+  "input_texel_m": 0.001220703125,
+  "block": 4,
+  "target_px": 192,
+  "base_roughness": 0.15,
+  "roughness_quantiles": [
+    0.15,
+    0.15246606076128513,
+    0.15819239342242555,
+    0.16815048011972034,
+    0.3650113219164998
+  ],
+  "slope_rms": 0.014861769103018264,
+  "trace_quantiles": [
+    0.0,
+    3.412185212156169e-05,
+    0.00011999228356965983,
+    0.0002932022251868533,
+    0.017244852936462936
+  ],
+  "min_cov_eigenvalue": -2.879912020664621e-20,
+  "independent_moment_identity_max": 8.456776945386935e-18,
+  "scope": "Actual CC0 photographed painted metal normal shape only; illustrative polished conductor BRDF. Fixed-tangent Gaussian isotropic covariance closure; exact covariance addition for Gaussian slopes but approximate real normal distribution and finite slope rotation, not GGX or measured material."
+}

@@ -1,0 +1,138 @@
+{
+  "scope": "Actual native scene-linear EXR data, 768\u00b2 reference reduced by exact aligned 4\u00d74 box mean before display. Two independent ray seeds each. Full and fixed illuminated-transition ROI errors; not a realism score or GPU/runtime speed claim. No fitted per-view parameters.",
+  "cases": {
+    "train": {
+      "roi_px": 11005,
+      "ref_peak_luma": 4.447377444511652,
+      "ref_centroid_px": [
+        102.45434809974608,
+        102.37194240043254
+      ],
+      "arms": {
+        "mean": {
+          "full_rmse": 0.042319211939304,
+          "edge_rmse": 0.07190217473879237,
+          "seed_rmse_full": [
+            0.04292471475310135,
+            0.04278496707752986
+          ],
+          "seed_rmse_edge": [
+            0.07295497027415314,
+            0.0727534055850194
+          ],
+          "noise_seed_rmse_full": 0.012408532848895931,
+          "noise_seed_rmse_edge": 0.021596023639530094,
+          "reference_integrated_ratio": 0.9981135015655772,
+          "peak_luma_ratio": 1.0013930170657726,
+          "centroid_px": [
+            102.39370825068994,
+            102.25078324805922
+          ]
+        },
+        "variance": {
+          "full_rmse": 0.019661717145312115,
+          "edge_rmse": 0.03283591057182986,
+          "seed_rmse_full": [
+            0.020883411582904816,
+            0.020686768313708633
+          ],
+          "seed_rmse_edge": [
+            0.03504090647997489,
+            0.034674260034468676
+          ],
+          "noise_seed_rmse_full": 0.012368112617536576,
+          "noise_seed_rmse_edge": 0.021511794412334213,
+          "reference_integrated_ratio": 0.999872009225716,
+          "peak_luma_ratio": 1.0012053030239676,
+          "centroid_px": [
+            102.46200981698861,
+            102.36708482057828
+          ]
+        }
+      },
+      "reference_seed_rmse_full": 0.005064482302609777,
+      "reference_seed_rmse_edge": 0.008656287565585542,
+      "full_rmse_reduction": 0.535395007508368,
+      "edge_rmse_reduction": 0.5433252096877905
+    },
+    "heldout": {
+      "roi_px": 9936,
+      "ref_peak_luma": 4.45010932585001,
+      "ref_centroid_px": [
+        72.70112223986516,
+        80.6518873521047
+      ],
+      "arms": {
+        "mean": {
+          "full_rmse": 0.03672192987538606,
+          "edge_rmse": 0.06780433554354584,
+          "seed_rmse_full": [
+            0.03730035907691593,
+            0.03720920961805486
+          ],
+          "seed_rmse_edge": [
+            0.06886355906256876,
+            0.06862359342683706
+          ],
+          "noise_seed_rmse_full": 0.01171896863264827,
+          "noise_seed_rmse_edge": 0.02119091662141776,
+          "reference_integrated_ratio": 1.0002386825197702,
+          "peak_luma_ratio": 1.0007669467427625,
+          "centroid_px": [
+            72.73111848405927,
+            80.60487753160548
+          ]
+        },
+        "variance": {
+          "full_rmse": 0.021414563442130972,
+          "edge_rmse": 0.0374929226760815,
+          "seed_rmse_full": [
+            0.022288667266674403,
+            0.022378681834792215
+          ],
+          "seed_rmse_edge": [
+            0.03903188536358149,
+            0.03934826128155479
+          ],
+          "noise_seed_rmse_full": 0.011847272446486447,
+          "noise_seed_rmse_edge": 0.021338047168581033,
+          "reference_integrated_ratio": 0.9996640264209664,
+          "peak_luma_ratio": 1.0003069694492486,
+          "centroid_px": [
+            72.71479693772716,
+            80.65172045323483
+          ]
+        }
+      },
+      "reference_seed_rmse_full": 0.004526533558078267,
+      "reference_seed_rmse_edge": 0.008095740166008078,
+      "full_rmse_reduction": 0.4168453696524075,
+      "edge_rmse_reduction": 0.4470423996412073
+    }
+  },
+  "render_seconds": {
+    "reference-train-seed51": 62.77822421499877,
+    "reference-train-seed52": 63.069282372998714,
+    "mean-train-seed51": 10.281326691998402,
+    "mean-train-seed52": 10.589925502994447,
+    "variance-train-seed51": 10.662806150998222,
+    "variance-train-seed52": 10.805203708994668,
+    "reference-heldout-seed51": 62.223920019001525,
+    "reference-heldout-seed52": 62.2959769079971,
+    "mean-heldout-seed51": 10.185810249000497,
+    "mean-heldout-seed52": 10.286620783997932,
+    "variance-heldout-seed51": 10.340475067001535,
+    "variance-heldout-seed52": 10.707846876997792
+  },
+  "map_sha256": "57dc0f33682965b8cd5cca9133fee0f161d1c64121058d75272f7d1d056e2b3b",
+  "spatial_convergence": {
+    "reference_1536_vs_768_two_seed_rmse": 0.0035877147149669508,
+    "reference_integrated_ratio": 0.9999780889573335,
+    "mean_rmse_vs_1536": 0.042329857524837686,
+    "variance_rmse_vs_1536": 0.019697808550511203,
+    "reduction_vs_1536": 0.5346592286791134,
+    "render_seconds": 84.69035496900324,
+    "fine_samples": 64,
+    "scope": "Same source texture nearest, same train light, additional independent spatial integration (not higher source content)."
+  }
+}
