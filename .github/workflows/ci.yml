@@ -15,6 +15,9 @@ concurrency:
 jobs:
   engine:
     runs-on: ubuntu-latest
+    env:
+      # The cache travels between runners with different processors: `native` breaks there
+      RUSTFLAGS: -C target-cpu=x86-64-v3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -23,7 +26,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ runner.os }}-v3-${{ hashFiles('Cargo.lock') }}
       - run: cargo check --locked --workspace --all-targets
       - run: cargo test --locked --workspace
       - run: rustup target add wasm32-unknown-unknown
