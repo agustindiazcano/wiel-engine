@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 use crate::gpu_timer::GpuTimer;
-use crate::quality::Quality;
+use crate::quality::{AaMode, GiMode, Quality};
 use crate::shaders::{self, wgsl};
 
 /// Side of the image of the sky. `fs_sky_image` in sky.wgsl has the same number.
@@ -38,6 +38,11 @@ struct Uniform {
     q1: [f32; 4],
     q2: [f32; 4],
     q3: [f32; 4],
+    q4: [f32; 4],
+    q5: [f32; 4],
+    flash_pos: [f32; 4],
+    flash_dir: [f32; 4],
+    heat: [[f32; 4]; 4],
 }
 
 /// Camera and light of a frame.
@@ -47,6 +52,9 @@ pub struct View {
     pub light_view_proj: Mat4,
     pub sun_dir: Vec3,
     pub sun_color: [f32; 3],
+    pub flash_pos: [f32; 4],
+    pub flash_dir: [f32; 4],
+    pub heat: [[f32; 4]; 4],
     pub time: f32,
     /// Changes when the scene is another one.
     pub scene: u32,
@@ -73,17 +81,19 @@ fn halton(mut i: u32, base: u32) -> f32 {
 
 struct Images {
     /// What they were made for.
-    key: (u32, u32, u32, u32, [bool; 4], usize),
+    key: (u32, u32, u32, u32, [bool; 5], usize),
     drawn: (u32, u32),
     depth: wgpu::TextureView,
     hdr: wgpu::TextureView,
     half_depth: wgpu::TextureView,
     light: [wgpu::TextureView; 2],
+    gi: [wgpu::TextureView; 2],
     shafts: [wgpu::TextureView; 2],
     history: [wgpu::TextureView; 2],
     bloom: Vec<wgpu::TextureView>,
     half_depth_in: wgpu::BindGroup,
-    occlusion_in: wgpu::BindGroup,
+    /// Reads `history[old]` for SSILVB indirect color bounce (`tex_a`) + `half_depth` (`tex_raw`).
+    occlusion_in: [wgpu::BindGroup; 2],
     occlusion_blur_in: wgpu::BindGroup,
     shafts_in: wgpu::BindGroup,
     shafts_blur_in: wgpu::BindGroup,
@@ -118,6 +128,8 @@ pub struct Post {
     compare: wgpu::Sampler,
     /// White, for what is off.
     pub blank: wgpu::TextureView,
+    /// Black, for disabled additive buffers (`screen_gi`).
+    pub black: wgpu::TextureView,
     pub blank_depth: wgpu::TextureView,
     hdr_format: wgpu::TextureFormat,
     pipelines: Option<Pipelines>,
@@ -218,6 +230,7 @@ impl Post {
             view_formats: &[],
         };
         let blank = device.create_texture_with_data(queue, &white, Default::default(), &[255; 4]).create_view(&Default::default());
+        let black = device.create_texture_with_data(queue, &wgpu::TextureDescriptor { label: Some("black"), ..white }, Default::default(), &[0; 4]).create_view(&Default::default());
         let blank_depth = view(device, "blank_depth", (1, 1), wgpu::TextureFormat::Depth16Unorm);
         let sky = image(device, "sky_image", (SKY_SIZE, SKY_SIZE), hdr_format, SKY_MIPS);
         let sky_mips = (0..SKY_MIPS).map(|m| sky.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
@@ -227,6 +240,7 @@ impl Post {
             sampler,
             compare,
             blank,
+            black,
             blank_depth,
             hdr_format,
             pipelines: None,
@@ -285,11 +299,33 @@ impl Post {
                 cache: None,
             })
         };
+        let make_mrt = |entry: &str, formats: &[wgpu::TextureFormat]| {
+            let targets: Vec<_> = formats
+                .iter()
+                .map(|&format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL }))
+                .collect();
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), buffers: &[], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    targets: &targets,
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
         let hdr = self.hdr_format;
         self.pipelines = Some(Pipelines {
             half_depth: make("fs_half_depth", HALF_DEPTH_FORMAT, None),
-            occlusion: make("fs_occlusion", LIGHT_FORMAT, None),
-            occlusion_blur: make("fs_occlusion_blur", LIGHT_FORMAT, None),
+            occlusion: make_mrt("fs_occlusion", &[LIGHT_FORMAT, HISTORY_FORMAT]),
+            occlusion_blur: make_mrt("fs_occlusion_blur", &[LIGHT_FORMAT, HISTORY_FORMAT]),
             shafts: make("fs_shafts", hdr, None),
             shafts_blur: make("fs_shafts_blur", hdr, None),
             resolve: make("fs_resolve", HISTORY_FORMAT, None),
@@ -309,14 +345,17 @@ impl Post {
         if self.pipelines.is_none() {
             self.build_pipelines(device, dir, screen_format);
         }
-        let scale = q.render_scale.clamp(0.4, 1.0);
+        let max_dim = device.limits().max_texture_dimension_2d.max(1024);
+        let max_scale = (max_dim as f32 / screen.0.max(screen.1).max(1) as f32).min(2.0);
+        let scale = q.render_scale.clamp(0.4, max_scale);
         let most = scaled(screen, scale);
         let now = scaled(screen, scale * factor);
         self.drawn = (now.0.min(most.0), now.1.min(most.1));
         self.screen = screen;
         let levels = q.bloom_levels.min(MAX_BLOOM as u32) as usize;
-        let light = q.ao_taps > 0 || q.contact_shadows;
-        let key = (screen.0, screen.1, most.0, most.1, [q.reads_screen(), light, q.light_shafts > 0, q.keeps_history()], levels);
+        let light = q.ao_taps > 0 || q.contact_shadows || q.gi_mode != GiMode::Off || q.skylighting;
+        let ssgi = q.uses_ssgi();
+        let key = (screen.0, screen.1, most.0, most.1, [q.reads_screen(), light, q.light_shafts > 0, q.keeps_history(), ssgi], levels);
         if !shadow_changed && self.images.as_ref().is_some_and(|i| i.key == key) {
             return false;
         }
@@ -324,25 +363,27 @@ impl Post {
         let one = (1, 1);
         let on = |yes: bool, size| if yes { size } else { one };
         let small = half(most);
-        let [screen_depth, light, shafts, history] = key.4;
+        let [screen_depth, light, shafts, history, ssgi] = key.4;
         let depth = view(device, "scene_depth", most, wgpu::TextureFormat::Depth32Float);
         let hdr = view(device, "scene_hdr", most, self.hdr_format);
         let half_depth = view(device, "half_depth", on(screen_depth, small), HALF_DEPTH_FORMAT);
-        let light = [0, 1].map(|_| view(device, "screen_light", on(light, small), LIGHT_FORMAT));
+        let light_tex = [0, 1].map(|_| view(device, "screen_light", on(light, small), LIGHT_FORMAT));
+        let gi_tex = [0, 1].map(|_| view(device, "screen_gi", on(light, small), HISTORY_FORMAT));
         let shafts = [0, 1].map(|_| view(device, "light_shafts", on(shafts, half(small)), self.hdr_format));
         let history = [0, 1].map(|_| view(device, "history", on(history, screen), HISTORY_FORMAT));
         // Few levels start at a quarter of the screen, where they are almost free.
         let first = if levels <= 4 { 2 } else { 1 };
         let bloom: Vec<_> = (0..levels).map(|i| view(device, "bloom", (screen.0 >> (first + i), screen.1 >> (first + i)), self.hdr_format)).collect();
-        let (w, d) = (&self.blank, &self.blank_depth);
+        let (w, k_black, d) = (&self.blank, &self.black, &self.blank_depth);
         let glow = bloom.first().unwrap_or(w);
         let sources = [&history[0], &history[1], &hdr];
+        let gi_src = |old: usize| if ssgi { &history[old] } else { k_black };
         let images = Images {
             key,
             drawn: most,
             half_depth_in: self.input(device, w, w, &depth, d, w),
-            occlusion_in: self.input(device, w, w, &half_depth, d, w),
-            occlusion_blur_in: self.input(device, &light[0], w, &half_depth, d, w),
+            occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, &half_depth, d, w)),
+            occlusion_blur_in: self.input(device, &light_tex[0], &gi_tex[0], &half_depth, d, w),
             shafts_in: self.input(device, w, w, &half_depth, shadow, w),
             shafts_blur_in: self.input(device, &shafts[0], w, &half_depth, d, w),
             resolve_in: [1, 0].map(|old| self.input(device, &hdr, &history[old], &depth, d, w)),
@@ -353,7 +394,8 @@ impl Post {
             depth,
             hdr,
             half_depth,
-            light,
+            light: light_tex,
+            gi: gi_tex,
             shafts,
             history,
             bloom,
@@ -374,10 +416,11 @@ impl Post {
         &self.images().hdr
     }
 
-    /// Images that the scene reads: light on the screen, depth, and the two that take turns as the last frame.
-    pub fn scene_inputs(&self) -> [&wgpu::TextureView; 4] {
+    /// Images that the scene reads: screen light, half depth, the two history frames, and screen GI.
+    pub fn scene_inputs(&self) -> [&wgpu::TextureView; 5] {
         let i = self.images();
-        [&i.light[1], &i.half_depth, &i.history[0], &i.history[1]]
+        let gi = if i.key.4[4] { &i.gi[1] } else { &self.black };
+        [&i.light[1], &i.half_depth, &i.history[0], &i.history[1], gi]
     }
 
     /// Size of the images that the scene is drawn to.
@@ -412,8 +455,9 @@ impl Post {
         self.prev = Some((v.view_proj, v.eye, v.scene));
 
         let (w, h) = (self.drawn.0 as f32, self.drawn.1 as f32);
+        let taa = q.uses_taa();
         let n = self.frame % JITTERS + 1;
-        self.jitter = if q.taa { [halton(n, 2) - 0.5, halton(n, 3) - 0.5] } else { [0.0; 2] };
+        self.jitter = if taa { [halton(n, 2) - 0.5, halton(n, 3) - 0.5] } else { [0.0; 2] };
         // Pixels go down and clip space goes up
         let shift = Mat4::from_translation(Vec3::new(self.jitter[0] * 2.0 / w, -self.jitter[1] * 2.0 / h, 0.0));
 
@@ -443,13 +487,18 @@ impl Post {
             ray_y: put(down - corner, 0.0),
             size: [w, h, self.screen.0 as f32, self.screen.1 as f32],
             texel: [1.0 / iw, 1.0 / ih, if kept { 1.0 } else { w / iw }, if kept { 1.0 } else { h / ih }],
-            depth: [a, b, cot * h * 0.25, self.turn_count(q.taa)],
+            depth: [a, b, cot * h * 0.25, self.turn_count(taa)],
             // The hands and the weapon are only near in first person, which sees from closer.
             jitter: [self.jitter[0], self.jitter[1], self.valid as u32 as f32, if near < 0.3 { 0.9 } else { 0.0 }],
             q0: [q.ao_taps as f32, q.contact_shadows as u32 as f32, q.light_shafts as f32, q.motion_blur],
             q1: [q.sharpen, if levels == 0 { 0.0 } else { 0.95 / levels as f32 }, q.vignette, q.grain],
             q2: [q.tonemap as u32 as f32, q.exposure, q.contrast, q.saturation],
-            q3: [q.taa as u32 as f32, (q.light_shafts > 0 && !v.plain) as u32 as f32, (q.render_scale >= 0.85) as u32 as f32, 0.0],
+            q3: [taa as u32 as f32, (q.light_shafts > 0 && !v.plain) as u32 as f32, (q.render_scale >= 0.85) as u32 as f32, (q.render_scale > 1.01) as u32 as f32],
+            q4: [(q.aa == AaMode::Fxaa) as u32 as f32, q.halation, q.color_grade as u32 as f32, q.auto_exposure as u32 as f32],
+            q5: [q.gi_mode as u32 as f32, q.skylighting as u32 as f32, (q.heat_haze && !v.plain) as u32 as f32, (!v.plain) as u32 as f32],
+            flash_pos: v.flash_pos,
+            flash_dir: v.flash_dir,
+            heat: v.heat,
         };
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
         (shift * v.view_proj, prev, self.valid)
@@ -479,7 +528,7 @@ impl Post {
         }
     }
 
-    /// Depth at half size, occlusion and contact shadows.
+    /// Depth at half size, SSILVB bitmask AO + SSGI + Skylighting + contact shadows.
     pub fn draw_screen(&self, encoder: &mut wgpu::CommandEncoder, timer: Option<&GpuTimer>) {
         let (i, p) = (self.images(), self.pipelines.as_ref().expect("made by prepare"));
         let [reads, light, ..] = i.key.4;
@@ -490,8 +539,9 @@ impl Post {
         let time = |first, last| timer.and_then(|t| t.span(8, first, last));
         drop(pass(encoder, "half_depth", &i.half_depth, &p.half_depth, &i.half_depth_in, area, time(true, !light), true));
         if light {
-            drop(pass(encoder, "occlusion", &i.light[0], &p.occlusion, &i.occlusion_in, area, None, true));
-            drop(pass(encoder, "occlusion_blur", &i.light[1], &p.occlusion_blur, &i.occlusion_blur_in, area, time(false, true), true));
+            let turn = self.turn();
+            drop(pass_mrt(encoder, "occlusion", &[&i.light[0], &i.gi[0]], &p.occlusion, &i.occlusion_in[turn], area, None));
+            drop(pass_mrt(encoder, "occlusion_blur", &[&i.light[1], &i.gi[1]], &p.occlusion_blur, &i.occlusion_blur_in, area, time(false, true)));
         }
     }
 
@@ -560,6 +610,41 @@ fn pass<'e>(
             resolve_target: None,
             ops: wgpu::Operations { load: if clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
         })],
+        depth_stencil_attachment: None,
+        timestamp_writes,
+        occlusion_query_set: None,
+    });
+    if let Some((w, h)) = area {
+        pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+    }
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, input, &[]);
+    pass.draw(0..3, 0..1);
+    pass
+}
+
+fn pass_mrt<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    label: &str,
+    targets: &[&wgpu::TextureView],
+    pipeline: &wgpu::RenderPipeline,
+    input: &wgpu::BindGroup,
+    area: Option<(u32, u32)>,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'e> {
+    let attachments: Vec<_> = targets
+        .iter()
+        .map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })
+        })
+        .collect();
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &attachments,
         depth_stencil_attachment: None,
         timestamp_writes,
         occlusion_query_set: None,

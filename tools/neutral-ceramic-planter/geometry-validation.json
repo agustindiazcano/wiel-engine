@@ -1,0 +1,36 @@
+{
+  "coarse": {
+    "dense_to_target_mm_q50_q95_q99_max": [
+      0.8920597789743154,
+      2.1389390740401746,
+      2.724093659729223,
+      3.0463452046551156
+    ],
+    "target_to_dense_mm_q50_q95_q99_max": [
+      0.8976693296676503,
+      2.146992143133517,
+      2.7312692371373086,
+      3.0337319106138496
+    ],
+    "symmetric_sample_rms_mm": 1.1461372010896864,
+    "samples_each_direction": 20000,
+    "scope": "Area-weighted heldout points and exact nearest triangle; samples do not certify Hausdorff bound"
+  },
+  "optimized": {
+    "dense_to_target_mm_q50_q95_q99_max": [
+      0.0976908563342527,
+      0.2691385290374368,
+      0.3444637018459274,
+      0.5048897114143859
+    ],
+    "target_to_dense_mm_q50_q95_q99_max": [
+      0.09796010068533842,
+      0.271826422017728,
+      0.34426240751900516,
+      0.4921844244267754
+    ],
+    "symmetric_sample_rms_mm": 0.13678370626201805,
+    "samples_each_direction": 20000,
+    "scope": "Area-weighted heldout points and exact nearest triangle; samples do not certify Hausdorff bound"
+  }
+}

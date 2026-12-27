@@ -1,0 +1,20 @@
+{
+  "overview": {
+    "display_code_mae_full": 2.5215775034293557,
+    "pigment_mask_pixels": 164842,
+    "display_code_mae_pigment": 6.547222997375264,
+    "p95_pigment": 16.333333333333332
+  },
+  "macro": {
+    "display_code_mae_full": 10.086983813443071,
+    "pigment_mask_pixels": 521996,
+    "display_code_mae_pigment": 8.542714886704113,
+    "p95_pigment": 20.333333333333332
+  },
+  "geometry_bit_identical": {
+    "vertices_m": true,
+    "faces": true,
+    "profile_m": true
+  },
+  "scope": "Decoded RGB image-code differences, not photometry or aesthetics; path tracing noise included. Same exact geometry and all noncoat parameters."
+}

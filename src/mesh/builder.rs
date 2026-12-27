@@ -189,6 +189,20 @@ impl MeshBuilder {
         }
     }
 
+    /// Appends a pre-indexed surface `(position, normal, color)` under the active transform,
+    /// part and material so it participates in grounded finishing and AO baking.
+    pub fn indexed(&mut self, verts: &[(Vec3, Vec3, Rgb)], indices: &[u16]) {
+        let base = self.verts.len();
+        assert!(base + verts.len() <= u16::MAX as usize, "mesh exceeds u16 indices");
+        for &(pos, n, col) in verts {
+            self.vert(pos, n, col);
+        }
+        let base = base as u16;
+        for t in indices.chunks_exact(3) {
+            self.tri_idx(base + t[0], base + t[1], base + t[2]);
+        }
+    }
+
     // ------------------------------------------------------------------ flat primitives
 
     /// Flat triangle facing `hint`.

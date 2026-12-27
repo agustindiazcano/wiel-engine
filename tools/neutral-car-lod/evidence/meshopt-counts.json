@@ -1,0 +1,46 @@
+{
+  "meshopt002": {
+    "target_approx_absolute_error": 0.002,
+    "source_triangles": 213347,
+    "triangles": 89377,
+    "source_vertices": 162766,
+    "retained_vertices": 85267,
+    "source_file_bytes": 11778688,
+    "output_bytes": 7497740,
+    "seconds": 0.23381300699838903,
+    "scope": "Private CC BY4 static art derivative, index-only exact retained vertex attributes, material and texture bindings preserved; approximate error is not formal Hausdorff."
+  },
+  "meshopt006": {
+    "target_approx_absolute_error": 0.006,
+    "source_triangles": 213347,
+    "triangles": 61237,
+    "source_vertices": 162766,
+    "retained_vertices": 66251,
+    "source_file_bytes": 11778688,
+    "output_bytes": 6475544,
+    "seconds": 0.2180189099999552,
+    "scope": "Private CC BY4 static art derivative, index-only exact retained vertex attributes, material and texture bindings preserved; approximate error is not formal Hausdorff."
+  },
+  "meshopt0008": {
+    "target_approx_absolute_error": 0.0008,
+    "source_triangles": 213347,
+    "triangles": 120949,
+    "source_vertices": 162766,
+    "retained_vertices": 105615,
+    "source_file_bytes": 11778688,
+    "output_bytes": 8622360,
+    "seconds": 0.2946343360017636,
+    "scope": "Private CC BY4 static art derivative, index-only exact retained vertex attributes, material and texture bindings preserved; approximate error is not formal Hausdorff."
+  },
+  "meshopt-gated": {
+    "target_approx_absolute_error": 0.0,
+    "source_triangles": 213347,
+    "triangles": 119549,
+    "source_vertices": 162766,
+    "retained_vertices": 109394,
+    "source_file_bytes": 11778688,
+    "output_bytes": 8689372,
+    "seconds": 0.234436785998696,
+    "scope": "Private CC BY4 static art derivative, index-only exact retained vertex attributes, material and texture bindings preserved; approximate error is not formal Hausdorff."
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "matte-overview": {
+    "full_display_code_mae": 2.284545953360768,
+    "pigment_roi_pixels": 171906,
+    "pigment_roi_code_mae": 4.258848828235586,
+    "pigment_roi_code_p95": 11.0,
+    "caveat": "Display-referred RGB codes, noise/material differences included; not calibration or perceptual proof"
+  },
+  "optimized-overview": {
+    "full_display_code_mae": 0.44319890260631006,
+    "pigment_roi_pixels": 171906,
+    "pigment_roi_code_mae": 0.9911540803307233,
+    "pigment_roi_code_p95": 4.0,
+    "caveat": "Display-referred RGB codes, noise/material differences included; not calibration or perceptual proof"
+  },
+  "matte-macro": {
+    "full_display_code_mae": 7.610487242798354,
+    "pigment_roi_pixels": 490957,
+    "pigment_roi_code_mae": 3.0802887693491146,
+    "pigment_roi_code_p95": 10.0,
+    "caveat": "Display-referred RGB codes, noise/material differences included; not calibration or perceptual proof"
+  },
+  "optimized-macro": {
+    "full_display_code_mae": 2.2651972565157754,
+    "pigment_roi_pixels": 490957,
+    "pigment_roi_code_mae": 2.1213948811538823,
+    "pigment_roi_code_p95": 8.0,
+    "caveat": "Display-referred RGB codes, noise/material differences included; not calibration or perceptual proof"
+  }
+}

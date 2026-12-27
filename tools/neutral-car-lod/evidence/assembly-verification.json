@@ -1,0 +1,1252 @@
+{
+  "objects": 97,
+  "exact_objects": 97,
+  "triangles": 119549,
+  "objects_detail": [
+    {
+      "name": "Axles",
+      "choice": "meshopt006",
+      "triangles": 180,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLColor1",
+      "choice": "meshopt0008",
+      "triangles": 883,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLColor2",
+      "choice": "meshopt002",
+      "triangles": 234,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLHandle01",
+      "choice": "meshopt0008",
+      "triangles": 270,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLHandle02",
+      "choice": "meshopt006",
+      "triangles": 102,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLMirror",
+      "choice": "meshopt006",
+      "triangles": 48,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLMirrorColor1",
+      "choice": "meshopt002",
+      "triangles": 198,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLMirrorColor2",
+      "choice": "meshopt002",
+      "triangles": 560,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLWindow",
+      "choice": "meshopt002",
+      "triangles": 170,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorLWindowGasket",
+      "choice": "meshopt002",
+      "triangles": 102,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRColor1",
+      "choice": "meshopt0008",
+      "triangles": 900,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRColor2",
+      "choice": "meshopt006",
+      "triangles": 174,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRHandle01",
+      "choice": "meshopt006",
+      "triangles": 227,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRHandle02",
+      "choice": "meshopt006",
+      "triangles": 102,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRMirror",
+      "choice": "meshopt006",
+      "triangles": 48,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRMirrorColor1",
+      "choice": "meshopt002",
+      "triangles": 192,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRMirrorColor2",
+      "choice": "meshopt002",
+      "triangles": 564,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRWindow",
+      "choice": "meshopt006",
+      "triangles": 132,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyDoorRWindowGasket",
+      "choice": "meshopt002",
+      "triangles": 100,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHeadlights",
+      "choice": "meshopt002",
+      "triangles": 162,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHood",
+      "choice": "meshopt002",
+      "triangles": 2988,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHoodInterior01",
+      "choice": "meshopt006",
+      "triangles": 2140,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHoodInterior02",
+      "choice": "meshopt006",
+      "triangles": 168,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHoodTopgrill",
+      "choice": "meshopt0008",
+      "triangles": 590,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyHoodUnder",
+      "choice": "meshopt002",
+      "triangles": 234,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyPanelsColor2",
+      "choice": "meshopt0008",
+      "triangles": 5486,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyPillars",
+      "choice": "meshopt002",
+      "triangles": 1324,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyRearPanelsColor1",
+      "choice": "meshopt002",
+      "triangles": 2896,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyRearwindow",
+      "choice": "meshopt002",
+      "triangles": 368,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyRoofPanel",
+      "choice": "reference",
+      "triangles": 2492,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyTaillights",
+      "choice": "meshopt006",
+      "triangles": 224,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyTaillightsPanels",
+      "choice": "meshopt002",
+      "triangles": 898,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyTurnsignalsRear",
+      "choice": "meshopt006",
+      "triangles": 152,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyUnderside",
+      "choice": "meshopt006",
+      "triangles": 746,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyWindowsRearSides",
+      "choice": "meshopt002",
+      "triangles": 244,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyWindshield",
+      "choice": "meshopt002",
+      "triangles": 538,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyWindshieldGasket",
+      "choice": "meshopt006",
+      "triangles": 328,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyWindshieldWipers",
+      "choice": "reference",
+      "triangles": 24336,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "BodyWindshieldWipersBase",
+      "choice": "meshopt002",
+      "triangles": 146,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "Engine",
+      "choice": "meshopt006",
+      "triangles": 60,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorCage",
+      "choice": "meshopt002",
+      "triangles": 2030,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDashMid",
+      "choice": "meshopt006",
+      "triangles": 382,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDashSides",
+      "choice": "meshopt002",
+      "triangles": 574,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL01",
+      "choice": "meshopt0008",
+      "triangles": 1305,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL02",
+      "choice": "meshopt0008",
+      "triangles": 607,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL03",
+      "choice": "meshopt006",
+      "triangles": 195,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL04",
+      "choice": "meshopt006",
+      "triangles": 80,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL05",
+      "choice": "meshopt006",
+      "triangles": 112,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorL06",
+      "choice": "reference",
+      "triangles": 764,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR01",
+      "choice": "meshopt0008",
+      "triangles": 1311,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR02",
+      "choice": "meshopt0008",
+      "triangles": 615,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR03",
+      "choice": "meshopt006",
+      "triangles": 195,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR04",
+      "choice": "meshopt006",
+      "triangles": 80,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR05",
+      "choice": "meshopt006",
+      "triangles": 112,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorDoorR06",
+      "choice": "reference",
+      "triangles": 764,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorFloor",
+      "choice": "meshopt006",
+      "triangles": 748,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorFloormats",
+      "choice": "meshopt006",
+      "triangles": 814,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorMid",
+      "choice": "meshopt006",
+      "triangles": 2288,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorPedalAccel",
+      "choice": "meshopt006",
+      "triangles": 164,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorPedalAccelArm",
+      "choice": "meshopt006",
+      "triangles": 156,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorPedalBrake",
+      "choice": "meshopt002",
+      "triangles": 154,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorPedalBrakeArm",
+      "choice": "meshopt006",
+      "triangles": 204,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorPillar",
+      "choice": "meshopt006",
+      "triangles": 1203,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorRearHatch",
+      "choice": "meshopt006",
+      "triangles": 568,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorRearPanels",
+      "choice": "meshopt002",
+      "triangles": 2842,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSeatsColor1",
+      "choice": "meshopt002",
+      "triangles": 2028,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSeatsColor2",
+      "choice": "meshopt0008",
+      "triangles": 2046,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSeatsFrame1",
+      "choice": "meshopt006",
+      "triangles": 1792,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSeatsFrame2",
+      "choice": "meshopt006",
+      "triangles": 644,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringBase",
+      "choice": "meshopt006",
+      "triangles": 236,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringCylinder",
+      "choice": "meshopt002",
+      "triangles": 558,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringDash",
+      "choice": "meshopt006",
+      "triangles": 196,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringDashColumn",
+      "choice": "meshopt006",
+      "triangles": 160,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringEmblem",
+      "choice": "meshopt006",
+      "triangles": 118,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringHandleL",
+      "choice": "meshopt0008",
+      "triangles": 292,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringHandleR",
+      "choice": "meshopt0008",
+      "triangles": 292,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringWheel01",
+      "choice": "reference",
+      "triangles": 864,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringWheel02",
+      "choice": "meshopt0008",
+      "triangles": 610,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringWheel03",
+      "choice": "meshopt006",
+      "triangles": 32,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "InteriorSteeringWheel04",
+      "choice": "meshopt006",
+      "triangles": 96,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "License Plate",
+      "choice": "meshopt006",
+      "triangles": 34,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "Mesh_89",
+      "choice": "meshopt006",
+      "triangles": 430,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "Mesh_91",
+      "choice": "meshopt006",
+      "triangles": 430,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "Mesh_93",
+      "choice": "meshopt006",
+      "triangles": 432,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "Mesh_95",
+      "choice": "meshopt006",
+      "triangles": 432,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontLBrakeDisc",
+      "choice": "reference",
+      "triangles": 480,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontLBrakePad",
+      "choice": "meshopt002",
+      "triangles": 642,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontLRim",
+      "choice": "meshopt0008",
+      "triangles": 8340,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontRBrakeDisc",
+      "choice": "reference",
+      "triangles": 480,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontRBrakePad",
+      "choice": "meshopt002",
+      "triangles": 648,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelFrontRRim",
+      "choice": "meshopt0008",
+      "triangles": 8330,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearLBrakeDisc",
+      "choice": "reference",
+      "triangles": 480,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearLBrakePad",
+      "choice": "meshopt002",
+      "triangles": 654,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearLRim",
+      "choice": "meshopt0008",
+      "triangles": 8338,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearRBrakeDisc",
+      "choice": "reference",
+      "triangles": 480,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearRBrakePad",
+      "choice": "meshopt002",
+      "triangles": 668,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    },
+    {
+      "name": "WheelRearRRim",
+      "choice": "meshopt0008",
+      "triangles": 8314,
+      "position_max_m": 0.0,
+      "corner_field_max": {
+        "_mat": 0.0,
+        "_corner_n": 0.0,
+        "_corner_uv0": 0.0,
+        "_corner_uv1": 0.0
+      },
+      "all_exact": true
+    }
+  ]
+}

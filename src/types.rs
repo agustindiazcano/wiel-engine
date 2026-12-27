@@ -108,6 +108,8 @@ pub const MAT_GLAZED_CERAMIC: u8 = 23;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
+/// Maximum analytical shadow capsules (nearby soldiers and vehicles) uploaded per frame.
+pub const MAX_CAPSULES: usize = 16;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -356,10 +358,12 @@ pub struct SceneUniform {
     pub prev_view_proj: [[f32; 4]; 4],
     pub far_light_view_proj: [[f32; 4]; 4],
     /// Settings of the advanced renderer: see `common.wgsl`.
-    pub fx: [[f32; 4]; 6],
+    pub fx: [[f32; 4]; 10],
+    /// Analytical soft shadow capsules: `[center.x, center.y, center.z, radius]`.
+    pub capsules: [[f32; 4]; MAX_CAPSULES],
 }
 
-/// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
+/// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct HudVertex {

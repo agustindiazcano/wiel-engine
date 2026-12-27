@@ -1,0 +1,11 @@
+from pathlib import Path
+import json
+R=Path(__file__).parent
+groups={
+ .006:['Axles','BodyDoorLHandle02','BodyDoorLMirror','BodyDoorRColor2','BodyDoorRHandle01','BodyDoorRHandle02','BodyDoorRMirror','BodyDoorRWindow','BodyHoodInterior01','BodyHoodInterior02','BodyTaillights','BodyTurnsignalsRear','BodyUnderside','BodyWindshieldGasket','Engine','InteriorDashMid','InteriorDoorL03','InteriorDoorL04','InteriorDoorL05','InteriorDoorR03','InteriorDoorR04','InteriorDoorR05','InteriorFloor','InteriorFloormats','InteriorMid','InteriorPedalAccel','InteriorPedalAccelArm','InteriorPedalBrakeArm','InteriorPillar','InteriorRearHatch','InteriorSeatsFrame1','InteriorSeatsFrame2','InteriorSteeringBase','InteriorSteeringDash','InteriorSteeringDashColumn','InteriorSteeringEmblem','InteriorSteeringWheel03','InteriorSteeringWheel04','License Plate','Mesh_89','Mesh_91','Mesh_93','Mesh_95'],
+ .002:['BodyDoorLColor2','BodyDoorLMirrorColor1','BodyDoorLMirrorColor2','BodyDoorLWindow','BodyDoorLWindowGasket','BodyDoorRMirrorColor1','BodyDoorRMirrorColor2','BodyDoorRWindowGasket','BodyHeadlights','BodyHood','BodyHoodUnder','BodyPillars','BodyRearPanelsColor1','BodyRearwindow','BodyTaillightsPanels','BodyWindowsRearSides','BodyWindshield','BodyWindshieldWipersBase','InteriorCage','InteriorDashSides','InteriorPedalBrake','InteriorRearPanels','InteriorSeatsColor1','InteriorSteeringCylinder','WheelFrontLBrakePad','WheelFrontRBrakePad','WheelRearLBrakePad','WheelRearRBrakePad'],
+ .0008:['BodyDoorLColor1','BodyDoorLHandle01','BodyDoorRColor1','BodyHoodTopgrill','BodyPanelsColor2','InteriorDoorL01','InteriorDoorL02','InteriorDoorR01','InteriorDoorR02','InteriorSeatsColor2','InteriorSteeringHandleL','InteriorSteeringHandleR','InteriorSteeringWheel02','WheelFrontLRim','WheelFrontRRim','WheelRearLRim','WheelRearRRim'],
+ 0.:['BodyRoofPanel','BodyWindshieldWipers','InteriorDoorL06','InteriorDoorR06','InteriorSteeringWheel01','WheelFrontLBrakeDisc','WheelFrontRBrakeDisc','WheelRearLBrakeDisc','WheelRearRBrakeDisc']}
+choices={name:k for k,names in groups.items() for name in names}
+assert len(choices)==97 and sum(map(len,groups.values()))==97
+(R/'results'/'choices.json').write_text(json.dumps(choices,indent=2,sort_keys=True))
