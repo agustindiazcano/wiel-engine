@@ -341,11 +341,17 @@ pub struct Options {
     /// Makes materials and the pipelines of PHOTOREAL when they are first used. Starts sooner,
     /// and pauses for a moment on that first use.
     pub lazy: bool,
+    /// Keeps the material textures in BC7, a quarter of the memory, where the GPU reads it. The
+    /// normals stay in RGBA8 for PHOTOREAL without the advanced renderer, to look exactly the same.
+    /// Off in browsers, which would compress them in a single thread.
+    pub compress_textures: bool,
+    /// Folder where the compressed textures are kept: making them takes a few seconds of processor.
+    pub texture_cache: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false }
+        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false, compress_textures: cfg!(not(target_arch = "wasm32")), texture_cache: None }
     }
 }
 
@@ -617,8 +623,8 @@ impl Renderer {
 
         let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device, SHADOW_MAP_SIZE));
         let shadow_view = create_shadow_map(&device, "shadow_map", SHADOW_MAP_SIZE);
-        let mut materials = ProceduralTextures::new(&device, &queue, options.lazy);
-        materials.load(&queue, used_materials(meshes));
+        let mut materials = ProceduralTextures::new(&device, options.lazy, options.compress_textures, options.texture_cache.clone());
+        materials.load(used_materials(meshes));
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
@@ -1033,7 +1039,7 @@ impl Renderer {
     /// Replaces the whole list of meshes, for programs that load them while running. Instances
     /// submitted for the current frame are lost, so call it before `begin_frame`.
     pub fn set_meshes(&mut self, meshes: &[OptimizedMesh]) {
-        self.materials.load(&self.queue, used_materials(meshes));
+        self.materials.load(used_materials(meshes));
         self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
@@ -1304,6 +1310,26 @@ impl Renderer {
         if self.advanced { self.post.drawn } else { self.size }
     }
 
+    /// Bind group of the scene without the advanced renderer.
+    fn rebuild_plain_group(&mut self) {
+        let post = &self.post;
+        let plain = SceneInputs {
+            buffer: &self.scene_buffer,
+            shadow: &self.shadow_view,
+            shadow_sampler: &self.shadow_sampler,
+            materials: &self.materials,
+            material_sampler: &self.materials.sampler,
+            screen_light: &post.blank,
+            screen_depth: &post.blank,
+            last_frame: &post.blank,
+            far_shadow: &post.blank_depth,
+            sky: &post.blank,
+            screen_gi: &post.black,
+            post,
+        };
+        self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+    }
+
     /// Makes the images and shaders that the settings need.
     fn prepare_advanced(&mut self) {
         let q = self.quality;
@@ -1315,6 +1341,12 @@ impl Renderer {
             self.prepare_plain();
         }
         let resized = size != self.shadow_size;
+        // Only PHOTOREAL as it always was needs every bit of the normals.
+        let exact_normals = self.graphics_mode == GraphicsMode::Photoreal && !self.advanced;
+        let new_materials = self.materials.prepare(&self.device, &self.queue, exact_normals);
+        if new_materials {
+            self.fancy_groups = None;
+        }
         if resized {
             self.shadow_size = size;
             self.shadow_view = create_shadow_map(&self.device, "shadow_map", size);
@@ -1322,22 +1354,9 @@ impl Renderer {
                 cache.resize(&self.device, size);
             }
             self.static_shadow_key = None;
-            let post = &self.post;
-            let plain = SceneInputs {
-                buffer: &self.scene_buffer,
-                shadow: &self.shadow_view,
-                shadow_sampler: &self.shadow_sampler,
-                materials: &self.materials,
-                material_sampler: &self.materials.sampler,
-                screen_light: &post.blank,
-                screen_depth: &post.blank,
-                last_frame: &post.blank,
-                far_shadow: &post.blank_depth,
-            sky: &post.blank,
-                screen_gi: &post.black,
-                post,
-            };
-            self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+        }
+        if resized || new_materials {
+            self.rebuild_plain_group();
         }
         let wants_timer = self.timing || self.watched || self.advanced && q.target_fps > 0.0;
         if wants_timer != self.gpu_timer.is_some() && self.can_time {
@@ -1576,8 +1595,13 @@ impl Renderer {
 
     /// Overrides material texture layers with an optional [`crate::textures::TexturePack`],
     /// or restores the default procedural textures when `None`.
-    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'_>>) {
-        self.materials.apply_pack(&self.queue, pack);
+    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'static>>) {
+        self.materials.set_pack(pack);
+    }
+
+    /// GPU memory of the material textures.
+    pub fn material_texture_bytes(&self) -> u64 {
+        self.materials.bytes()
     }
 
     /// Set before begin_frame. Only affects camera visibility, never shadow submissions.
@@ -1855,6 +1879,7 @@ impl Renderer {
         }
 
         self.uniform.light_count[0] = self.light_len as f32;
+        self.uniform.fx[9][1] = self.materials.extra_mips() as f32;
         for (i, l) in self.lights[..self.light_len].iter().enumerate() {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];

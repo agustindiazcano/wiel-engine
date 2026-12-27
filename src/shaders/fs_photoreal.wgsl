@@ -558,7 +558,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pom_fade = fine * (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
-        if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod)) {
+        if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
             uv = parallax_occlusion_uv(uv, shift, layer, suv.lod);
         }
     }
