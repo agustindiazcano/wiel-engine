@@ -1,0 +1,40 @@
+{
+  "scope": "Decoded AgX luma codes after fixed sigma1.5 pixel Gaussian, projected reflection-edge ROI. Pixel signal vs independent ray seed, not reflectance/photometry/beauty. Edge center derivative-centroid within fixed band. Source geometry and nonpaint node/material hash exact across controls.",
+  "source_sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b",
+  "geometry_sha256": "c26a5a6170c4f1f0f7ad6d3f6f4560c9803cd89d0467e1b4d021b334ec9b1cd7",
+  "nonbody_graph_sha256": "c54a420853ed1ac431ccb11566a9b348d9d5ec21d0008c4036ac8e7fc2ab6a84",
+  "objects": 97,
+  "triangles": 213347,
+  "paint_objects": [
+    "BodyDoorLColor1",
+    "BodyDoorLMirrorColor1",
+    "BodyDoorRColor1",
+    "BodyDoorRMirrorColor1",
+    "BodyHood",
+    "BodyPillars",
+    "BodyRearPanelsColor1"
+  ],
+  "reflection_roi_px": 78624,
+  "display_luma_rmse": {
+    "layer-macro-final / peel-macro-final": 7.952851158896642,
+    "layer-macro-final-seed98 / peel-macro-final-seed98": 7.957290416284615,
+    "layer-macro-final / layer-macro-final-seed98": 0.5494123068763771,
+    "peel-macro-final / peel-macro-final-seed98": 0.5752314012360594
+  },
+  "edge_shift_seed_correlation": 0.8762464382764057,
+  "edge_shift_rms_px": [
+    11.4903528638795,
+    11.393732974605284
+  ],
+  "render_seconds": {
+    "solid-overview-final": 75.63142998400144,
+    "layer-overview-final": 75.3804037719965,
+    "peel-overview-final": 78.10756522099837,
+    "authored-overview-final": 75.56558675500128,
+    "solid-macro-final": 70.8007091479958,
+    "layer-macro-final": 70.71097002599709,
+    "peel-macro-final": 77.58888763199502,
+    "layer-macro-final-seed98": 77.29687694500171,
+    "peel-macro-final-seed98": 77.07218856400141
+  }
+}
