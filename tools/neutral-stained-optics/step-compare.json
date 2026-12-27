@@ -1,0 +1,50 @@
+{
+  "pixels": [
+    420,
+    420
+  ],
+  "roi_pixels": 114086,
+  "step1_vs_step01_same_seed": {
+    "roi_rgb_mean_reference": [
+      0.4289571607535089,
+      0.30982236414197395,
+      0.31473356150443943
+    ],
+    "roi_rgb_mean_test": [
+      0.42893211813954296,
+      0.30982357036962904,
+      0.31473682877346526
+    ],
+    "roi_rgb_mean_difference": [
+      2.5042613965930666e-05,
+      -1.2062276550463946e-06,
+      -3.2672690258350477e-06
+    ],
+    "roi_rgb_rmse": 0.005047974047153712,
+    "six_pixel_block_pure_roi_count": 2614,
+    "six_pixel_block_rmse": 0.0008791029942326606,
+    "six_pixel_block_mean_abs": 0.00022930345295624888
+  },
+  "step01_seed62_vs_seed61_noise_floor": {
+    "roi_rgb_mean_reference": [
+      0.4289571607535089,
+      0.30982236414197395,
+      0.31473356150443943
+    ],
+    "roi_rgb_mean_test": [
+      0.4284819189715679,
+      0.3094760472852065,
+      0.3140995507908442
+    ],
+    "roi_rgb_mean_difference": [
+      0.000475241781941002,
+      0.00034631685676744464,
+      0.0006340107135952521
+    ],
+    "roi_rgb_rmse": 0.15832483185634036,
+    "six_pixel_block_pure_roi_count": 2614,
+    "six_pixel_block_rmse": 0.02553341381700805,
+    "six_pixel_block_mean_abs": 0.013286636560522007
+  },
+  "scope": "Actual scene-linear RGB EXR values. ROI chosen from reference color saturation/brightness; step vs noise comparison on same geometry, illumination, sample count, not general speed or physical spectral validation."
+}

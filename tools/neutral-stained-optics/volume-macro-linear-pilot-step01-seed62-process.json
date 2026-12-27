@@ -1,0 +1,13 @@
+{
+  "args": [
+    "volume",
+    "macro",
+    "linear",
+    "pilot",
+    "step01",
+    "seed62"
+  ],
+  "status": 0,
+  "seconds": 38.16534292700089,
+  "peak_rss_kib": 300680
+}
