@@ -1,0 +1,31 @@
+{
+  "asset": "marble_01",
+  "author": "Rob Tuytel",
+  "license": "CC0",
+  "source": "https://polyhaven.com/a/marble_01",
+  "physical_repeat_m": [
+    1.5,
+    1.5
+  ],
+  "crop_px_4k": [
+    2360,
+    2840,
+    3280,
+    4052
+  ],
+  "crop_physical_m": [
+    0.3369140625,
+    0.44384765625
+  ],
+  "crop_scope": "One joint-free interior of digitally photographed beige tile; not white Carrara or measured 3D stone volume.",
+  "source_sha256": {
+    "diff4k.jpg": "3c7805a8988323b46d45d747530b659b4aa46e5bfa0b57c3d21083a403de229d",
+    "diff.jpg": "b10dabea976d68baa976a0d4e8dac58789df8d26a1b50697f320106f1b00a229",
+    "rough.jpg": "a3e9f373d22aebc449af73f6a18c9817e2146f17e567a083609ba8fbb62a72f5",
+    "nor_gl.jpg": "77c2a9b549a6a408659f8197be91945aeb0abc33e697f1dd2ce24ee8dc7c2bc0"
+  },
+  "crop_sha256": {
+    "stone-color.png": "e26abeec145a75cb07c55c3cc2e5f919bfa4ec383fcacd2b26716f59505ee346",
+    "stone-roughness.png": "b7cc1453cba323ffa2b29bafbe8eddc19bc80637271d51bcb294faddb9436a2c"
+  }
+}

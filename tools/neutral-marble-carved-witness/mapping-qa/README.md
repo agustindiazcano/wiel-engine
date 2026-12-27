@@ -1,0 +1,4 @@
+# Independent mapping Jacobian audit
+On each actual dense native triangle, construct orthonormal tangent basis implicitly from edge lengths and height, then compute the 2×2 Jacobian from physical source coordinates. Its two singular values are local stretch/compression diagnostics. Area-weighted quantiles, zero/rank-loss cases and simple controls verified with 4 tests. This is not an appearance metric.
+The depth-warped projection reaches min singular <.25 on ~21.3% of total area (27.4% body), whereas conventional UV has 0% in this model. Thus eliminating a UV seam does not improve every local metric; projection is rank 2, severe tangent compression remains on unfavorable surfaces. Source and results must be judged on tested views, not all angles.
+Run on dense native geometry archive and overview report: `python map_jacobian.py ../geometry.npz ../solid-overview-pilot.json > jacobian-metrics.json`; `python -m unittest -q test_map_jacobian`.

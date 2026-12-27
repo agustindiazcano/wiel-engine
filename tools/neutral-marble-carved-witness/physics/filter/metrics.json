@@ -1,0 +1,97 @@
+{
+  "scope": "Independent illustrative 3D affine Gaussian field/anisotropic Gaussian footprint; curved local linearization, not a full material or renderer.",
+  "affine": {
+    "N": 4096,
+    "error": 1.5654144647214707e-14,
+    "quadrature_refine": 6.994405055138486e-15,
+    "point_rmse": 0.08816588716275635,
+    "iso_rmse": 0.054168189900355684
+  },
+  "cpu_timing": {
+    "analytic_s": 0.0013185930001782253,
+    "quad_s": 0.002577808001660742,
+    "ratio": 1.95496866835507
+  },
+  "mass": [
+    {
+      "width": 0.08,
+      "variance": 36,
+      "relative_error": 2.220446049250313e-16
+    },
+    {
+      "width": 0.5,
+      "variance": 0.04,
+      "relative_error": 2.220446049250313e-16
+    },
+    {
+      "width": 1,
+      "variance": 0,
+      "relative_error": 2.220446049250313e-16
+    }
+  ],
+  "curved": [
+    {
+      "sigma_major_mm": 0.025,
+      "refine": 4.674038933671909e-14,
+      "rmse": 1.1393649257875792e-05,
+      "max_error": 5.6796436581074694e-05,
+      "bound": 6.10594202186535e-05,
+      "violations": 0,
+      "point_rmse": 0.001138027241594664
+    },
+    {
+      "sigma_major_mm": 0.1,
+      "refine": 4.618527782440651e-14,
+      "rmse": 0.0001692175166219415,
+      "max_error": 0.0008987873619904496,
+      "bound": 0.000976950723498456,
+      "violations": 0,
+      "point_rmse": 0.016927176654928433
+    },
+    {
+      "sigma_major_mm": 0.25,
+      "refine": 4.374278717023117e-14,
+      "rmse": 0.0008383891128914093,
+      "max_error": 0.00528189607275753,
+      "bound": 0.006105942021865349,
+      "violations": 0,
+      "point_rmse": 0.07691719360833535
+    },
+    {
+      "sigma_major_mm": 0.5,
+      "refine": 4.007905118896815e-14,
+      "rmse": 0.002495997111338543,
+      "max_error": 0.017011008749644563,
+      "bound": 0.024423768087461398,
+      "violations": 0,
+      "point_rmse": 0.16547362539404117
+    },
+    {
+      "sigma_major_mm": 1.0,
+      "refine": 3.097522238704187e-14,
+      "rmse": 0.005663311843251178,
+      "max_error": 0.03956948241944658,
+      "bound": 0.09769507234984559,
+      "violations": 0,
+      "point_rmse": 0.25473096655298944
+    },
+    {
+      "sigma_major_mm": 2.0,
+      "refine": 1.9595436384634013e-14,
+      "rmse": 0.009059142685836984,
+      "max_error": 0.05632753130422663,
+      "bound": 0.39078028939938236,
+      "violations": 0,
+      "point_rmse": 0.31413935934276277
+    },
+    {
+      "sigma_major_mm": 4.0,
+      "refine": 1.0602629885170245e-14,
+      "rmse": 0.0095801055703201,
+      "max_error": 0.05086840713660484,
+      "bound": 1.5631211575975295,
+      "violations": 0,
+      "point_rmse": 0.34777130225274155
+    }
+  ]
+}

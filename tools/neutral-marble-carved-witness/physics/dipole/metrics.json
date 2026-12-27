@@ -1,0 +1,149 @@
+{
+  "scope": "Ideal semi-infinite homogeneous dipole diffusion only; no finite shape, heterogeneous veins, boundary angular radiance factor or single scattering. Material coefficients from Jensen2001 Fig5(b), empirical eta, exact hemispheric Fresnel diffuse return replaces fitted polynomial. No calibrated specimen or GPU benchmark.",
+  "marble": [
+    {
+      "channel": "R",
+      "reduced_scattering_per_mm": 2.19,
+      "absorption_per_mm": 0.0021,
+      "eta": 1.5,
+      "transport_length_mm": 0.456183568267871,
+      "diffusion_length_mm": 8.50941185989075,
+      "diffuse_power": 0.8303129047681111,
+      "radii_mm": [
+        0.1,
+        0.5,
+        1.0,
+        2.0,
+        5.0,
+        10.0,
+        20.0,
+        50.0
+      ],
+      "cdf": [
+        0.014284117756498956,
+        0.20429099377766777,
+        0.3828409677378517,
+        0.5677140605850965,
+        0.8178535250649331,
+        0.9427947968964923,
+        0.9907613235046725,
+        0.9998890523867209
+      ],
+      "radius_p50_mm": 1.5578652179327668,
+      "radius_p90_mm": 7.438705322819913,
+      "radius_p99_mm": 19.52348990553035
+    },
+    {
+      "channel": "G",
+      "reduced_scattering_per_mm": 2.62,
+      "absorption_per_mm": 0.0041,
+      "eta": 1.5,
+      "transport_length_mm": 0.38108303799397886,
+      "diffusion_length_mm": 5.56618009163543,
+      "diffuse_power": 0.7911014054598154,
+      "radii_mm": [
+        0.1,
+        0.5,
+        1.0,
+        2.0,
+        5.0,
+        10.0,
+        20.0,
+        50.0
+      ],
+      "cdf": [
+        0.021130351112028906,
+        0.260034199996004,
+        0.4491102738526859,
+        0.641595796862683,
+        0.8799500836831583,
+        0.972884662015131,
+        0.9976610307375104,
+        0.9999956514355839
+      ],
+      "radius_p50_mm": 1.2049253256327992,
+      "radius_p90_mm": 5.5564326576055025,
+      "radius_p99_mm": 13.863182937499094
+    },
+    {
+      "channel": "B",
+      "reduced_scattering_per_mm": 3.0,
+      "absorption_per_mm": 0.0071,
+      "eta": 1.5,
+      "transport_length_mm": 0.33254630707325994,
+      "diffusion_length_mm": 3.951265959094094,
+      "diffuse_power": 0.752767118593657,
+      "radii_mm": [
+        0.1,
+        0.5,
+        1.0,
+        2.0,
+        5.0,
+        10.0,
+        20.0,
+        50.0
+      ],
+      "cdf": [
+        0.028657317531211667,
+        0.31033603031432205,
+        0.507115076942588,
+        0.7047473769638124,
+        0.9228668346516236,
+        0.9880501838511448,
+        0.9995065683572505,
+        0.9999998986610804
+      ],
+      "radius_p50_mm": 0.9750184956669006,
+      "radius_p90_mm": 4.379323650030829,
+      "radius_p99_mm": 10.519490412119712
+    }
+  ],
+  "interval_count": 4096,
+  "interval_seed": 1701,
+  "quad_abs_error": 2.8199664825478976e-14,
+  "quad_refinement": 2.2093438190040615e-14,
+  "heldout_material_count": 48,
+  "heldout_adaptive_max_abs_error": 3.1086244689504383e-15,
+  "median_quadrature_s": 0.021626923997246195,
+  "median_closed_s": 0.0004711989968200214,
+  "cpu_stage_ratio": 45.897644399074956,
+  "quadrature_grid_bytes": 4194304,
+  "analytic_batch_width": 4096,
+  "sample_count": 1000000,
+  "inverse_survival_max_abs_error": 2.7755575615628914e-16,
+  "sample_cdf": {
+    "0.1": {
+      "expected": 0.021130351112028906,
+      "observed": 0.021201
+    },
+    "0.5": {
+      "expected": 0.260034199996004,
+      "observed": 0.260179
+    },
+    "1": {
+      "expected": 0.4491102738526859,
+      "observed": 0.448565
+    },
+    "2": {
+      "expected": 0.641595796862683,
+      "observed": 0.641531
+    },
+    "5": {
+      "expected": 0.8799500836831583,
+      "observed": 0.879717
+    },
+    "10": {
+      "expected": 0.972884662015131,
+      "observed": 0.972637
+    },
+    "20": {
+      "expected": 0.9976610307375104,
+      "observed": 0.997555
+    },
+    "50": {
+      "expected": 0.9999956514355839,
+      "observed": 0.999993
+    }
+  },
+  "worst_cdf_error": 0.0005452738526859346
+}
