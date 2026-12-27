@@ -1,0 +1,17 @@
+{
+  "61_closed_oriented_positive_glass_meshes": true,
+  "glass_triangles": 30496,
+  "min_triangle_area_m2": 3.9512019498952863e-07,
+  "total_glass_volume_m3": 0.00020083105394315794,
+  "actual_thickness_range_m": [
+    0.0026800755877047777,
+    0.0033199755707755685
+  ],
+  "all_glass_controls_bit_identical": true,
+  "canonical_full_scene_geometry_equal_10nm": true,
+  "slab_scalar_oracle_max_abs_error": 0.00033601993365739435,
+  "slab_polarized_oracle_max_abs_error": 0.020152264435761902,
+  "step_rate_test_pass": true,
+  "seam_positive_control_pass": true,
+  "scope": "Static decorative art geometry and actual RGB optics checks, not spectral or historical specimen validation."
+}

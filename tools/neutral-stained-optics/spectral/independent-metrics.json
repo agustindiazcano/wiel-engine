@@ -1,0 +1,93 @@
+{
+  "seed": 5109,
+  "random_pairs": 4096,
+  "stress_pairs": 606,
+  "white_error": 1.7763568394002505e-15,
+  "profiles": {
+    "clear": {
+      "spectral_abs_max": 2.220446049250313e-16,
+      "xyz_direct_abs_max": 3.552713678800501e-15,
+      "spectral_closure_max": 2.220446049250313e-16,
+      "scalar_interp_abs_max": 0.0,
+      "xyz_lut_abs_max": 4.849872685164236e-05,
+      "deltaE76_T_max": [
+        0.03985921915046132,
+        0.039859219150457835
+      ],
+      "deltaE76_R_max": [
+        0.00434175227685537,
+        0.004341752023037429
+      ],
+      "xyz_lut_closure_max": 6.025746124294074e-08,
+      "xyz_lut_min": 0.0
+    },
+    "amber": {
+      "spectral_abs_max": 3.3306690738754696e-16,
+      "xyz_direct_abs_max": 3.552713678800501e-15,
+      "spectral_closure_max": 4.440892098500626e-16,
+      "scalar_interp_abs_max": 0.0,
+      "xyz_lut_abs_max": 0.0003147387240997057,
+      "deltaE76_T_max": [
+        0.0677454568791752,
+        0.06976797619375721
+      ],
+      "deltaE76_R_max": [
+        0.0053896396272006455,
+        0.005360637380429561
+      ],
+      "xyz_lut_closure_max": 5.930434610057489e-08,
+      "xyz_lut_min": 0.0
+    },
+    "cobalt_like": {
+      "spectral_abs_max": 3.3306690738754696e-16,
+      "xyz_direct_abs_max": 2.9976021664879227e-15,
+      "spectral_closure_max": 4.440892098500626e-16,
+      "scalar_interp_abs_max": 0.0,
+      "xyz_lut_abs_max": 0.00024337646960514991,
+      "deltaE76_T_max": [
+        0.0516586332373064,
+        0.04497492931852849
+      ],
+      "deltaE76_R_max": [
+        0.006735897187079587,
+        0.0065939065418367665
+      ],
+      "xyz_lut_closure_max": 5.557214732831994e-08,
+      "xyz_lut_min": 0.0
+    },
+    "jade_like": {
+      "spectral_abs_max": 3.3306690738754696e-16,
+      "xyz_direct_abs_max": 3.552713678800501e-15,
+      "spectral_closure_max": 4.440892098500626e-16,
+      "scalar_interp_abs_max": 0.0,
+      "xyz_lut_abs_max": 0.00022222867976962046,
+      "deltaE76_T_max": [
+        0.049039989393099094,
+        0.04242133103764796
+      ],
+      "deltaE76_R_max": [
+        0.005502643968850926,
+        0.005298602206874133
+      ],
+      "xyz_lut_closure_max": 5.8041150996501756e-08,
+      "xyz_lut_min": 0.0
+    },
+    "violet_like": {
+      "spectral_abs_max": 3.3306690738754696e-16,
+      "xyz_direct_abs_max": 3.1086244689504383e-15,
+      "spectral_closure_max": 4.440892098500626e-16,
+      "scalar_interp_abs_max": 0.0,
+      "xyz_lut_abs_max": 0.00021457899284960114,
+      "deltaE76_T_max": [
+        0.04949040781951564,
+        0.03994635541324862
+      ],
+      "deltaE76_R_max": [
+        0.00678660893397605,
+        0.006292175564620673
+      ],
+      "xyz_lut_closure_max": 5.683740744721888e-08,
+      "xyz_lut_min": 0.0
+    }
+  }
+}
