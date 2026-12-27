@@ -187,6 +187,92 @@ fn glare_fog(v: vec3<f32>) -> vec3<f32> {
     return scene.fog_color.rgb + glare4 * glare4 * 0.32 * scene.sun_color.rgb;
 }
 
+// Concentric animated raindrop ripples on puddles (`wet_ripples`).
+fn puddle_ripples(xz: vec2<f32>, t: f32) -> vec2<f32> {
+    var grad = vec2<f32>(0.0);
+    for (var k = 0; k < 2; k = k + 1) {
+        let scale = select(1.85, 3.10, k == 1);
+        let p = xz * scale + vec2<f32>(f32(k) * 13.7, f32(k) * 7.3);
+        let cell = floor(p);
+        let f = fract(p) - 0.5;
+        let h = air_hash(cell + f32(k) * 41.0);
+        let age = fract(t * (0.95 + 0.4 * h) + h * 7.13);
+        let d = length(f);
+        let ring = sin((d - age * 0.45) * 42.0) * exp(-d * 7.0) * (1.0 - age) * smoothstep(0.01, 0.06, d);
+        let dir = f / max(d, 0.01);
+        grad += dir * ring * 0.16;
+    }
+    return grad;
+}
+
+// Tokuyoshi/Kaplanyan geometric specular anti-aliasing: widens GGX roughness analytically
+// from screen-space normal variance to suppress sub-pixel specular fireflies (~3 ALU ops).
+fn specular_aa_roughness(roughness: f32, dndx: vec3<f32>, dndy: vec3<f32>) -> f32 {
+    let variance = clamp(0.25 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.0, 0.18);
+    let r2 = roughness * roughness;
+    return sqrt(clamp(r2 + variance, 0.01, 0.96));
+}
+
+// Hex-tiling stochastic UV breakup (Mikkelsen / Heitz-Neyret) for zero grid repetition on terrain.
+fn sample_hex_albedo(uv: vec2<f32>, layer: i32, lod: f32) -> vec4<f32> {
+    let k = vec2<f32>(1.0, 1.7320508);
+    let s = uv * 0.42;
+    let g = vec2<f32>(s.x - s.y * 0.57735027, s.y * 1.15470054);
+    let i = floor(g);
+    let f = fract(g);
+    let v1 = i;
+    let v2 = i + select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), f.x > f.y);
+    let v3 = i + vec2<f32>(1.0, 1.0);
+    let b1 = 1.0 - max(f.x, f.y);
+    let b2 = abs(f.x - f.y);
+    let b3 = min(f.x, f.y);
+    let w = pow(vec3<f32>(b1, b2, b3), vec3<f32>(3.0));
+    let wn = w / max(w.x + w.y + w.z, 1e-4);
+    let o1 = vec2<f32>(air_hash(v1), air_hash(v1 + 19.3));
+    let o2 = vec2<f32>(air_hash(v2), air_hash(v2 + 19.3));
+    let o3 = vec2<f32>(air_hash(v3), air_hash(v3 + 19.3));
+    let c1 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o1, layer, lod);
+    let c2 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o2, layer, lod);
+    let c3 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o3, layer, lod);
+    return c1 * wn.x + c2 * wn.y + c3 * wn.z;
+}
+
+// Distance-attenuated WGSL Shader Twin micro-detail (< 8 m * zoom). Returns (dSlope.xy, dRough, dAlbedo).
+// Preserves the authored texture palette while adding subtle close-up micro-relief.
+fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) -> vec4<f32> {
+    if (mat_id == MAT_TERRAIN || mat_id == MAT_ROCK || mat_id == MAT_STONE) {
+        let f1 = air_noise(uv * 22.0);
+        let f2 = air_noise(uv * 54.0 + 13.1);
+        let gx = (air_noise(uv * 22.0 + vec2<f32>(0.12, 0.0)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.3, 0.0)) - f2);
+        let gy = (air_noise(uv * 22.0 + vec2<f32>(0.0, 0.12)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.1, 0.2)) - f2);
+        // Snow/ice crystal micro-glints on bright cold surfaces (`ANTARCTICA`).
+        let glint = select(0.0, step(0.965, air_hash(floor(p.xz * 48.0 + p.y * 12.0))) * -0.45, luma_base > 0.58 && mat_id == MAT_TERRAIN);
+        return vec4<f32>(gx * 1.1, gy * 1.1, glint + (f2 - 0.5) * 0.07, (f1 - 0.5) * 0.06);
+    }
+    if (mat_id == MAT_CONCRETE) {
+        let f1 = air_noise(uv * 26.0);
+        let gx = air_noise(uv * 26.0 + vec2<f32>(0.14, 0.0)) - f1;
+        let gy = air_noise(uv * 26.0 + vec2<f32>(0.0, 0.14)) - f1;
+        return vec4<f32>(gx * 0.45, gy * 0.45, (f1 - 0.5) * 0.04, 0.0);
+    }
+    if (mat_id == MAT_WOOD || mat_id == MAT_BARK) {
+        let fiber = sin(uv.x * 110.0 + air_noise(uv * 16.0) * 5.0);
+        return vec4<f32>(fiber * 0.16, (air_noise(uv * 28.0) - 0.5) * 0.12, fiber * 0.03, fiber * 0.02);
+    }
+    if (mat_id == MAT_MOLDED || mat_id == MAT_ANODIZED || mat_id == MAT_GUNMETAL) {
+        // Subtle roughness-only micro-variation so smooth anodized/painted industrial panels stay crisp.
+        let grain = air_noise(vec2<f32>(p.x + p.z, p.y) * 19.0) - 0.5;
+        return vec4<f32>(0.0, 0.0, grain * 0.025, 0.0);
+    }
+    if (mat_id == MAT_RESIN || mat_id == MAT_CHITIN) {
+        let v1 = air_noise(uv * 28.0);
+        let vein = pow(1.0 - abs(v1 * 2.0 - 1.0), 4.0);
+        return vec4<f32>((v1 - 0.5) * 0.55, (vein - 0.3) * 0.40, -vein * 0.14, vein * 0.05);
+    }
+    let fine = air_noise(p.xz * 18.0 + p.y * 14.0) - 0.5;
+    return vec4<f32>(fine * 0.10, fine * 0.10, fine * 0.02, 0.0);
+}
+
 // Lighting shared with characters. `ar` = albedo (0.5 neutral) and roughness, `v` points to the
 // camera, `mp` = material_params.
 fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, texture_n: vec3<f32>, mp: vec4<f32>, v: vec3<f32>, fog_col: vec3<f32>) -> vec4<f32> {
@@ -196,19 +282,45 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
     var n = texture_n;
     var ao = texture_ao;
     var contact = 1.0;
+    var sky_vis = 1.0;
+    var gi_bounce = vec3<f32>(0.0);
     if (FX) {
-        if (scene.fx[1].x + scene.fx[1].y > 0.0) {
-            let s = textureSampleLevel(screen_light, clamp_sampler, in.clip_pos.xy * scene.fx[4].xy, 0.0);
+        let screen_uv = in.clip_pos.xy * scene.fx[4].xy;
+        if (scene.fx[1].x + scene.fx[1].y + scene.fx[8].y > 0.0) {
+            let s = textureSampleLevel(screen_light, clamp_sampler, screen_uv, 0.0);
             ao = ao * mix(1.0, s.r, scene.fx[1].x);
             contact = mix(1.0, s.g, scene.fx[1].y);
+            sky_vis = mix(1.0, s.b, scene.fx[8].y);
         }
-        // Rain darkens what soaks it up and leaves puddles on level ground.
-        if (scene.fx[2].w > 0.0 && geo_n.y > 0.6 && (in.mat_id <= MAT_WOOD || in.mat_id == MAT_CONCRETE || in.mat_id == MAT_ROCK || in.mat_id == MAT_RESIN)) {
-            let level = smoothstep(0.90, 0.99, geo_n.y);
-            let pool = smoothstep(0.42, 0.56, air_noise(in.world_pos.xz * 0.33) * 0.7 + air_noise(in.world_pos.xz * 1.31) * 0.3 + (0.5 - texture_ao) * 0.10) * level * scene.fx[2].w;
-            base = base * mix(1.0, 0.55, max(pool, scene.fx[2].w * 0.55));
-            roughness = mix(mix(roughness, 0.36, scene.fx[2].w * 0.85), 0.10, pool);
-            n = normalize(mix(n, geo_n, pool * 0.94));
+        if (scene.fx[8].x >= 1.5 && !FAR) {
+            gi_bounce = textureSampleLevel(screen_gi, clamp_sampler, screen_uv, 0.0).rgb;
+        }
+        if (scene.fx[8].z > 0.0 && !FAR) {
+            let cap = eval_capsule_shadows(in.world_pos.xyz, geo_n);
+            ao = ao * cap;
+            contact = contact * mix(1.0, cap, 0.55);
+        }
+        // Rain darkens what soaks it up, leaves puddles with ripples on level ground, and adds wet sheen on painted/metallic surfaces.
+        // Skylighting keeps roofed interiors dry!
+        let rain_wet = scene.fx[2].w * smoothstep(0.32, 0.72, sky_vis);
+        if (rain_wet > 0.0) {
+            if (geo_n.y > 0.6 && (in.mat_id <= MAT_WOOD || in.mat_id == MAT_CONCRETE || in.mat_id == MAT_ROCK || in.mat_id == MAT_RESIN)) {
+                let level = smoothstep(0.90, 0.99, geo_n.y);
+                let pool = smoothstep(0.42, 0.56, air_noise(in.world_pos.xz * 0.33) * 0.7 + air_noise(in.world_pos.xz * 1.31) * 0.3 + (0.5 - texture_ao) * 0.10) * level * rain_wet;
+                base = base * mix(1.0, 0.55, max(pool, rain_wet * 0.55));
+                roughness = mix(mix(roughness, 0.36, rain_wet * 0.85), 0.10, pool);
+                var flat_n = geo_n;
+                if (scene.fx[6].w > 0.0 && pool > 0.12 && !FAR) {
+                    let rip = puddle_ripples(in.world_pos.xz, scene.camera_pos.w) * pool;
+                    flat_n = normalize(geo_n + vec3<f32>(rip.x, 0.0, rip.y));
+                }
+                n = normalize(mix(n, flat_n, pool * 0.94));
+            } else if (scene.fx[6].w > 0.0 && geo_n.y > 0.15) {
+                // Wet sheen on vehicles, armor, crates and characters exposed to rain.
+                let exposed = smoothstep(0.15, 0.75, geo_n.y) * rain_wet;
+                base = base * mix(1.0, 0.78, exposed * 0.45);
+                roughness = mix(roughness, 0.18, exposed * 0.65);
+            }
         }
     }
     let metallic = mp.z;
@@ -221,9 +333,26 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
     var shadow = 0.0;
     if (n_dot_l > 0.001 && dot(geo_n, l) > 0.0) {
         shadow = sunlight(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), n_dot_l, in.world_pos.xyz, in.clip_pos.xy) * contact;
+        if (FX) {
+            // Frostbite/Hable cavity micro-shadowing (~2 ALU ops).
+            let micro = clamp(n_dot_l + 2.0 * texture_ao * texture_ao - 1.0, 0.0, 1.0);
+            shadow = shadow * mix(1.0, micro, 0.65);
+        }
     }
 
-    var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0, n_dot_v);
+    // Split-sum analytic env BRDF (Karis) + Turquin multi-scattering energy compensation.
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r4 = roughness * c0 + c1;
+    let a004 = min(r4.x * r4.x, exp2(-9.28 * n_dot_v)) * r4.x + r4.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r4.zw;
+    var multi_scatter = vec3<f32>(1.0);
+    if (FX) {
+        let ess = clamp(ab.x + ab.y, 0.08, 1.0);
+        multi_scatter = vec3<f32>(1.0) + f0 * (1.0 / ess - 1.0);
+    }
+
+    var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0 * multi_scatter, n_dot_v);
 
     // Direct thin-leaf transmission. A single bilinear visibility query is
     // needed only on the back-lit side, where direct GGX skipped PCF.
@@ -260,22 +389,22 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
     var bounce = vec3<f32>(ao);
     var spec_ao = ao;
     if (FX) {
+        // Skylighting attenuates open-sky fill & reflections under roofs/bridges on outdoor maps,
+        // without crushing underground maps (sun_color == 0, e.g. HOLLOW STATION / THE VAULT).
+        let outdoor = clamp(max(scene.sun_color.r, max(scene.sun_color.g, scene.sun_color.b)) * 1.1, 0.0, 1.0);
+        let eff_sky = mix(1.0, sky_vis, outdoor);
+        irrad = mix(scene.ground_color.rgb * ambient_strength * 0.75, irrad, eff_sky);
         // Sunlight that the ground throws back at whatever looks down on it.
         let ground = scene.ground_color.rgb / max(max(scene.ground_color.r, max(scene.ground_color.g, scene.ground_color.b)), 0.05);
-        irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y));
-        env = mix(mirrored(in.world_pos.xyz, r_dir, roughness, in.clip_pos.xy), hemi, roughness * roughness);
+        irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y) * eff_sky);
+        env = mix(mirrored(in.world_pos.xyz, r_dir, roughness, in.clip_pos.xy) * mix(0.42, 1.0, eff_sky), hemi * mix(0.42, 1.0, eff_sky), roughness * roughness);
         // Light that bounces inside a corner takes its color (Jimenez et al. 2016).
         bounce = max(vec3<f32>(ao), ((ao * (2.0404 * albedo - 0.3324) + (0.6417 - 4.7951 * albedo)) * ao + (2.7552 * albedo + 0.6903)) * ao);
         spec_ao = clamp(pow(n_dot_v + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     } else {
         env = mix(sky_env(r_dir), hemi, roughness * roughness);
     }
-    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
-    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
-    let r4 = roughness * c0 + c1;
-    let a004 = min(r4.x * r4.x, exp2(-9.28 * n_dot_v)) * r4.x + r4.y;
-    let ab = vec2<f32>(-1.04, 1.04) * a004 + r4.zw;
-    color = color + albedo * irrad * bounce + env * (f0 * ab.x + ab.y) * (min(ambient_strength * 1.8, 1.0) * spec_ao);
+    color = color + albedo * (irrad * bounce + gi_bounce) + env * ((f0 * ab.x + ab.y) * multi_scatter) * (min(ambient_strength * 1.8, 1.0) * spec_ao);
     if (in.mat_id == MAT_FOLIAGE) {
         // Opposite-side diffuse sky/ground transmission through a thin slab.
         // Coefficients integrate 2*mu*exp2(-tau/cos(theta_t)) over mu=[0,1]
@@ -301,10 +430,10 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         if (in_cone) {
             let cone = smoothstep(0.75, 0.94, along * inv_d);
             let range_fade = 1.0 - d / SPOT_RANGE;
-            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.040 * d + 0.009 * d2);
-            radiance = vec3<f32>(3.8, 3.5, 2.95) * atten;
-            // Soft ground bounce inside the cone so low-angle mud reads clearly at night.
-            color = color + albedo * vec3<f32>(0.36, 0.34, 0.28) * (atten * ao);
+            let atten = scene.flash_dir.w * cone * (range_fade * range_fade) / (1.0 + 0.032 * d + 0.007 * d2);
+            radiance = vec3<f32>(4.6, 4.3, 3.7) * atten;
+            // Soft bounce inside the cone (including metallic floor sheen) so corridors & terrain read clearly in the dark.
+            color = color + (albedo * vec3<f32>(0.44, 0.42, 0.36) + f0 * vec3<f32>(0.24, 0.23, 0.20)) * (atten * mix(0.65, 1.0, ao));
         }
         if (in_muzzle) {
             let range_fade = 1.0 - d / MUZZLE_RANGE;
@@ -314,9 +443,13 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         color = color + eval_ggx_light(n, v, to_frag * -inv_d, radiance, albedo, roughness, f0, n_dot_v);
     }
 
-    // Sirens, neon spill and fires, scaled to the photoreal radiance range.
-    let spill = eval_point_lights(in.world_pos.xyz, n) * 2.4;
-    color = color + (albedo * ao + f0 * 0.5) * spill;
+    // Sirens, neon spill and fires: physically-based inverse-square GGX in advanced presets.
+    if (FX && !FAR) {
+        color = color + eval_point_lights_pbr(in.world_pos.xyz, n, v, albedo, roughness, f0 * multi_scatter, n_dot_v, ao);
+    } else {
+        let spill = eval_point_lights(in.world_pos.xyz, n) * 2.4;
+        color = color + (albedo * ao + f0 * 0.5) * spill;
+    }
 
     // Subtle rim silhouette separation + hit flash (acid green on chitin).
     let rim = pow(max(1.0 - n_dot_v, 0.0), 3.2) * (0.28 + 0.72 * n_dot_l);
@@ -337,6 +470,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let world_pos = in.world_pos.xyz;
     let dp1 = dpdx(world_pos);
     let dp2 = dpdy(world_pos);
+    let dndx = dpdx(in.world_normal.xyz);
+    let dndy = dpdy(in.world_normal.xyz);
     let fx = in.world_pos.w;
 
     let to_cam = scene.camera_pos.xyz - world_pos;
@@ -383,7 +518,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var large = vec3<f32>(1.0);
     if (FX) {
         suv.lod = clamp(suv.lod + scene.fx[5].x, 0.0, 9.0);
-        if (scene.fx[5].y > 0.0 && mp.x < 0.72) {
+        if (scene.fx[5].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK || in.mat_id == MAT_STONE)) {
             large = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv.yx * 0.117 + 0.37, layer, max(suv.lod - 3.1, 1.0)).rgb;
             large = clamp(0.35 + 1.30 * large, vec3<f32>(0.6), vec3<f32>(1.4));
         }
@@ -425,7 +560,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var ar: vec4<f32>;
     var nh: vec4<f32>;
-    if (FX && scene.fx[4].w > 1.0) {
+    if (FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) && !FAR && dist < 140.0) {
+        // Hex-tiling eliminates visible grid repetition across wide terrain & rock planes
+        // without altering painted walls, concrete tiles, or industrial interiors.
+        ar = sample_hex_albedo(uv, layer, suv.lod);
+        nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
+    } else if (FX && scene.fx[4].w > 1.0) {
         let sharp = exp2(scene.fx[5].x);
         ar = textureSampleGrad(mat_albedo_rough, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp);
         nh = textureSampleGrad(mat_normal_height, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp);
@@ -437,15 +577,28 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
     var slope = nh.rg * 2.0 - 1.0;
     if (FX) {
-        ar = vec4<f32>(ar.rgb * large, ar.a);
+        ar = vec4<f32>(ar.rgb * large, specular_aa_roughness(ar.a, dndx, dndy));
         normal_strength = normal_strength * fine;
         nh.b = mix(0.92, nh.b, fine);
-        // Grain finer than the texture, a few steps away from the eye.
-        if (scene.fx[5].y > 0.0 && dist < 7.0 && mp.x < 1.0) {
+        let zoom = scene.fx[7].w;
+        // Distance-attenuated WGSL Shader Twins (< 8 m * zoom): infinite close-up detail, 0% ALU beyond 8 m.
+        if (scene.fx[6].z > 0.0 && dist < 8.0 * zoom) {
+            let near = 1.0 - smoothstep(1.8 * zoom, 8.0 * zoom, dist);
+            let base_luma = dot(in.tint.rgb * ar.rgb * 2.0, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let twin = shader_twin_detail(world_pos, uv, in.mat_id, base_luma);
+            slope = slope + twin.xy * (0.75 * near);
+            ar = vec4<f32>(ar.rgb * (1.0 + twin.w * near), clamp(ar.a + twin.z * near, 0.08, 0.98));
+        } else if (scene.fx[5].y > 0.0 && dist < 7.0 && mp.x < 1.0) {
+            // Legacy close-range grain when Shader Twins are toggled off.
             let near = 1.0 - smoothstep(3.0, 7.0, dist);
             let grain = textureSampleLevel(mat_normal_height, mat_sampler, uv.yx * 5.3, layer, suv.lod + 2.4);
             slope = slope + (grain.rg * 2.0 - 1.0) * (0.55 * near);
             ar = vec4<f32>(ar.rgb * mix(1.0, 0.72 + 0.56 * grain.a, 0.6 * near), ar.a);
+        }
+        // Subtle seam softening where vertical rock/wall props meet flat ground (`terrain_blend`).
+        if (scene.fx[6].y > 0.0 && in.mat_id != MAT_TERRAIN && abs(geo_n.y) < 0.7 && dist < 45.0) {
+            let seam = smoothstep(0.45, 0.0, abs(in.obj_pos.y)) * (1.0 - smoothstep(25.0, 45.0, dist));
+            nh.b = nh.b * mix(1.0, 0.78, seam);
         }
     }
     let nx = slope.x * normal_strength;

@@ -103,6 +103,17 @@ impl GpuTimer {
         self.last_ms.iter().sum()
     }
 
+    /// Grouped per-stage GPU time: `(shadow, occlusion, main, volumetric, post)` in milliseconds.
+    pub fn breakdown(&self) -> (f32, f32, f32, f32, f32) {
+        let m = &self.last_ms;
+        let shadow = m[0] + m[1];
+        let occlusion = m[7] + m[8];
+        let main = m[2];
+        let volumetric = m[9];
+        let post = m[3] + m[4] + m[5] + m[6] + m[10] + m[11];
+        (shadow, occlusion, main, volumetric, post)
+    }
+
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
         let Some(i) = self.current else { return };
         for p in (0..PASSES).filter(|&p| self.ring[i].used[p]) {

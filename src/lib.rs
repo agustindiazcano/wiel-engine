@@ -20,6 +20,7 @@ pub mod shaders;
 pub mod input;
 pub mod lighting;
 pub mod math;
+pub mod memory;
 pub mod mesh;
 mod occlusion;
 pub mod os;
