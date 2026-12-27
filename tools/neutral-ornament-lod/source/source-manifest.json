@@ -1,0 +1,47 @@
+{
+  "asset": "Lion Head",
+  "license": "CC0",
+  "official_url": "https://polyhaven.com/a/lion_head",
+  "license_url": "https://polyhaven.com/license",
+  "files": {
+    "lion_head_2k.gltf": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/lion_head/lion_head_2k.gltf",
+      "md5": "0fe6ed65966160d023da2d4eb314bee3",
+      "sha256": "7f52d4dc54bef3cda05bb28a1cde94de83251c843427eb7fae951e6d1de39344",
+      "bytes": 2746
+    },
+    "textures/lion_head_nor_gl_2k.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/lion_head/lion_head_nor_gl_2k.jpg",
+      "md5": "f55c8e1399480904b9eed5c475affea9",
+      "sha256": "1f4b9dbff129564ee81223559b727c1e95abc2526f692e7fca523fa58eebd367",
+      "bytes": 3282983
+    },
+    "textures/lion_head_diff_2k.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/lion_head/lion_head_diff_2k.jpg",
+      "md5": "220384dbf7b5e816d13b295f5362e696",
+      "sha256": "82ef83c57f1fec398a335041420de47d194ab6ac572c5e7b085ff0ebf2421903",
+      "bytes": 2129462
+    },
+    "textures/lion_head_arm_2k.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/lion_head/lion_head_arm_2k.jpg",
+      "md5": "b116642cb438355d7edeeb6b885bb88f",
+      "sha256": "c3a393db6e5de10da0d0e3d62273bfe0cc0d8548e838dfdfa4b5542091de2a77",
+      "bytes": 2292619
+    },
+    "lion_head.bin": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/lion_head/lion_head.bin",
+      "md5": "b6e09d69c51220b0b0305ac5f29ca030",
+      "sha256": "5ed0d6324198711ad30e506789f25e570ee82babbd74f1f09abe459e3c0f9ca3",
+      "bytes": 1095444
+    }
+  },
+  "author": "Tina",
+  "official_metadata": "https://api.polyhaven.com/info/lion_head",
+  "official_file_manifest": "https://api.polyhaven.com/files/lion_head",
+  "official_dimensions_mm": [
+    320.7782953977585,
+    206.57429099082947,
+    436.3649595399668
+  ],
+  "official_triangles": 47214
+}

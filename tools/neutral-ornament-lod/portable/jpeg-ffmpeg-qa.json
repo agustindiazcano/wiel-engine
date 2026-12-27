@@ -1,0 +1,26 @@
+[
+  {
+    "source": "lion_head_arm_2k.jpg",
+    "source_bytes": 2292619,
+    "optimized_bytes": 2113196,
+    "decoded_rgb_bytes": 12582912,
+    "decoded_sha256": "6abf9910059d0183de2c62635a1ad2c8875b7a5fef02237fcf70235c6ccafd56",
+    "exact": true
+  },
+  {
+    "source": "lion_head_diff_2k.jpg",
+    "source_bytes": 2129462,
+    "optimized_bytes": 1983402,
+    "decoded_rgb_bytes": 12582912,
+    "decoded_sha256": "a0b894bf407190019c95a874f07614b1add2f4abc9b70d97097d555059a58dcd",
+    "exact": true
+  },
+  {
+    "source": "lion_head_nor_gl_2k.jpg",
+    "source_bytes": 3282983,
+    "optimized_bytes": 3070978,
+    "decoded_rgb_bytes": 12582912,
+    "decoded_sha256": "8e7edf96d9f4bca4ae5bf62d682f34363eacb3f9fb805c6e09b44c967ca508ae",
+    "exact": true
+  }
+]
