@@ -110,6 +110,8 @@ const MAT_LAST: f32 = 21.0;
 const MAT_ROOM: u32 = 22u;
 // Opt-in textureless vitreous glaze, dielectric exterior.
 const MAT_GLAZED_CERAMIC: u32 = 23u;
+// Pane to look through, blended in the pass of the water.
+const MAT_GLASS: u32 = 24u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -141,6 +143,7 @@ struct VertexOutput {
 fn unpack_mat(a: f32) -> u32 {
     let id = round(a * 255.0);
     if (id == f32(MAT_GLAZED_CERAMIC)) { return MAT_GLAZED_CERAMIC; }
+    if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
 
@@ -817,6 +820,30 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
         col = mix(near, col, smoothstep(180.0, 320.0, dist));
     }
     return mix(col, scene.fog_color.rgb, fog_factor(dist));
+}
+
+// Pane of glass: premultiplied color and coverage. It covers little seen from the front and mirrors the
+// sky at grazing angles; `body` is the color of the glass.
+fn glass_surface(p: vec3<f32>, side: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
+    let to_cam = scene.camera_pos.xyz - p;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let n = side * select(-1.0, 1.0, dot(side, v) >= 0.0);
+    let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    let f2 = f * f;
+    // Two surfaces: twice the reflection of one.
+    let fres = 0.08 + 0.82 * f2 * f2 * f;
+    let r = reflect(-v, n);
+    let light = water_light(0.35 + 0.65 * shadow);
+    let dust = 0.10;
+    var col = mirrored(p, r, 0.02, pixel) * fres + body * light * dust;
+    var a = clamp(fres + dust + (1.0 - fres) * 0.10, 0.0, 1.0);
+    let s = max(dot(r, scene.sun_dir.xyz), 0.0);
+    let glint = (pow(s, 1400.0) * 5.0 + pow(s, 90.0) * 0.10) * shadow;
+    col = col + scene.sun_color.rgb * glint;
+    a = max(a, clamp(glint, 0.0, 1.0));
+    let fog = fog_factor(dist);
+    return vec4<f32>(mix(col, scene.fog_color.rgb * a, fog), a);
 }
 
 // Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.

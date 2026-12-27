@@ -105,6 +105,10 @@ pub const MAT_SEABED: u8 = MAT_WATER + 1;
 /// Opt-in opaque dielectric ceramic glaze; no texture layer. ID 22 is
 /// reserved for the shader-only room material, so this vertex ID is 23.
 pub const MAT_GLAZED_CERAMIC: u8 = 23;
+/// Pane to look through: windows of vehicles and houses. A mesh of it is only glass and has the
+/// trait `water`, so it is blended over everything opaque. Its color tints what is behind, and
+/// both sides are drawn if the mesh has both.
+pub const MAT_GLASS: u8 = 24;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
