@@ -49,6 +49,7 @@ src/                         # Librería `wiel_engine`
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
 ├── quality.rs           # `Quality`: ajustes del renderer avanzado, presets y resolución dinámica
 ├── post.rs              # Pases de pantalla del renderer avanzado (`post.wgsl`)
+├── targets.rs           # Pool of render targets: images whose passes do not overlap share a texture
 ├── renderer.rs          # Forward Renderer en wgpu (sombras estáticas en caché, main pass, HUD 2D)
 └── shaders/
     ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
