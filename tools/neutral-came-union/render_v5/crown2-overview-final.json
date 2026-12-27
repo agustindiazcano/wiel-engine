@@ -1,0 +1,28 @@
+{
+  "old_objects": 145,
+  "old_triangles": 93840,
+  "new_objects": 1,
+  "new_triangles": 87400,
+  "native_signed_volume_m3": 9.350003541062517e-05,
+  "native_aabb_m": [
+    [
+      -0.16104499995708466,
+      -0.0031500000040978193,
+      0.023955000564455986
+    ],
+    [
+      0.16104499995708466,
+      0.0031500000040978193,
+      0.34604498744010925
+    ]
+  ],
+  "native_edge_incidence_all_2": true,
+  "new_vertices": 43580,
+  "min_native_face_area_m2": 1.2366302426514153e-11,
+  "arm": "crown2",
+  "source_path_name": "Stained-Glass-Art.blend",
+  "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+  "render_seconds": 135.63404009799706,
+  "samples": 80,
+  "resolution": 900
+}
