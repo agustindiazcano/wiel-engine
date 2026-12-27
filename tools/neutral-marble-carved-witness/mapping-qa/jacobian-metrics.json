@@ -1,0 +1,91 @@
+{
+  "scope": "Piecewise affine triangle differential diagnostic, source positions and actual solid coordinates. Neither singular values nor this report measure material beauty; two-dimensional projection cannot avoid all tangent degeneracies. Caps handled by distinct cylindrical planar maps.",
+  "uv": {
+    "singular_min_quantiles": [
+      0.3442454513819935,
+      0.4748291086421105,
+      0.8872405727281345,
+      0.9999999999999997,
+      1.0
+    ],
+    "singular_max_quantiles": [
+      0.7204112162503022,
+      0.7485959780285799,
+      1.0000000000000013,
+      1.2562771917142528,
+      1.382668382332791
+    ],
+    "area_weighted_fraction_min_lt_0_25": 0.0,
+    "area_weighted_fraction_max_gt_2": 0.0,
+    "area_weighted_fraction_anisotropy_gt4": 0.0,
+    "max_singular": 1.436925486766528,
+    "min_singular": 0.3378420101826433,
+    "area_m2": 0.3109970633087513
+  },
+  "solid": {
+    "singular_min_quantiles": [
+      0.011226933591014872,
+      0.05505199816850041,
+      0.4166476579306955,
+      0.910263987751367,
+      0.9750432477086786
+    ],
+    "singular_max_quantiles": [
+      0.92914699638947,
+      0.9854696010677757,
+      1.0028070867578895,
+      1.0317669182131264,
+      1.0719226276863953
+    ],
+    "area_weighted_fraction_min_lt_0_25": 0.2132604734829367,
+    "area_weighted_fraction_max_gt_2": 0.0,
+    "area_weighted_fraction_anisotropy_gt4": 0.2148580447272882,
+    "max_singular": 1.0778880489780234,
+    "min_singular": 3.706721016336477e-07,
+    "area_m2": 0.3109970633087513
+  },
+  "uv_body": {
+    "singular_min_quantiles": [
+      0.34424500556196747,
+      0.4446960243079185,
+      0.7256961025038574,
+      0.9990363695159086,
+      0.9999447313343921
+    ],
+    "singular_max_quantiles": [
+      0.7196788048637671,
+      0.7430982961926135,
+      1.0026252326923126,
+      1.270920083556586,
+      1.3909811067633202
+    ],
+    "area_weighted_fraction_min_lt_0_25": 0.0,
+    "area_weighted_fraction_max_gt_2": 0.0,
+    "area_weighted_fraction_anisotropy_gt4": 0.0,
+    "max_singular": 1.436925486766528,
+    "min_singular": 0.3378420101826433,
+    "area_m2": 0.2417310264894234
+  },
+  "solid_body": {
+    "singular_min_quantiles": [
+      0.008603693481325425,
+      0.04192237681037907,
+      0.5147771122445618,
+      0.9217504273921745,
+      0.9806845760866263
+    ],
+    "singular_max_quantiles": [
+      0.9979756433055357,
+      0.9995824062419314,
+      1.0025616703748252,
+      1.0184844862426483,
+      1.0236487482234098
+    ],
+    "area_weighted_fraction_min_lt_0_25": 0.27436850757728043,
+    "area_weighted_fraction_max_gt_2": 0.0,
+    "area_weighted_fraction_anisotropy_gt4": 0.27642384971782097,
+    "max_singular": 1.0258964962484827,
+    "min_singular": 3.706721016336477e-07,
+    "area_m2": 0.2417310264894234
+  }
+}

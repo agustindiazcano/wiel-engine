@@ -1,0 +1,8 @@
+{
+  "loops": 145536,
+  "vertices": 36290,
+  "max_angle_deg": 0.023369247343583106,
+  "p99_angle_deg": 0.004596842222245945,
+  "median_angle_deg": 0.000726375146262642,
+  "actual_normal_sha256": "6fa125ddbe401c1fd706c23e816314e12f95162f90dcbf946fc9dedb7c0c20d1"
+}

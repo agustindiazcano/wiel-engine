@@ -1,0 +1,31 @@
+{
+  "scope": "Actual matched native render evidence with geometry changed only. Display code differences may include Monte Carlo variance and normal interpolation. Approximate warm-color segmentation is diagnostic, not exact silhouette or aesthetic metric. CPU render time single observations, no runtime performance claim.",
+  "views": {
+    "overview": {
+      "analytic_normals": true,
+      "dense_triangles": 108672,
+      "adaptive_triangles": 72576,
+      "dense_native_sha256": "ea6b6428f018b312b7a36af072d5fc421b3e2a89b23f24bbb057fe1be4a27167",
+      "adaptive_native_sha256": "36b51f1fabb82e0daeedb7519ad1bcfe7a635bf421df0f941a48f1c50a797e77",
+      "rgb_rmse_codes": 0.5742404403499751,
+      "roi_filtered_rmse_codes": 0.3828657694804395,
+      "roi_exact_rgb_fraction": 0.6882044875043708,
+      "color_mask_iou": 0.9975759147287735,
+      "dense_render_s": 80.33823186199879,
+      "adaptive_render_s": 79.87528011199902
+    },
+    "macro": {
+      "analytic_normals": true,
+      "dense_triangles": 108672,
+      "adaptive_triangles": 72576,
+      "dense_native_sha256": "ea6b6428f018b312b7a36af072d5fc421b3e2a89b23f24bbb057fe1be4a27167",
+      "adaptive_native_sha256": "36b51f1fabb82e0daeedb7519ad1bcfe7a635bf421df0f941a48f1c50a797e77",
+      "rgb_rmse_codes": 1.0063020172890442,
+      "roi_filtered_rmse_codes": 0.5445159993607596,
+      "roi_exact_rgb_fraction": 0.6532744779373933,
+      "color_mask_iou": 0.9987069235397084,
+      "dense_render_s": 122.02994131300511,
+      "adaptive_render_s": 121.31998331700015
+    }
+  }
+}
