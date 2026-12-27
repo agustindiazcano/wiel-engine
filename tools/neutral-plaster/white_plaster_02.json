@@ -1,0 +1,37 @@
+{
+  "linear_mean": [
+    0.28053145874985974,
+    0.25555722984247553,
+    0.20722754509247687
+  ],
+  "diff": {
+    "size": [
+      4096,
+      4096
+    ],
+    "sha256": "a0c48b2de0d4e4c5ad51cda7110dbeb31698fa41b87bce3b28caa608b6e64745"
+  },
+  "nor_gl": {
+    "size": [
+      4096,
+      4096
+    ],
+    "sha256": "addfca7ccb03ce152f1dedc388d7c8bfe323229fca44b5414f069e7c3c0365a6"
+  },
+  "mean_roughness": 0.9070783876905254,
+  "rough": {
+    "size": [
+      4096,
+      4096
+    ],
+    "sha256": "810fc5511cbf898fc803d307694d930d646be62c1dc4ba29071363baf0e04a4f"
+  },
+  "asset": "White Plaster02",
+  "author": "Rob Tuytel",
+  "license": "CC0",
+  "url": "https://polyhaven.com/a/white_plaster_02",
+  "repeat_m": [
+    1,
+    1
+  ]
+}

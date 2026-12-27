@@ -49,3 +49,5 @@
 - [x] Opt-in offline neutral angular indirect material response: calibrated diffuse-complement directional moments and one nonemissive glossy response. Two independent cameras; 9 tests; no runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
 
 - [x] Opt-in neutral textile optics and static adaptive profile: reciprocal Charlie directional response, actual photographed textile swatch and contact-preserving mesh refinement, 11 test groups. No game/runtime changes. See `tools/neutral-textile/README.md`.
+
+- [x] Opt-in neutral architectural plaster: source-scale matched photographic material, five moment and stratified Gaussian NDF approximation, independent holdout, regression/failure documentation, 9 tests. No runtime changes. See `tools/neutral-plaster/README.md`.
