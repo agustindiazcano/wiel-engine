@@ -165,6 +165,7 @@ struct Model {
     indices: wgpu::Buffer,
     color: wgpu::TextureView,
     detail: wgpu::TextureView,
+    texture_bytes: u64,
 }
 
 struct Draw {
@@ -221,6 +222,11 @@ fn color_size(tex: &[u8]) -> u32 {
 }
 
 impl Characters {
+    /// Bytes of the textures, the meshes and the bones.
+    pub fn bytes(&self) -> u64 {
+        self.models.iter().map(|m| m.texture_bytes + m.vertices.size() + m.indices.size()).sum::<u64>() + self.uniforms.size()
+    }
+
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, files: &[CharacterFiles], shader_dir: Option<&str>, t: &Targets) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return None;
@@ -258,6 +264,7 @@ impl Characters {
                 indices: buffer(p.indices, wgpu::BufferUsages::INDEX),
                 color: texture(size, wgpu::TextureFormat::Bc1RgbaUnormSrgb, color),
                 detail: texture(size / 2, wgpu::TextureFormat::Bc3RgbaUnorm, detail),
+                texture_bytes: tex.len() as u64,
             }
         }).collect();
 

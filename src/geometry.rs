@@ -117,6 +117,11 @@ impl GeometryArena {
         }
     }
 
+    /// Bytes of both buffers.
+    pub fn bytes(&self) -> u64 {
+        self.vertex_buffer.size() + self.index_buffer.size()
+    }
+
     pub fn has_base_vertex(&self) -> bool {
         self.has_base_vertex
     }

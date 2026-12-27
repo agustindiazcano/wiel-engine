@@ -1280,6 +1280,17 @@ impl Renderer {
         self.memory
     }
 
+    /// What the engine keeps on the GPU now. It does not allocate: it can be shown every frame.
+    pub fn memory_use(&self) -> crate::memory::MemoryUse {
+        crate::memory::MemoryUse {
+            materials: self.materials.bytes(),
+            characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
+            targets: self.render_target_bytes(),
+            geometry: self.arena.bytes(),
+            dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
+        }
+    }
+
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
         self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
