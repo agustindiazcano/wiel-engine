@@ -107,3 +107,6 @@ Two camera witnesses of a fixed decorative room, same geometry/exposure, nonfloo
 
 ### Neutral textile and sampled profile witness
 Exact projected-area Charlie sheen with conservative numerical budget; independently validated angular table. Same static decorative cushion and physical source maps, 14,080→7,488 triangles, unchanged overall appearance in two actual Cycles controls. Repeat seed confirms texture detail (correlation .899/.879 vs matte .058). 11 tests passed. The additional volumetric sheen in Cycles is subtle; no photoreal, GPU or production claim. See `tools/neutral-textile/README.md`.
+
+### Neutral architectural plaster and NDF filtering
+Actual CC0 plaster with matched standard/raking Cycles controls; directional normal relief clear only under grazing, no displacement. Independent holdout beige NDF near mirror error 7.59/7.46%→.84/.87% with covariance; white single Gaussian regresses, stratified two bins correct aggregate but some individual cases remain worse than mean-only. Temporal residual measurement is NDF-only; no full BRDF, GPU or production claim. 9 tests and 11 renders. See `tools/neutral-plaster/README.md`.
