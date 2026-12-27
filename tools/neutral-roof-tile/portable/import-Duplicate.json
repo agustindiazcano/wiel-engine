@@ -1,0 +1,21 @@
+{
+  "observed_nodes": 105,
+  "mesh_data_ids": 105,
+  "evaluated_triangles": 115080,
+  "loaded_images": [
+    {
+      "name": "CC0 Roof09 face atlas",
+      "size": [
+        1360,
+        464
+      ]
+    },
+    {
+      "name": "R=unused G=roughness B=0 dielectric",
+      "size": [
+        1360,
+        464
+      ]
+    }
+  ]
+}

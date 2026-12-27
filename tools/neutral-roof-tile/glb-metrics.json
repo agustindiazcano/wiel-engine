@@ -1,0 +1,18 @@
+{
+  "shared": {
+    "file_bytes": 286620,
+    "binary_bytes": 261120,
+    "nodes": 105,
+    "mesh_ids": 10,
+    "sha256": "c90fbd37287ad1269f372dccea629d95fec935f27f0cbd164823bf25ab7840f2"
+  },
+  "duplicated": {
+    "file_bytes": 2841644,
+    "binary_bytes": 2742048,
+    "nodes": 105,
+    "mesh_ids": 105,
+    "sha256": "7ac70f5dd6c24306226f68a5dd1618fa4166c2dc3009d769f90adaa2e31b1222"
+  },
+  "all_node_transforms_and_position_normal_index_bytes_exact": true,
+  "scope": "Geometry-only core glTF shared mesh node references, no procedural clay appearance, no draw-call/GPU claim."
+}

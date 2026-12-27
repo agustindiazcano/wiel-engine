@@ -1,0 +1,69 @@
+{
+  "each_prototype_samples_each_direction": 5000,
+  "all_sample_rmse_mm": 2.076726244606554,
+  "all_sample_p95_mm": 3.4512395959927784,
+  "all_sample_max_mm": 5.012605242590317,
+  "per_prototype": {
+    "channel-0": {
+      "detailed_to_coarse_mm_p95": 2.6328994079830284,
+      "coarse_to_detailed_mm_p95": 2.6288454563463532,
+      "symmetric_sample_rmse_mm": 1.7593010168226204,
+      "sample_max_mm": 3.1864705524635557
+    },
+    "channel-1": {
+      "detailed_to_coarse_mm_p95": 2.694107685320757,
+      "coarse_to_detailed_mm_p95": 2.684990586720971,
+      "symmetric_sample_rmse_mm": 1.769849456458054,
+      "sample_max_mm": 3.195975626426424
+    },
+    "channel-2": {
+      "detailed_to_coarse_mm_p95": 2.6179519752880465,
+      "coarse_to_detailed_mm_p95": 2.6134731046582798,
+      "symmetric_sample_rmse_mm": 1.748121959119772,
+      "sample_max_mm": 3.1748667821557537
+    },
+    "channel-3": {
+      "detailed_to_coarse_mm_p95": 2.569080978994032,
+      "coarse_to_detailed_mm_p95": 2.5879664791268886,
+      "symmetric_sample_rmse_mm": 1.686604385764929,
+      "sample_max_mm": 3.133127648852222
+    },
+    "channel-4": {
+      "detailed_to_coarse_mm_p95": 2.628536386887674,
+      "coarse_to_detailed_mm_p95": 2.631424535860467,
+      "symmetric_sample_rmse_mm": 1.7104979943090524,
+      "sample_max_mm": 3.0427286030615663
+    },
+    "cap-0": {
+      "detailed_to_coarse_mm_p95": 3.714421326027407,
+      "coarse_to_detailed_mm_p95": 3.696990324592204,
+      "symmetric_sample_rmse_mm": 2.360128863065228,
+      "sample_max_mm": 4.580717151090448
+    },
+    "cap-1": {
+      "detailed_to_coarse_mm_p95": 3.7016652702964494,
+      "coarse_to_detailed_mm_p95": 3.684822797311487,
+      "symmetric_sample_rmse_mm": 2.345047928072408,
+      "sample_max_mm": 4.364177906825508
+    },
+    "cap-2": {
+      "detailed_to_coarse_mm_p95": 3.6791206394885827,
+      "coarse_to_detailed_mm_p95": 3.6739466187360637,
+      "symmetric_sample_rmse_mm": 2.411882203358845,
+      "sample_max_mm": 5.012605242590317
+    },
+    "cap-3": {
+      "detailed_to_coarse_mm_p95": 3.7246619630421747,
+      "coarse_to_detailed_mm_p95": 3.7014233287796645,
+      "symmetric_sample_rmse_mm": 2.363964134004849,
+      "sample_max_mm": 4.289465259932519
+    },
+    "cap-4": {
+      "detailed_to_coarse_mm_p95": 3.7097063415445852,
+      "coarse_to_detailed_mm_p95": 3.7277013050959447,
+      "symmetric_sample_rmse_mm": 2.3662382450873842,
+      "sample_max_mm": 4.514223552363389
+    }
+  },
+  "scope": "Exact nearest triangle for deterministic area-weighted sample points, not a formal Hausdorff bound or structural tolerance."
+}

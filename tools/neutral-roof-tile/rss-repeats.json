@@ -1,0 +1,45 @@
+{
+  "records": [
+    {
+      "arm": "linked",
+      "peak_rss_kib": 227204,
+      "prestage_rss_bytes": 228528128,
+      "elapsed_s": 1.7318213559992728
+    },
+    {
+      "arm": "unique",
+      "peak_rss_kib": 236340,
+      "prestage_rss_bytes": 234905600,
+      "elapsed_s": 1.544231697000214
+    },
+    {
+      "arm": "unique",
+      "peak_rss_kib": 248356,
+      "prestage_rss_bytes": 247885824,
+      "elapsed_s": 1.5676234849997854
+    },
+    {
+      "arm": "linked",
+      "peak_rss_kib": 231544,
+      "prestage_rss_bytes": 233091072,
+      "elapsed_s": 1.4877514319996408
+    },
+    {
+      "arm": "linked",
+      "peak_rss_kib": 260536,
+      "prestage_rss_bytes": 261124096,
+      "elapsed_s": 1.555427781000617
+    },
+    {
+      "arm": "unique",
+      "peak_rss_kib": 265656,
+      "prestage_rss_bytes": 263725056,
+      "elapsed_s": 1.5736007900013647
+    }
+  ],
+  "median_peak_rss_kib": {
+    "linked": 231544,
+    "unique": 248356
+  },
+  "scope": "Whole fresh Blender process peak RSS, geometry-only scene assembly; small difference susceptible to allocator/system noise. Not GPU memory or render time."
+}

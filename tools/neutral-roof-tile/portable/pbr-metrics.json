@@ -1,0 +1,18 @@
+{
+  "shared": {
+    "bytes": 1683660,
+    "meshes": 10,
+    "nodes": 105,
+    "sha256": "168909663f807045ff8edc545d0580f1b7e7ca08af8e062dbd0b340c3e614b2c"
+  },
+  "duplicate": {
+    "bytes": 4881508,
+    "meshes": 105,
+    "nodes": 105,
+    "sha256": "8a577b5a40f4debe49f69101dca3eac470979d90f5801c6365669fc290e21534"
+  },
+  "exact_per_node_position_normal_uv_indices_transforms": true,
+  "exact_texture_bytes": true,
+  "evaluated_triangles": 115080,
+  "size_reduction_pct": 65.50942864377156
+}
