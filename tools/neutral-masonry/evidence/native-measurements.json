@@ -1,0 +1,29 @@
+{
+  "main": {
+    "roi_pixels": 155947,
+    "invalid_magenta_all_arms": 0,
+    "max_abs_linear_corrected_vs_direct": 5.960464477539063e-08,
+    "roi_linear_rmse_corrected_vs_direct": 8.880649104980876e-09,
+    "roi_linear_rmse_naive_vs_direct": 0.013713960535824299,
+    "display_pixels_changed_corrected_vs_direct": 1,
+    "max_display_code_error": 1
+  },
+  "holdout": {
+    "roi_pixels": 142399,
+    "invalid_magenta_all_arms": 0,
+    "max_abs_linear_corrected_vs_direct": 5.960464477539063e-08,
+    "roi_linear_rmse_corrected_vs_direct": 8.021189046303334e-09,
+    "roi_linear_rmse_naive_vs_direct": 0.013230298645794392,
+    "display_pixels_changed_corrected_vs_direct": 3,
+    "max_display_code_error": 1
+  },
+  "close": {
+    "roi_pixels": 639290,
+    "invalid_magenta_all_arms": 0,
+    "max_abs_linear_corrected_vs_direct": 7.450580596923828e-08,
+    "roi_linear_rmse_corrected_vs_direct": 8.805986162485624e-09,
+    "roi_linear_rmse_naive_vs_direct": 0.013392011635005474,
+    "display_pixels_changed_corrected_vs_direct": 4,
+    "max_display_code_error": 1
+  }
+}
