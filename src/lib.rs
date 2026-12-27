@@ -8,6 +8,7 @@
 pub use {glam, wgpu, winit};
 
 pub mod audio;
+pub mod bc7;
 pub mod camera;
 pub mod characters;
 pub mod content;
