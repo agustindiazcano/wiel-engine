@@ -1,0 +1,42 @@
+{
+  "scope": "VTK CollisionDetectionFilter actual static mesh triangle contacts, no construction/physics/runtime claim",
+  "samples": [
+    {
+      "a": "channel-00-00",
+      "b": "channel-01-00",
+      "contacts": 75,
+      "y_m_range": [
+        0.3010938763618469,
+        0.4096492528915405
+      ]
+    },
+    {
+      "a": "channel-00-00",
+      "b": "cap-00-00",
+      "contacts": 18,
+      "y_m_range": [
+        0.3545472323894501,
+        0.4096492528915405
+      ]
+    },
+    {
+      "a": "cap-00-00",
+      "b": "cap-01-00",
+      "contacts": 59,
+      "y_m_range": [
+        0.30071762204170227,
+        0.4116491973400116
+      ]
+    },
+    {
+      "a": "cap-00-00",
+      "b": "channel-01-00",
+      "contacts": 82,
+      "y_m_range": [
+        0.3000129461288452,
+        0.4116491973400116
+      ]
+    }
+  ],
+  "visual_limit": "Corrected macro visibly removes earlier protrusions but concealed interpenetrations remain; not physically accurate assembly."
+}

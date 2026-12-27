@@ -1,0 +1,69 @@
+{
+  "exact_reuse_npz_and_placements": true,
+  "prototype_closed_oriented_nondegenerate": true,
+  "neighbor_bbox_candidates": 356,
+  "bvh_overlap_object_pairs": 224,
+  "sample_contacts": [
+    {
+      "a": "channel-00-00",
+      "b": "cap-00-00",
+      "triangle_overlap_pairs": 18
+    },
+    {
+      "a": "channel-00-00",
+      "b": "channel-01-00",
+      "triangle_overlap_pairs": 75
+    },
+    {
+      "a": "channel-00-01",
+      "b": "cap-00-00",
+      "triangle_overlap_pairs": 22
+    },
+    {
+      "a": "channel-00-01",
+      "b": "cap-00-01",
+      "triangle_overlap_pairs": 18
+    },
+    {
+      "a": "channel-00-01",
+      "b": "channel-01-01",
+      "triangle_overlap_pairs": 81
+    },
+    {
+      "a": "channel-00-02",
+      "b": "cap-00-01",
+      "triangle_overlap_pairs": 12
+    },
+    {
+      "a": "channel-00-02",
+      "b": "channel-01-02",
+      "triangle_overlap_pairs": 67
+    },
+    {
+      "a": "channel-00-03",
+      "b": "cap-00-03",
+      "triangle_overlap_pairs": 24
+    },
+    {
+      "a": "channel-00-03",
+      "b": "channel-01-03",
+      "triangle_overlap_pairs": 81
+    },
+    {
+      "a": "channel-00-04",
+      "b": "cap-00-03",
+      "triangle_overlap_pairs": 32
+    },
+    {
+      "a": "channel-00-04",
+      "b": "channel-01-04",
+      "triangle_overlap_pairs": 83
+    },
+    {
+      "a": "channel-00-05",
+      "b": "cap-00-05",
+      "triangle_overlap_pairs": 15
+    }
+  ],
+  "scope": "Blender BVH triangle overlap detection on static art mesh; not physical structural or installation validation."
+}

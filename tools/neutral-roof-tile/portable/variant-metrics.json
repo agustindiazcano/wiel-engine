@@ -1,0 +1,18 @@
+{
+  "baseline": {
+    "weighted_repeats": 1335,
+    "direct_same_family_repeats": 70,
+    "direct_total_repeats": 119,
+    "direct_edges": 603
+  },
+  "balanced": {
+    "weighted_repeats": 620,
+    "direct_same_family_repeats": 15,
+    "direct_total_repeats": 44,
+    "direct_edges": 603
+  },
+  "seed": 20261227,
+  "steps": 30000,
+  "histogram_preserved": true,
+  "all_placements_preserved": true
+}
