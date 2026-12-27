@@ -1,0 +1,109 @@
+{
+  "renderer": "Blender 4.3.2 Cycles CPU",
+  "resolution": [
+    900,
+    675
+  ],
+  "samples_max": 96,
+  "threads": 2,
+  "render_records": [
+    {
+      "trial": "v2",
+      "arm": "matte",
+      "view": "overview",
+      "seconds": 67.50006976000077,
+      "sha256": "82a1c02d603dbd7f7cc82d7c569ad7ef82e3854edd6fcb83139fa96b0be46595",
+      "bytes": 862035
+    },
+    {
+      "trial": "v2",
+      "arm": "matte",
+      "view": "macro",
+      "seconds": 110.90512744999796,
+      "sha256": "3ce787d0ee628770e2f99155e0b26baf81f81e7c9369d89d6b5ee47eab100562",
+      "bytes": 928274
+    },
+    {
+      "trial": "v2",
+      "arm": "glazed",
+      "view": "overview",
+      "seconds": 74.65277477500058,
+      "sha256": "4c30de3e5c912a0fc4865ef8d9689b9a3c3970bd2231a802851999894121a952",
+      "bytes": 880132
+    },
+    {
+      "trial": "v2",
+      "arm": "glazed",
+      "view": "macro",
+      "seconds": 133.70414486200025,
+      "sha256": "d5eb76e5bd145aac56d9cfb8af3adaa733a2b4229bca63ebec0bd8b8655f1c91",
+      "bytes": 973236
+    },
+    {
+      "trial": "v2",
+      "arm": "optimized",
+      "view": "overview",
+      "seconds": 76.9595808310005,
+      "sha256": "2c4e30de030113af98667122ab91aebf23994088d1ce1f5adda2e1f326662e48",
+      "bytes": 879564
+    },
+    {
+      "trial": "v2",
+      "arm": "optimized",
+      "view": "macro",
+      "seconds": 135.23638028200003,
+      "sha256": "4ca10dae80f3d82a29d379c1469111f4e62d3c0b33b581cf74750d691ec335d0",
+      "bytes": 969497
+    },
+    {
+      "trial": "v3",
+      "arm": "matte",
+      "view": "overview",
+      "seconds": 71.57951155599949,
+      "sha256": "9857e71f078148e3b685f9773ee65e5f84ffd2765e07948d5fc5eb0420661a92",
+      "bytes": 853712
+    },
+    {
+      "trial": "v3",
+      "arm": "matte",
+      "view": "macro",
+      "seconds": 128.42399471299723,
+      "sha256": "770a701ccb6552d42e1f50134e1128ccfd1a0b12f8a2168b68c5b457718d4689",
+      "bytes": 952845
+    },
+    {
+      "trial": "v3",
+      "arm": "optimized",
+      "view": "overview",
+      "seconds": 85.61713498600147,
+      "sha256": "8d16dde473a0a3789de0744efa53605cb0a5f18920bd72250646e42bede55076",
+      "bytes": 879922
+    },
+    {
+      "trial": "v3",
+      "arm": "optimized",
+      "view": "macro",
+      "seconds": 171.10833377499875,
+      "sha256": "e0bac8953439cd77f48c0e75759e025e3cdf7a864f46e061038f8959a5e0da87",
+      "bytes": 1001760
+    },
+    {
+      "trial": "v3",
+      "arm": "matte-opt",
+      "view": "overview",
+      "seconds": 73.03770705400166,
+      "sha256": "1d2f2c63cb1574a17ddce4ad920cdf8e36985660780d4128c6a74c3351907fbd",
+      "bytes": 853025
+    },
+    {
+      "trial": "v3",
+      "arm": "matte-opt",
+      "view": "macro",
+      "seconds": 127.22661136699753,
+      "sha256": "c519217da8ed751942905977a61db50ce54c486269d6848725b8ac77d7de7082",
+      "bytes": 950782
+    }
+  ],
+  "qa": "Independent reviewer accepted isolated optics and geometry; not photoreal, measured ceramic, game integration or GPU speedup. Render times observed, not controlled performance benchmark. V3b is a separate art revision.",
+  "reproduction": "Unit tests 4/4; regenerated both V2/V3 geometry metrics and VTK/adaptive JSON exactly; V3 matte-opt/optimized arrays bit-identical."
+}
