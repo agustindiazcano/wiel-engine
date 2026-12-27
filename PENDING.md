@@ -51,3 +51,5 @@
 - [x] Opt-in neutral textile optics and static adaptive profile: reciprocal Charlie directional response, actual photographed textile swatch and contact-preserving mesh refinement, 11 test groups. No game/runtime changes. See `tools/neutral-textile/README.md`.
 
 - [x] Opt-in neutral architectural plaster: source-scale matched photographic material, five moment and stratified Gaussian NDF approximation, independent holdout, regression/failure documentation, 9 tests. No runtime changes. See `tools/neutral-plaster/README.md`.
+
+- [x] Opt-in neutral paper optics: stable finite-layer diffuse R/T/A, composition and inverse, bounded fiber formation with conserved deposition, 11 tests and matched Cycles lamp controls. No game/runtime changes. See `tools/neutral-paper/README.md`.

@@ -113,3 +113,6 @@ Exact projected-area Charlie sheen with conservative numerical budget; independe
 
 ### Neutral architectural plaster and NDF filtering
 Actual CC0 plaster with matched standard/raking Cycles controls; directional normal relief clear only under grazing, no displacement. Independent holdout beige NDF near mirror error 7.59/7.46%→.84/.87% with covariance; white single Gaussian regresses, stratified two bins correct aggregate but some individual cases remain worse than mean-only. Temporal residual measurement is NDF-only; no full BRDF, GPU or production claim. 9 tests and 11 renders. See `tools/neutral-plaster/README.md`.
+
+### Neutral paper optics and lampshade witness
+Actual finite-layer two-flux model validated against independent ODE/expm, reciprocal stacks, inverse and 100k extreme passivity controls. LUT slower than exact and rejected; existing bincount 13–14% less deposition time. Actual CC0 appearance and synthetic passive R/T maps, matched opaque/on/off lampshade demonstrates diffuse transmission, constant-vs-field macro visually inconclusive, no calibrated scattering/BRDF or production claim. 11 tests. See `tools/neutral-paper/README.md`.
