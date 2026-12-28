@@ -79,7 +79,7 @@ struct LocalLights {
     params: vec4<f32>, // x = froxel_near, y = froxel_far, z = fog_density, w = froxel_active
     tiles: vec4<u32>,  // x = tile_cols, y = tile_rows, z = froxel_w, w = froxel_h
     grid: vec4<u32>,   // x = froxel_d, y = has_tiles, z = has_area, w = has_spot
-    extra: vec4<u32>,  // x = env_probe_count, y = smoke_shadow_count, z = feature_flags, w = 0
+    extra: vec4<u32>,  // x = env_probe_count, y = smoke_shadow_count, z = feature_flags, w = bits of the snow cover
 };
 
 @group(0) @binding(14)
@@ -132,6 +132,9 @@ const MAT_ROOM: u32 = 22u;
 const MAT_GLAZED_CERAMIC: u32 = 23u;
 // Pane to look through, blended in the pass of the water.
 const MAT_GLASS: u32 = 24u;
+// `MAT_PLAIN` unless the advanced renderer draws them (`cold_on` in fs_photoreal.wgsl).
+const MAT_SNOW: u32 = 25u;
+const MAT_ICE: u32 = 26u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -164,6 +167,8 @@ fn unpack_mat(a: f32) -> u32 {
     let id = round(a * 255.0);
     if (id == f32(MAT_GLAZED_CERAMIC)) { return MAT_GLAZED_CERAMIC; }
     if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
+    if (id == f32(MAT_SNOW)) { return MAT_SNOW; }
+    if (id == f32(MAT_ICE)) { return MAT_ICE; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
 
@@ -174,7 +179,7 @@ fn material_params(id: u32) -> vec4<f32> {
         case 1u: { return vec4<f32>(0.70, 0.030, 0.0, 0.04); }
         case 2u: { return vec4<f32>(0.85, 0.030, 0.0, 0.04); }
         case 3u: { return vec4<f32>(4.50, 0.0, 0.0, 0.03); }
-        case 4u: { return vec4<f32>(4.00, 0.0, 0.0, 0.045); }
+        case 4u, MAT_SNOW, MAT_ICE: { return vec4<f32>(4.00, 0.0, 0.0, 0.045); }
         case 5u: { return vec4<f32>(0.55, 0.0, 0.10, 0.05); }
         case 6u: { return vec4<f32>(0.45, 0.022, 0.0, 0.04); }
         case 7u: { return vec4<f32>(2.60, 0.0, 0.0, 0.04); }
@@ -191,6 +196,11 @@ fn material_params(id: u32) -> vec4<f32> {
         case MAT_GLAZED_CERAMIC: { return vec4<f32>(1.0, 0.0, 0.0, 0.04); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
+}
+
+// Layer of the plain look of a material.
+fn plain_layer(id: u32) -> u32 {
+    return select(id, MAT_PLAIN, id == MAT_SNOW || id == MAT_ICE);
 }
 
 struct SurfaceUv {

@@ -519,6 +519,7 @@ pub struct Renderer {
     watched: bool,
     can_time: bool,
     wetness: f32,
+    snow_cover: f32,
     fancy: Option<Advanced>,
     /// They take turns to read the last frame.
     fancy_groups: Option<[wgpu::BindGroup; 2]>,
@@ -1159,6 +1160,7 @@ impl Renderer {
             watched: false,
             can_time,
             wetness: 0.0,
+            snow_cover: 0.0,
             fancy: None,
             fancy_groups: None,
             sharp_sampler: (1, materials.sampler.clone()),
@@ -1586,6 +1588,14 @@ impl Renderer {
     /// How wet the ground is, from 0 to 1, with `Quality::wet_surfaces`.
     pub fn set_wetness(&mut self, wetness: f32) {
         self.wetness = wetness;
+    }
+
+    /// How much snow lies on what looks up among the rocks (`MAT_ROCK`), from 0 to 1, with `Quality::snow_ice`.
+    pub fn set_snow_cover(&mut self, cover: f32) {
+        self.snow_cover = cover.clamp(0.0, 1.0);
+        if cover > 0.0 {
+            self.materials.load(std::iter::once(crate::textures::SNOW_LAYER as usize));
+        }
     }
 
     /// Waits for the GPU to finish. To be called before the program ends.
@@ -2643,8 +2653,9 @@ impl Renderer {
             let flags = (q.uses_rough_ssr() as u32)
                 | (((q.world_gi && self.world_gi.is_active()) as u32) << 1)
                 | ((fft_ocean_active as u32) << 2)
-                | (((q.parallax && q.pom_self_shadow) as u32) << 3);
-            u.extra = [probe_count, smoke_count, flags, 0];
+                | (((q.parallax && q.pom_self_shadow) as u32) << 3)
+                | ((q.snow_ice as u32) << 4);
+            u.extra = [probe_count, smoke_count, flags, if q.snow_ice { self.snow_cover.to_bits() } else { 0 }];
             let has_row2 = probe_count > 0 || smoke_count > 0;
             let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
             if has_row2 || has_row1 || !self.ext_lights.is_empty() {
@@ -3431,6 +3442,11 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
         }
     }
     used[crate::textures::CUTICLE_LAYER as usize] = used[crate::types::MAT_FOLIAGE as usize];
+    // The ids of these two layers belong to materials without a texture.
+    let [snow, ice] = [crate::types::MAT_SNOW, crate::types::MAT_ICE].map(|m| used[m as usize]);
+    used[crate::textures::SNOW_LAYER as usize] = snow || ice;
+    used[crate::textures::ICE_LAYER as usize] = ice;
+    used[crate::types::MAT_PLAIN as usize] |= snow || ice;
     (0..256).filter(move |&m| used[m])
 }
 
@@ -4319,6 +4335,17 @@ fn configure_target(
 mod shader_tests {
     use crate::shaders;
     use crate::shaders::wgsl;
+
+    #[test]
+    fn shader_layers_of_snow_and_ice_match() {
+        use crate::textures::{ICE_LAYER, SNOW_LAYER};
+        use crate::types::{MAT_ICE, MAT_SNOW};
+        let (fs, common) = (include_str!("shaders/fs_photoreal.wgsl"), include_str!("shaders/common.wgsl"));
+        for (name, layer, id) in [("SNOW", SNOW_LAYER, MAT_SNOW), ("ICE", ICE_LAYER, MAT_ICE)] {
+            assert!(fs.contains(&format!("const {name}_LAYER: i32 = {layer};")));
+            assert!(common.contains(&format!("const MAT_{name}: u32 = {id}u;")));
+        }
+    }
 
     #[test]
     fn shader_shadow_map_size_matches() {

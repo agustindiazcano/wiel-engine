@@ -109,6 +109,12 @@ pub const MAT_GLAZED_CERAMIC: u8 = 23;
 /// trait `water`, so it is blended over everything opaque. Its color tints what is behind, and
 /// both sides are drawn if the mesh has both.
 pub const MAT_GLASS: u8 = 24;
+/// Snow shaped by the wind. Without `Quality::snow_ice` it is `MAT_PLAIN`.
+pub const MAT_SNOW: u8 = 25;
+/// Clear ice with cracks and bubbles inside. Where its color is as light as snow and it looks up,
+/// snow covers it, so a mesh can go from one to the other without a border. Without
+/// `Quality::snow_ice` it is `MAT_PLAIN`.
+pub const MAT_ICE: u8 = 26;
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;

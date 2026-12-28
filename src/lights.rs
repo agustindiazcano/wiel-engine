@@ -74,7 +74,7 @@ pub struct LocalLightsUniform {
     pub tiles: [u32; 4],
     /// `[froxel_d, has_tiles, has_area, has_spot]`
     pub grid: [u32; 4],
-    /// `[env_probe_count, smoke_shadow_count, feature_flags, 0]`
+    /// `[env_probe_count, smoke_shadow_count, feature_flags, bits of the snow cover]`
     pub extra: [u32; 4],
 }
 
