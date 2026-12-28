@@ -154,6 +154,12 @@ fn parallax_self_shadow(uv: vec2<f32>, light_shift: vec2<f32>, layer: i32, lod: 
 // Texture layer of the leaves: must match CUTICLE_LAYER in textures.rs.
 const CUTICLE_LAYER: u32 = 19u;
 
+// Must match SNOW_LAYER and ICE_LAYER in textures.rs.
+const SNOW_LAYER: i32 = 20;
+const ICE_LAYER: i32 = 21;
+// For `shade`: x = how much of the pixel is snow, y = its glints.
+var<private> snow_lit: vec2<f32> = vec2<f32>(0.0);
+
 const SPOT_RANGE: f32 = 30.0;
 const MUZZLE_RANGE: f32 = 16.0;
 
@@ -374,6 +380,14 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
 
     var color = eval_ggx_light(n, v, l, scene.sun_color.rgb * (3.0 * shadow), albedo, roughness, f0 * multi_scatter, n_dot_v);
 
+    if (FX && snow_lit.x > 0.0) {
+        // Light travels inside the snow: it goes past the edge of the shade of each ripple, and what
+        // comes out from deeper is bluer.
+        let past = max((dot(n, l) + 0.4) / 1.4, 0.0) - n_dot_l;
+        color += albedo * scene.sun_color.rgb * vec3<f32>(0.42, 0.62, 0.85) * (past * shadow * snow_lit.x * (3.0 / PI));
+        color += scene.sun_color.rgb * (snow_lit.y * shadow);
+    }
+
     // Direct thin-leaf transmission. A single bilinear visibility query is
     // needed only on the back-lit side, where direct GGX skipped PCF.
     // Beer-Lambert relative optical path; normal-incidence RGB coefficients
@@ -417,6 +431,8 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         // Sunlight that the ground throws back at whatever looks down on it.
         let ground = scene.ground_color.rgb / max(max(scene.ground_color.r, max(scene.ground_color.g, scene.ground_color.b)), 0.05);
         irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y) * eff_sky);
+        // The snow in the sun lights the one in the shade.
+        irrad += scene.sun_color.rgb * vec3<f32>(0.70, 0.85, 1.0) * (max(l.y, 0.0) * 0.12 * (1.0 - shadow) * snow_lit.x * eff_sky);
         if (!FAR && local_lights.extra.x > 0u) {
             let p_diff = eval_local_probes(in.world_pos.xyz, n, 0.95);
             irrad = mix(irrad, irrad * 0.55 + p_diff.rgb * 0.45, p_diff.a * 0.65);
@@ -493,63 +509,172 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
     return vec4<f32>(view_filter(final_col), 1.0);
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Derivatives need uniform control flow: take them before the emissive return.
-    let dpx = dpdx(in.obj_pos.xyz);
-    let dpy = dpdy(in.obj_pos.xyz);
-    let world_pos = in.world_pos.xyz;
-    let dp1 = dpdx(world_pos);
-    let dp2 = dpdy(world_pos);
-    let dndx = dpdx(in.world_normal.xyz);
-    let dndy = dpdy(in.world_normal.xyz);
-    let fx = in.world_pos.w;
+// ---------------------------------------------------------------- snow and ice
+const SNOW_COLOR: vec3<f32> = vec3<f32>(0.60, 0.65, 0.72);
 
-    let to_cam = scene.camera_pos.xyz - world_pos;
-    let dist = length(to_cam);
-    let v = to_cam / max(dist, 1e-4);
-    let fog_t = in.world_normal.w;
-    let fog_col = glare_fog(v);
+fn cold_on() -> bool {
+    return FX && (local_lights.extra.z & 16u) != 0u;
+}
 
-    if (in.mat_id == MAT_ROOM) {
-        let n = normalize(in.world_normal.xyz);
-        let room = room_light(in, n, v, dist);
-        let on = in.mat_params.y;
-        let pane = in.tint.rgb * mix(scene.sky_color.rgb * scene.sun_dir.w, vec3<f32>(GLOW_STRENGTH * 2.2), on);
-        let r = reflect(-v, n);
-        let sun = pow(max(dot(r, scene.sun_dir.xyz), 0.0), 600.0) * 6.0;
-        let sky = mirrored(world_pos, r, 0.06, in.clip_pos.xy) * (room.mirror * min(scene.sun_dir.w * 1.8, 1.0)) + scene.sun_color.rgb * sun;
-        let spill = eval_point_lights(world_pos, n) * 0.12;
-        let col = mix(room.color * mix(1.0, 1.5, on), pane, room.flat_pane) + sky + spill;
-        let haze = air(world_pos, v, fog_t, fog_col);
-        return vec4<f32>(view_filter(mix(col, haze.rgb, haze.a)), 1.0);
+// How much of a rock is under the snow that settles on what looks up. `height` is its relief.
+fn snow_cap(in: VertexOutput, n: vec3<f32>, height: f32) -> f32 {
+    if (!FX || in.mat_id != MAT_ROCK || local_lights.extra.w == 0u) {
+        return 0.0;
+    }
+    return smoothstep(0.52, 0.70, n.y + (0.5 - height) * 0.45) * bitcast<f32>(local_lights.extra.w);
+}
+
+// Crystals that face the sun. The cells grow with the pixel (`foot` = log2 of its meters), so that
+// each one always covers some pixels and does not flicker.
+fn snow_glints(p: vec2<f32>, foot: f32, v: vec3<f32>) -> f32 {
+    let level = max(foot, -9.5) + 2.0;
+    let turn = dot(v, vec3<f32>(7.9, 4.7, 7.1));
+    var sum = 0.0;
+    for (var k = 0; k < 2; k = k + 1) {
+        let l = floor(level) + f32(k);
+        let q = p * exp2(-l) + l * 17.0;
+        let cell = floor(q);
+        let h = air_hash(cell);
+        let at = vec2<f32>(h, fract(h * 57.31)) * 0.5 + 0.25;
+        let spot = 1.0 - smoothstep(0.05, 0.25, length(q - cell - at));
+        let share = select(1.0 - fract(level), fract(level), k == 1);
+        sum += spot * share * smoothstep(0.93, 1.0, fract(h * 131.7 + turn));
+    }
+    return sum;
+}
+
+struct Cold {
+    color: vec3<f32>,
+    rough: f32,
+    n: vec3<f32>,
+    ao: f32,
+    lit: vec2<f32>,
+};
+
+// Snow and ice. The relief of the snow is one texture at three sizes. Each size melts into its
+// average as the pixel grows, and then it is not read. The pixel already counts the zoom of a scope.
+fn cold_surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, geo_n: vec3<f32>, v: vec3<f32>) -> Cold {
+    // In meters.
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, 1.0);
+    let p = suv.uv + 0.9 * sin(suv.uv.yx * 0.21 + vec2<f32>(0.0, 1.7));
+    let foot = 0.25 * log2(max(dot(suv.ddx_uv, suv.ddx_uv) * dot(suv.ddy_uv, suv.ddy_uv), 1e-24));
+    let lod = foot + LOG2_TEX_SIZE + scene.fx[9].y + scene.fx[5].x;
+
+    let dp2perp = cross(dp2, geo_n);
+    let dp1perp = cross(geo_n, dp1);
+    let t_raw = dp2perp * suv.ddx_uv.x + dp1perp * suv.ddy_uv.x;
+    let b_raw = dp2perp * suv.ddx_uv.y + dp1perp * suv.ddy_uv.y;
+    let inv = inverseSqrt(max(max(dot(t_raw, t_raw), dot(b_raw, b_raw)), 1e-20));
+    let t_vec = t_raw * inv;
+    let b_vec = b_raw * inv;
+
+    // Dunes of 37 m, tongues of 5.9 m and ripples of 1.3 m.
+    let dunes = textureSampleLevel(mat_normal_height, mat_sampler, p.yx * 0.027 + 0.31, SNOW_LAYER, max(lod - 5.21, 0.0));
+    var slope = (dunes.gr * 2.0 - 1.0) * 0.30;
+    var height = dunes.a;
+    var ao = 1.0;
+    let mid = 1.0 - smoothstep(4.0, 6.0, lod - 2.56);
+    if (mid > 0.0) {
+        let s = textureSampleLevel(mat_normal_height, mat_sampler, p * 0.17, SNOW_LAYER, max(lod - 2.56, 0.0));
+        slope += (s.rg * 2.0 - 1.0) * (0.55 * mid);
+        height += (s.a - 0.5) * 0.8 * mid;
+        ao = mix(1.0, s.b, mid);
+    }
+    let small = 1.0 - smoothstep(2.5, 4.5, lod - 0.38);
+    if (!FAR && small > 0.0) {
+        let s = textureSampleLevel(mat_normal_height, mat_sampler, p * vec2<f32>(0.77, 0.79) + 0.17, SNOW_LAYER, max(lod - 0.38, 0.0));
+        slope += (s.rg * 2.0 - 1.0) * (0.35 * small);
+        ao = ao * mix(1.0, s.b, 0.6 * small);
     }
 
-    // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
-    if (fx > 0.5) {
-        let emissive = in.tint.rgb * (fx * 2.2);
-        return vec4<f32>(view_filter(mix(emissive, fog_col, fog_t * 0.25)), 1.0);
+    var cover = 1.0;
+    if (in.mat_id == MAT_ICE) {
+        // The color of the mesh says where the ice is bare.
+        cover = clamp((in.tint.r - 0.19) / 0.15, 0.0, 1.0);
+        cover = smoothstep(0.30, 0.70, cover + (height - 0.5) * 3.0 * cover * (1.0 - cover)) * smoothstep(0.35, 0.65, geo_n.y);
     }
 
-    if (in.mat_id == MAT_SEABED) {
-        let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-        return vec4<f32>(view_filter(seabed_color(world_pos, shadow)), 1.0);
+    var c: Cold;
+    c.color = in.tint.rgb * 0.85 * mix(vec3<f32>(0.80, 0.90, 1.0), vec3<f32>(1.0), ao) * (0.92 + 0.16 * height);
+    // The crust that the wind has polished shines a little.
+    c.rough = mix(0.86, 0.55, smoothstep(0.55, 0.80, height));
+    c.ao = ao;
+    if (cover < 1.0) {
+        let q = p * 0.31;
+        let ice_lod = max(lod - 1.69, 0.0);
+        var top = textureSampleLevel(mat_albedo_rough, mat_sampler, q, ICE_LAYER, ice_lod).rgb;
+        // From afar the cracks would show how the texture repeats: they melt into their average.
+        top = mix(top, vec3<f32>(0.13, 0.02, 0.45), 0.85 * smoothstep(1.8, 4.2, ice_lod));
+        var body = in.tint.rgb * (0.42 + 0.40 * dunes.a);
+        if (!FAR) {
+            // What is inside moves with the eye, by how deep it is and how the ice bends the view.
+            let bent = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / 1.31;
+            let ray = bent / sqrt(max(1.0 - dot(bent, bent), 0.1));
+            let near = textureSampleLevel(mat_albedo_rough, mat_sampler, (p - ray * 0.12) * 0.31 + 0.37, ICE_LAYER, ice_lod).rgb;
+            let deep = textureSampleLevel(mat_albedo_rough, mat_sampler, (p.yx - ray.yx * 0.55) * 0.19 + 0.71, ICE_LAYER, max(lod - 2.40, 0.0)).rgb;
+            let inside = clamp(near.r * 0.38 + near.g * 0.42 + deep.r * 0.26 + deep.g * 0.16, 0.0, 1.0);
+            body = mix(body * (0.75 + 0.5 * deep.b), vec3<f32>(0.42, 0.62, 0.70), inside);
+        } else {
+            body = mix(body, vec3<f32>(0.42, 0.62, 0.70), 0.12);
+        }
+        let frost = top.b * 0.50 * smoothstep(0.30, 0.70, dunes.a);
+        body = mix(body, vec3<f32>(0.40, 0.56, 0.68), frost);
+        body = mix(body, vec3<f32>(0.66, 0.74, 0.79), top.r * 0.65);
+        c.color = mix(body, c.color, cover);
+        c.rough = mix(clamp(0.12 + 0.75 * frost + 0.45 * top.r, 0.0, 0.7), c.rough, cover);
+        c.ao = mix(1.0, ao, cover);
+        slope = slope * mix(0.10, 1.0, cover);
     }
+    c.n = normalize(geo_n + t_vec * slope.x + b_vec * slope.y);
+    c.lit = vec2<f32>(cover, 0.0);
+    let seen = 1.0 - smoothstep(-7.0, -4.5, foot);
+    if (!FAR && cover > 0.0 && seen > 0.0) {
+        c.lit.y = snow_glints(p, foot, v) * seen * cover * 2.5;
+    }
+    return c;
+}
 
-    let nominal_n = normalize(in.world_normal.xyz);
-    // Both windings of a leaf share one shading normal, which is not that of the triangle. The
-    // plane of the triangle says which side of the leaf the camera sees.
-    let plane = cross(dp1, dp2);
-    let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
-    let geo_n = select(nominal_n, -nominal_n, underside);
+// What `shade` needs to know. `fs_main` calls it once, whatever the material is: the driver copies its
+// body into each call, and the first start would take much longer.
+struct Surface {
+    color: vec3<f32>,
+    ar: vec4<f32>,
+    ao: f32,
+    n: vec3<f32>,
+    mp: vec4<f32>,
+};
+
+// `s` under the snow. It fills the joints, so little is left of the relief below.
+fn settle(s: Surface, geo_n: vec3<f32>, cap: f32) -> Surface {
+    if (cap <= 0.0) {
+        return s;
+    }
+    snow_lit = vec2<f32>(cap, 0.0);
+    return Surface(
+        mix(s.color * s.ar.rgb * 2.0, SNOW_COLOR, cap),
+        vec4<f32>(0.5, 0.5, 0.5, mix(s.ar.a, 0.8, cap)),
+        mix(s.ao, 1.0, cap * 0.8),
+        normalize(mix(s.n, geo_n, cap * 0.75)),
+        s.mp,
+    );
+}
+
+fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, dndx: vec3<f32>, dndy: vec3<f32>, geo_n: vec3<f32>, v: vec3<f32>, dist: f32) -> Surface {
     let mp = in.mat_params;
+    let world_pos = in.world_pos.xyz;
     // Plain opaque porcelain glaze: zero metallicity, no microtexture, bounded smooth dielectric lobe.
     if (in.mat_id == MAT_GLAZED_CERAMIC) {
         let r = select(0.20, specular_aa_roughness(0.20, dndx, dndy), FX);
-        return shade(in, vec4<f32>(0.5, 0.5, 0.5, r), 1.0, geo_n, geo_n, mp, v, fog_col);
+        return Surface(in.tint.rgb, vec4<f32>(0.5, 0.5, 0.5, r), 1.0, geo_n, mp);
+    }
+    if (cold_on() && (in.mat_id == MAT_SNOW || in.mat_id == MAT_ICE)) {
+        let c = cold_surface(in, dpx, dpy, dp1, dp2, geo_n, v);
+        snow_lit = c.lit;
+        // F0 of ice, n = 1.31.
+        return Surface(c.color, vec4<f32>(0.5, 0.5, 0.5, specular_aa_roughness(c.rough, dndx, dndy)), c.ao, c.n, vec4<f32>(mp.xyz, 0.02));
     }
     var suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let layer = i32(select(in.mat_id, CUTICLE_LAYER, in.mat_id == MAT_FOLIAGE));
+    let layer = i32(select(plain_layer(in.mat_id), CUTICLE_LAYER, in.mat_id == MAT_FOLIAGE));
     // A second, much larger copy of the texture hides that the ground repeats.
     var large = vec3<f32>(1.0);
     if (FX) {
@@ -563,7 +688,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (FAR) {
         var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(world_pos) * mp.x, layer, suv.lod);
         ar = vec4<f32>(ar.rgb * large, ar.a);
-        return shade(in, ar, 0.92, geo_n, geo_n, mp, v, fog_col);
+        return settle(Surface(in.tint.rgb, ar, 0.92, geo_n, mp), geo_n, snow_cap(in, geo_n, 0.5));
     }
 
     // Christian Schuler cotangent frame from screen-space derivatives.
@@ -651,7 +776,62 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
 
-    return shade(in, ar, nh.b * pom_shadow, geo_n, n, mp, v, fog_col);
+    return settle(Surface(in.tint.rgb, ar, nh.b * pom_shadow, n, mp), geo_n, snow_cap(in, n, nh.a));
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Derivatives need uniform control flow: take them before the emissive return.
+    let dpx = dpdx(in.obj_pos.xyz);
+    let dpy = dpdy(in.obj_pos.xyz);
+    let world_pos = in.world_pos.xyz;
+    let dp1 = dpdx(world_pos);
+    let dp2 = dpdy(world_pos);
+    let dndx = dpdx(in.world_normal.xyz);
+    let dndy = dpdy(in.world_normal.xyz);
+    let fx = in.world_pos.w;
+
+    let to_cam = scene.camera_pos.xyz - world_pos;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let fog_t = in.world_normal.w;
+    let fog_col = glare_fog(v);
+
+    if (in.mat_id == MAT_ROOM) {
+        let n = normalize(in.world_normal.xyz);
+        let room = room_light(in, n, v, dist);
+        let on = in.mat_params.y;
+        let pane = in.tint.rgb * mix(scene.sky_color.rgb * scene.sun_dir.w, vec3<f32>(GLOW_STRENGTH * 2.2), on);
+        let r = reflect(-v, n);
+        let sun = pow(max(dot(r, scene.sun_dir.xyz), 0.0), 600.0) * 6.0;
+        let sky = mirrored(world_pos, r, 0.06, in.clip_pos.xy) * (room.mirror * min(scene.sun_dir.w * 1.8, 1.0)) + scene.sun_color.rgb * sun;
+        let spill = eval_point_lights(world_pos, n) * 0.12;
+        let col = mix(room.color * mix(1.0, 1.5, on), pane, room.flat_pane) + sky + spill;
+        let haze = air(world_pos, v, fog_t, fog_col);
+        return vec4<f32>(view_filter(mix(col, haze.rgb, haze.a)), 1.0);
+    }
+
+    // Emissive HDR fast-path (tracers, muzzle flashes, sparks trigger bloom)
+    if (fx > 0.5) {
+        let emissive = in.tint.rgb * (fx * 2.2);
+        return vec4<f32>(view_filter(mix(emissive, fog_col, fog_t * 0.25)), 1.0);
+    }
+
+    if (in.mat_id == MAT_SEABED) {
+        let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
+        return vec4<f32>(view_filter(seabed_color(world_pos, shadow)), 1.0);
+    }
+
+    let nominal_n = normalize(in.world_normal.xyz);
+    // Both windings of a leaf share one shading normal, which is not that of the triangle. The
+    // plane of the triangle says which side of the leaf the camera sees.
+    let plane = cross(dp1, dp2);
+    let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
+    let geo_n = select(nominal_n, -nominal_n, underside);
+    let s = surface(in, dpx, dpy, dp1, dp2, dndx, dndy, geo_n, v, dist);
+    var lit = in;
+    lit.tint = vec4<f32>(s.color, in.tint.w);
+    return shade(lit, s.ar, s.ao, geo_n, s.n, s.mp, v, fog_col);
 }
 
 // Water and glass, blended over the finished opaque scene.

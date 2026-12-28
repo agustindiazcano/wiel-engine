@@ -46,7 +46,7 @@ src/                         # Librería `wiel_engine`
 ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
 ├── bc7.rs              # BC7 compressor of the material textures (modes 4, 5 and 6) and its decoder
-├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
+├── textures.rs          # Materiales PBR procedurales 512x512 (capa del array == id de material, salvo hojas, nieve y hielo)
 ├── characters.rs        # Personajes texturados con skinning (.chr/.tex, BC1/BC3, 3 LODs)
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
 ├── quality.rs           # `Quality`: ajustes del renderer avanzado, presets y resolución dinámica
@@ -90,6 +90,8 @@ docs/                        # Plan de optimización y arquitectura de rendimien
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por cuadro.
 - `MAT_ROOM` es un vidrio con un cuarto detrás, sin geometría (mapeo de interiores): lo pide un vértice `MAT_PLAIN` o `MAT_GLOW` con un número de parte negativo, `Vertex::room_part`, que ubica la esquina del cuarto. Con `MAT_GLOW` el cuarto está encendido. Entre 70 y 130 m vuelve a ser un vidrio liso.
+- `MAT_SNOW` y `MAT_ICE` solo tienen relieve, destellos y profundidad con `Quality::snow_ice`; sin eso se ven como `MAT_PLAIN`. En `MAT_ICE` el color del vértice dice dónde hay nieve encima (claro) y dónde hielo a la vista (oscuro). `Renderer::set_snow_cover` pone nieve sobre `MAT_ROCK`.
+- `fs_photoreal.wgsl` llama a `shade` una sola vez: cada llamada de más alarga mucho la primera compilación del driver.
 - `MAT_WATER` es la superficie del agua: se mezcla al final, sobre todo lo opaco. Con `SceneLook::clear_water`, `submerge` tiñe lo que está bajo y = 0 según los metros de agua que lo tapan.
 - Una malla recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambia el mundo estático, llamar a `invalidate_static_shadows`.

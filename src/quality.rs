@@ -174,6 +174,8 @@ pub struct Quality {
     pub decals: bool,
     /// Explosions and fires simulated beforehand instead of soft puffs.
     pub smoke_sheets: bool,
+    /// Relief, glints and light inside the snow, and depth in the ice (`MAT_SNOW`, `MAT_ICE`).
+    pub snow_ice: bool,
     /// Compute GPU particles with screen-space depth collisions and curl turbulence.
     pub gpu_particles: bool,
     /// 1 to 16.
@@ -253,6 +255,7 @@ impl Default for Quality {
             impostors: false,
             decals: false,
             smoke_sheets: false,
+            snow_ice: false,
             gpu_particles: false,
             anisotropy: 1,
             surface_detail: false,
@@ -321,6 +324,7 @@ impl Quality {
             impostors: false,
             decals: false,
             smoke_sheets: false,
+            snow_ice: false,
             gpu_particles: false,
             anisotropy: 8,
             surface_detail: true,
@@ -380,6 +384,7 @@ impl Quality {
             saturation: 1.08,
             vignette: 0.8,
             smoke_sheets: true,
+            snow_ice: true,
             ..Self::default()
         }
     }

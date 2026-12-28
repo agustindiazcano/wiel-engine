@@ -5,10 +5,13 @@ use crate::bc7;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT + 1;
+pub const LAYER_COUNT: usize = MAT_COUNT + 3;
 /// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
 /// Keep in sync with `fs_photoreal.wgsl`.
 pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
+/// `MAT_SNOW` and `MAT_ICE` with `Quality::snow_ice`. Their ids are not those of their layers.
+pub const SNOW_LAYER: u8 = CUTICLE_LAYER + 1;
+pub const ICE_LAYER: u8 = SNOW_LAYER + 1;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 /// Layers are independent, so they are synthesized in parallel (one thread per core).
@@ -549,6 +552,8 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_MOLDED => (molded, 0.22),
         MAT_ANODIZED => (anodized, 0.10),
         MAT_RIPPLE => (ripple, 3.2),
+        SNOW_LAYER => (snow, 5.0),
+        ICE_LAYER => (ice, 1.2),
         _ => (chitin, 3.0),
     }
 }
@@ -1284,6 +1289,37 @@ fn chitin(u: f32, v: f32) -> Texel {
     let h = plate * 0.50 + stri * 0.20 * plate + slime * 0.12;
     let tone = lerp(0.50, 1.18, h) * lerp(0.90, 1.10, id);
     Texel { h, rgb: [tone, tone * 1.01, tone * 1.04], rough: 0.20 + slime * 0.16 + (1.0 - plate) * 0.18 }
+}
+
+/// Snow that the wind has cut: long tongues along U with a steep side, and grain. Only its relief is
+/// read, at several sizes at once.
+fn snow(u: f32, v: f32) -> Texel {
+    let warp = tile_fbm(u, v, 4, 3, 811) - 0.5;
+    let long = tile_fbm(u, wrap01(v * 3.0 + warp * 0.55), 4, 4, 821);
+    // Crusts one over the other, each with its edge.
+    let steps = long * 6.0;
+    let crust = (steps.floor() + smoothstep(0.45, 1.0, steps.fract())) / 6.0;
+    let drift = tile_fbm(wrap01(u + warp * 0.2), v, 4, 3, 823);
+    let grain = tile_fbm(u, v, 64, 3, 827);
+    let h = 0.5 + (lerp(long, crust, 0.55) - 0.5) * 0.85 + (drift - 0.5) * 0.45 + (grain - 0.5) * 0.10;
+    Texel { h, rgb: [1.0; 3], rough: 0.85 }
+}
+
+/// What there is inside the ice, one thing per channel: cracks, bubbles and frost.
+fn ice(u: f32, v: f32) -> Texel {
+    let bend = |seed: u32| (tile_fbm(u, v, 8, 4, seed) - 0.5) * 0.16;
+    let (wu, wv) = (wrap01(u + bend(839)), wrap01(v + bend(853)));
+    let (a1, a2, _) = worley(wu, wv, 4, 857);
+    let (b1, b2, _) = worley(wu, wv, 11, 859);
+    let whole = 1.0 - smoothstep(0.006, 0.045, a2 - a1);
+    // The small ones only in some places.
+    let small = (1.0 - smoothstep(0.01, 0.07, b2 - b1)) * smoothstep(0.48, 0.62, tile_fbm(u, v, 4, 3, 863));
+    let haze = (1.0 - smoothstep(0.0, 0.30, a2 - a1)) * 0.16;
+    let (d, _, id) = worley(u, v, 40, 877);
+    let bubble = (1.0 - smoothstep(0.10, 0.12 + 0.26 * id, d)) * smoothstep(0.50, 0.66, tile_fbm(u, v, 4, 3, 881));
+    let frost = smoothstep(0.42, 0.72, tile_fbm(u, v, 4, 6, 883));
+    let rgb = [whole.max(small * 0.6).max(haze) * 2.0, bubble * 2.0, frost * 2.0];
+    Texel { h: 0.5 + (tile_fbm(u, v, 8, 3, 887) - 0.5) * 0.5, rgb, rough: 0.1 }
 }
 
 #[cfg(test)]

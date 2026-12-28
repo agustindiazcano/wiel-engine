@@ -157,7 +157,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return shade(in, vec4<f32>(0.5, 0.5, 0.5, 0.20), mp);
     }
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(in.mat_id), round(suv.lod));
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
     return shade(in, ar, mp);
 }
 

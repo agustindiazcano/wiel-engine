@@ -2,6 +2,12 @@
 
 > **Last updated**: 2026-12-28
 
+## Snow and ice (`v0.1.19`, branch `feat/snow-ice`)
+- `MAT_SNOW` (25) and `MAT_ICE` (26), with two texture layers made by code (`SNOW_LAYER`, `ICE_LAYER`), and `Quality::snow_ice`, on from `low()` up. TOASTER and the plain PHOTOREAL draw both as `MAT_PLAIN`.
+- `cold_surface` in `fs_photoreal.wgsl`: one relief texture read at 37, 5.9 and 1.3 m, each skipped once the pixel is too large for it; light past the edge of the shade, glints whose cells grow with the pixel, and ice read at the surface and at two depths. `Renderer::set_snow_cover` puts snow on `MAT_ROCK`.
+- `shade` is now called once in `fs_main`. The first compilation by the driver of the UHD 620 went from 39 to 31 s (it was 60 s with more calls).
+- The measurements are in `LASTCONTEXT.md` of `wiel-rts`.
+
 ## Smoke sheets (`v0.1.18`, branch `feat/smoke-sheets`)
 - `src/smoke.rs` and `src/shaders/smoke.wgsl`: explosions and fires simulated beforehand, one quad per plume, lit from six sides, with motion between frames. `Renderer::set_smoke_sheet`, `draws_plumes` and `submit_plume`; `Quality::smoke_sheets`, on from `low()` up. Plumes are sorted among the soft sprites.
 - Without BC7 the pictures are opened on the CPU at half the size.
