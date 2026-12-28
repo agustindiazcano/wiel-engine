@@ -2,6 +2,10 @@
 
 > **Last updated**: 2026-12-28
 
+## Longer smoke sheets (`v0.1.20`, branch `feat/smoke-kinds`)
+- `SmokeSheet` reads `WSM2`: the header also says the rows of 8 frames, up to 16 (128 frames), so a sheet can hold several kinds of explosion. `WSM1` is no longer read. `SMOKE_ROWS` tells the shader how tall the sheet is.
+- Without BC7 the pictures are decoded square by square; that path has not been run with a tall sheet.
+
 ## Snow and ice (`v0.1.19`, branch `feat/snow-ice`)
 - `MAT_SNOW` (25) and `MAT_ICE` (26), with two texture layers made by code (`SNOW_LAYER`, `ICE_LAYER`), and `Quality::snow_ice`, on from `low()` up. TOASTER and the plain PHOTOREAL draw both as `MAT_PLAIN`.
 - `cold_surface` in `fs_photoreal.wgsl`: one relief texture read at 37, 5.9 and 1.3 m, each skipped once the pixel is too large for it; light past the edge of the shade, glints whose cells grow with the pixel, and ice read at the surface and at two depths. `Renderer::set_snow_cover` puts snow on `MAT_ROCK`.
