@@ -14,7 +14,12 @@ use crate::post::{self, Post};
 use crate::quality::{Governor, Quality};
 use winit::window::Window;
 
+use crate::decals::{Decal, DecalRenderer};
 use crate::geometry::{GeometryArena, GpuMesh};
+use crate::gi::{EnvProbe, GiOccluder, GiView, WorldGi, MAX_ENV_PROBES, MAX_GI_OCCLUDERS};
+use crate::impostors::ImpostorBank;
+use crate::ocean::{OceanConfig, OceanFft};
+use crate::particles::{GpuParticles, ParticleBurst};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
@@ -92,6 +97,7 @@ struct Advanced {
     depth: DepthPipelines,
     velocity: VelocityPipelines,
     sky_image: wgpu::RenderPipeline,
+    water_fft: wgpu::RenderPipeline,
 }
 
 /// Depth of the whole scene, before it is shaded.
@@ -618,6 +624,19 @@ pub struct Renderer {
     spot_lights: Vec<SpotLight>,
     spot_light_dist2: Vec<f32>,
     froxel_view: Option<FroxelView>,
+    // World-space SDF GI + spatial-hash radiance cache & staggered local environment probes.
+    world_gi: WorldGi,
+    gi_occluders: Vec<GiOccluder>,
+    gi_occluder_dist2: Vec<f32>,
+    gi_view: Option<GiView>,
+    env_probes: Vec<EnvProbe>,
+    env_probe_dist2: Vec<f32>,
+    // 3-cascade GPU JONSWAP/TMA FFT ocean simulation.
+    ocean: OceanFft,
+    // RAM-cached octahedral impostors, projected decals, and depth-colliding GPU particles.
+    impostors: ImpostorBank,
+    decals: DecalRenderer,
+    gpu_particles: GpuParticles,
 }
 
 struct FarShadow {
@@ -913,6 +932,11 @@ impl Renderer {
         });
         let post = Post::new(&device, &queue, hdr_format);
         let local_lights = LocalLights::new(&device, &queue, can_compute);
+        let world_gi = WorldGi::new(&device, can_compute);
+        let ocean = OceanFft::new(&device, can_compute);
+        let impostors = ImpostorBank::new(meshes.len());
+        let decals = DecalRenderer::new(&device);
+        let gpu_particles = GpuParticles::new(can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
             shadow: &shadow_view,
@@ -1213,6 +1237,16 @@ impl Renderer {
             spot_lights: Vec::with_capacity(MAX_SPOT_LIGHTS),
             spot_light_dist2: Vec::with_capacity(MAX_SPOT_LIGHTS),
             froxel_view: None,
+            world_gi,
+            gi_occluders: Vec::with_capacity(MAX_GI_OCCLUDERS),
+            gi_occluder_dist2: Vec::with_capacity(MAX_GI_OCCLUDERS),
+            gi_view: None,
+            env_probes: Vec::with_capacity(MAX_ENV_PROBES),
+            env_probe_dist2: Vec::with_capacity(MAX_ENV_PROBES),
+            ocean,
+            impostors,
+            decals,
+            gpu_particles,
         }
     }
 
@@ -1226,6 +1260,7 @@ impl Renderer {
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
         self.static_casters.resize_with(meshes.len(), Vec::new);
         self.far_casters.resize_with(meshes.len(), Vec::new);
+        self.impostors.resize_meshes(meshes.len());
         self.invalidate_static_shadows();
     }
 
@@ -1269,6 +1304,9 @@ impl Renderer {
         self.far_shadow_key = None;
         self.post.release();
         self.local_lights.release();
+        self.world_gi.release();
+        self.ocean.release();
+        self.gpu_particles.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
         if !self.gpu_culling {
@@ -1462,6 +1500,13 @@ impl Renderer {
         self.spot_light_dist2.clear();
         self.capsule_len = 0;
         self.heat_sources.clear();
+        self.gi_occluders.clear();
+        self.gi_occluder_dist2.clear();
+        self.env_probes.clear();
+        self.env_probe_dist2.clear();
+        self.impostors.clear_frame();
+        self.decals.clear();
+        self.gpu_particles.clear_frame();
     }
 
     /// Settings of PHOTOREAL from the next frame on. The first time that the advanced renderer is
@@ -1505,7 +1550,7 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes() + self.local_lights.bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes() + self.ocean.bytes() + self.impostors.bytes() + self.decals.bytes() + self.gpu_particles.bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size()
                 + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1522,6 +1567,11 @@ impl Renderer {
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
         self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
+    }
+
+    /// Configures the JONSWAP / TMA FFT ocean parameters (`None` restores default open-sea swells).
+    pub fn set_ocean_config(&mut self, config: Option<OceanConfig>) {
+        self.ocean.set_config(config.unwrap_or_default());
     }
 
     /// Whether the frame that began uses the advanced renderer.
@@ -1622,6 +1672,13 @@ impl Renderer {
                 let m = shaders::module(&self.device, "velocity_creature", r.velocity_module(dir));
                 create_velocity_pipeline(&self.device, &self.scene_layout, &m, &[Vertex::desc(), CreatureInstance::desc(), CreatureInstance::prev_desc()])
             }).collect();
+            let water_fft_mod = shaders::module(&self.device, "water_fft_shader", wgsl!(in dir; "common.wgsl", "fs_photoreal.wgsl", "water_fft.wgsl"));
+            let water_fft_layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("water_fft_layout"),
+                bind_group_layouts: &[&self.scene_bgl, &self.ocean.render_bgl],
+                push_constant_ranges: &[],
+            });
+            let water_fft = create_water_fft_pipeline(&self.device, &water_fft_layout, &water_fft_mod, self.hdr_format);
             self.fancy = Some(Advanced {
                 near: build(Shading::Near),
                 far: build(Shading::Far),
@@ -1634,6 +1691,7 @@ impl Renderer {
                     creatures: vel_creatures,
                 },
                 sky_image: create_sky_image_pipeline(&self.device, &self.scene_layout, &sky, self.hdr_format),
+                water_fft,
             });
             if let Some(c) = &mut self.characters {
                 c.build_advanced(&self.device, dir, &self.scene_bgl, DEPTH_FORMAT, self.hdr_format);
@@ -1657,10 +1715,25 @@ impl Renderer {
             self.far_shadow_key = None;
             changed = true;
         }
+        let [_, half_depth_view, hist0, hist1, _] = self.post.scene_inputs();
+        let alloc = self.post.allocated();
+        let half_dims = (alloc.0.div_ceil(2), alloc.1.div_ceil(2));
+        let wgi_changed = self.world_gi.prepare(&self.device, dir, q.world_gi && q.reads_screen(), half_dims, half_depth_view, [hist0, hist1]);
+        if changed || wgi_changed {
+            self.post.set_world_gi(&self.device, self.world_gi.view());
+        }
         let half_depth_view = self.post.scene_inputs()[1];
         if self.local_lights.prepare(&self.device, &self.queue, dir, self.post.drawn, q.area_lights, q.volumetric_fog, half_depth_view, &self.shadow_view) {
             changed = true;
         }
+        self.ocean.prepare(&self.device, &self.queue, dir, q.fft_ocean);
+        if q.impostors {
+            self.impostors.prepare(&self.device, &self.queue, &self.scene_bgl, self.hdr_format, dir);
+        }
+        if q.decals {
+            self.decals.prepare(&self.device, &self.scene_layout, self.hdr_format, dir);
+        }
+        self.gpu_particles.prepare(&self.device, &self.scene_bgl, self.hdr_format, dir, q.gpu_particles, half_depth_view);
         if changed || self.fancy_groups.is_none() {
             let [light, depth, a, b, gi] = self.post.scene_inputs();
             // The image that is being written is the other one.
@@ -1749,6 +1822,24 @@ impl Renderer {
         } else {
             None
         };
+        self.gi_view = if self.world_gi.is_active() && q.world_gi {
+            let alloc = self.post.allocated();
+            Some(GiView {
+                eye,
+                view_proj,
+                prev_view_proj: prev,
+                sun_dir: sun.sun_dir,
+                sun_color: sun.sun_color,
+                sky_color: sun.sky_color,
+                ground_floor: GROUND_FLOOR,
+                half_dims: (alloc.0.div_ceil(2), alloc.1.div_ceil(2)),
+                frame: self.post.turn_count(true) as u32,
+                valid_history: valid,
+                plain: goggles || space,
+            })
+        } else {
+            None
+        };
         let u = &mut self.uniform;
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
@@ -1776,13 +1867,13 @@ impl Renderer {
             [on(q.physical_sky && !space && !goggles), on(q.terrain_blend), on(q.shader_twins), on(q.wet_ripples)],
             [self.sea_scatter[0], self.sea_scatter[1], self.sea_scatter[2], zoom],
             [q.gi_mode as u32 as f32, on(q.skylighting), on(q.capsule_shadows), q.cloud_mode as u32 as f32],
-            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, on(q.grass_collision), on(q.grass_collision)],
         ];
     }
 
-    /// Queues an analytical grounding shadow capsule for a nearby unit or vehicle.
+    /// Queues an analytical grounding shadow capsule (also used for grass collision bending).
     pub fn push_capsule_shadow(&mut self, center: Vec3, radius: f32) {
-        if !self.advanced || !self.quality.capsule_shadows || radius <= 0.05 {
+        if !self.advanced || (!self.quality.capsule_shadows && !self.quality.grass_collision) || radius <= 0.05 {
             return;
         }
         let d2 = center.distance_squared(self.camera_pos);
@@ -1812,6 +1903,78 @@ impl Renderer {
     pub fn push_heat_source(&mut self, pos: Vec3, radius: f32, strength: f32) {
         if self.heat_sources.len() < 16 && strength > 0.01 && radius > 0.1 {
             self.heat_sources.push((pos.to_array(), radius, strength));
+        }
+    }
+
+    /// Registers a static mesh for RAM-cached octahedral impostor substitution beyond `switch_distance` m.
+    pub fn register_impostor(&mut self, mesh: impl Into<MeshIndex>, data: &OptimizedMesh, switch_distance: f32) {
+        self.impostors.register(mesh.into(), data, switch_distance);
+    }
+
+    /// Queues a projected screen-space combat decal (bullet hole, scorch, crater, blood, acid).
+    pub fn push_decal(&mut self, decal: Decal) {
+        if self.advanced && self.quality.decals && self.frustum.contains_sphere(decal.pos, decal.radius * 1.4) {
+            self.decals.push(decal);
+        }
+    }
+
+    /// Queues a burst of GPU-simulated depth-colliding particles (sparks, debris, embers, spray).
+    pub fn push_particle_burst(&mut self, burst: ParticleBurst) {
+        if self.advanced && self.quality.gpu_particles && self.frustum.contains_sphere(burst.pos, burst.spread * 2.0 + 4.0) {
+            self.gpu_particles.push_burst(burst);
+        }
+    }
+
+    /// Queues a proxy box occluder for the lightweight world-space SDF GI tracer.
+    pub fn push_gi_occluder(&mut self, occluder: GiOccluder) {
+        if !self.advanced || !self.quality.world_gi {
+            return;
+        }
+        let d2 = occluder.center.distance_squared(self.camera_pos);
+        if d2 > 95.0 * 95.0 {
+            return;
+        }
+        if self.gi_occluders.len() < MAX_GI_OCCLUDERS {
+            self.gi_occluders.push(occluder);
+            self.gi_occluder_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .gi_occluder_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.gi_occluder_dist2[far] = d2;
+                self.gi_occluders[far] = occluder;
+            }
+        }
+    }
+
+    /// Queues a local environment / cubemap probe for zone-accurate specular reflections and ambient fill.
+    pub fn push_env_probe(&mut self, probe: EnvProbe) {
+        if !self.advanced || !self.quality.local_probes || probe.radius <= 0.5 {
+            return;
+        }
+        let d2 = probe.pos.distance_squared(self.camera_pos);
+        let reach = probe.radius + 35.0;
+        if d2 > reach * reach {
+            return;
+        }
+        if self.env_probes.len() < MAX_ENV_PROBES {
+            self.env_probes.push(probe);
+            self.env_probe_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .env_probe_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.env_probe_dist2[far] = d2;
+                self.env_probes[far] = probe;
+            }
         }
     }
 
@@ -2046,6 +2209,13 @@ impl Renderer {
         let mesh = mesh.into();
         self.submit_visible(mesh, instance, center, radius, true);
         self.keep_static_caster(mesh, instance, center, radius);
+        if self.advanced && self.quality.world_gi && (1.8..=42.0).contains(&radius) {
+            let gpu_mesh = &self.arena.meshes[mesh.0];
+            if gpu_mesh.chunks.is_empty() && !gpu_mesh.traits.water && gpu_mesh.traits.kind != MeshKind::Grass {
+                let half = Vec3::splat(radius * 0.62);
+                self.push_gi_occluder(GiOccluder { center, half_extents: half, albedo_luma: 0.42 });
+            }
+        }
     }
 
     /// The shadow of a static instance that is not drawn itself.
@@ -2071,6 +2241,12 @@ impl Renderer {
             return None;
         }
         let mesh_idx = mesh.0;
+        if rigid && self.advanced && self.quality.impostors && radius > 0.0 {
+            let scale = instance.max_scale();
+            if self.impostors.try_submit(mesh_idx, instance.translation(), scale, instance.yaw(), [1.0, 1.0, 1.0], d2) {
+                return None;
+            }
+        }
         let lod = if radius > 0.0 {
             let mesh = &self.arena.meshes[mesh_idx];
             let scale = instance.max_scale();
@@ -2405,9 +2581,41 @@ impl Renderer {
                 self.light_data_cpu[ROW1 + 96 + i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
                 self.light_data_cpu[ROW1 + 96 + i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
             }
+            const ROW2: usize = 512;
+            let probe_count = if q.local_probes && !self.env_probes.is_empty() {
+                self.world_gi.pack_probes(&self.env_probes, &self.ext_lights, &mut self.light_data_cpu[ROW2..])
+            } else {
+                0
+            };
+            // Pack up to 16 dense smoke plumes for analytical translucent smoke shadows (row 2, texels 32..63).
+            let mut smoke_count = 0u32;
+            if q.smoke_shadows {
+                for s in &self.sprites {
+                    if smoke_count >= 16 {
+                        break;
+                    }
+                    if s.heat <= 0.12 && s.size >= 0.85 && s.color[3] >= 35 {
+                        let op = (s.color[3] as f32 / 255.0) * (1.0 - s.erosion).clamp(0.0, 1.0) * 0.58;
+                        if op > 0.08 {
+                            let bx = ROW2 + 32 + smoke_count as usize * 2;
+                            self.light_data_cpu[bx] = [s.pos[0], s.pos[1], s.pos[2], s.size * 1.15];
+                            self.light_data_cpu[bx + 1] = [s.color[0] as f32 / 255.0, s.color[1] as f32 / 255.0, s.color[2] as f32 / 255.0, op];
+                            smoke_count += 1;
+                        }
+                    }
+                }
+            }
+            let fft_ocean_active = q.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0;
+            let flags = (q.uses_rough_ssr() as u32)
+                | (((q.world_gi && self.world_gi.is_active()) as u32) << 1)
+                | ((fft_ocean_active as u32) << 2)
+                | (((q.parallax && q.pom_self_shadow) as u32) << 3);
+            u.extra = [probe_count, smoke_count, flags, 0];
+            let has_row2 = probe_count > 0 || smoke_count > 0;
             let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
-            if !self.ext_lights.is_empty() || has_row1 {
-                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, has_row1);
+            if has_row2 || has_row1 || !self.ext_lights.is_empty() {
+                let rows = if has_row2 { 3 } else if has_row1 { 2 } else { 1 };
+                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, rows);
             }
         }
         if let Some((dir, meshes)) = self.dump_request.take() {
@@ -2462,6 +2670,10 @@ impl Renderer {
             c.upload(&self.device, &self.queue);
         }
         self.pbr_assets.upload(&self.device, &self.queue);
+        if self.advanced {
+            self.impostors.upload(&self.queue);
+            self.decals.upload(&self.queue);
+        }
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let creature_count: u32 = self.creatures.iter().map(CreatureBatch::visible).sum();
 
@@ -2620,7 +2832,11 @@ impl Renderer {
                     triangles += tris;
                 }
             }
-            self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
+            self.post.draw_half_depth(&mut encoder, self.gpu_timer.as_ref());
+            if let Some(gv) = &self.gi_view {
+                self.world_gi.dispatch(&self.queue, &mut encoder, gv, &self.gi_occluders, self.post.turn());
+            }
+            self.post.draw_occlusion(&mut encoder, self.gpu_timer.as_ref());
             if self.local_lights.has_tiles() {
                 self.local_lights.dispatch_tiles(
                     &self.queue,
@@ -2633,6 +2849,22 @@ impl Renderer {
             }
             if let Some(fv) = &self.froxel_view {
                 self.local_lights.dispatch_froxels(&self.queue, &mut encoder, fv, 0.5, 130.0);
+            }
+            let q_now = self.governor.adjust(self.quality);
+            if q_now.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0 {
+                self.ocean.dispatch(&self.queue, &mut encoder, self.uniform.camera_pos[3]);
+            }
+            if q_now.gpu_particles && self.gpu_particles.is_active() {
+                let alloc = self.post.allocated();
+                self.gpu_particles.dispatch(
+                    &self.queue,
+                    &mut encoder,
+                    Mat4::from_cols_array_2d(&self.uniform.view_proj),
+                    self.camera_pos,
+                    (alloc.0.div_ceil(2), alloc.1.div_ceil(2)),
+                    self.uniform.camera_pos[3],
+                    q_now.reads_screen(),
+                );
             }
         }
 
@@ -2810,6 +3042,20 @@ impl Renderer {
                 }
             }
 
+            // Octahedral impostors (distant trees/palms/clouds) and projected surface decals.
+            if self.advanced {
+                let (ic, it) = self.impostors.draw(&mut main_pass);
+                draw_calls += ic;
+                triangles += it;
+                let (dc, dt) = self.decals.draw(&mut main_pass);
+                draw_calls += dc;
+                triangles += dt;
+                if ic > 0 || dc > 0 {
+                    // Restore arena vertex/index buffers before subsequent water draws.
+                    self.arena.bind(&mut main_pass);
+                }
+            }
+
             // Sky last at the far plane: only pixels not covered by geometry are shaded.
             if !skips(5) {
                 main_pass.set_pipeline(&pipes.sky);
@@ -2818,10 +3064,21 @@ impl Renderer {
             }
 
             // Water lets everything already drawn show through.
+            let use_fft_water = fancy.is_some()
+                && self.governor.adjust(self.quality).fft_ocean
+                && self.ocean.is_active()
+                && self.uniform.light_count[1] > 0.5
+                && self.uniform.sea[13][2] == 0.0;
             for batch in self.draw_batches.iter().filter(|b| self.arena.meshes[b.mesh_idx].traits.water && !skips(0)) {
                 let mesh = &self.arena.meshes[batch.mesh_idx];
                 let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
-                main_pass.set_pipeline(&pipes.water);
+                if use_fft_water {
+                    let f = fancy.unwrap();
+                    main_pass.set_pipeline(&f.water_fft);
+                    main_pass.set_bind_group(1, self.ocean.render_bind_group().unwrap(), &[]);
+                } else {
+                    main_pass.set_pipeline(&pipes.water);
+                }
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                 self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
@@ -2841,6 +3098,12 @@ impl Renderer {
                 main_pass.draw(0..4, 0..self.sprites.len() as u32);
                 triangles += 2 * self.sprites.len() as u32;
                 draw_calls += 1;
+            }
+
+            if self.advanced && self.governor.adjust(self.quality).gpu_particles && self.gpu_particles.is_active() {
+                let (pc, pt) = self.gpu_particles.draw(&mut main_pass);
+                draw_calls += pc;
+                triangles += pt;
             }
 
             if self.graphics_mode == GraphicsMode::Toaster {
@@ -3745,6 +4008,49 @@ fn create_sky_pipeline(
 
 fn create_sky_image_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     create_fullscreen(device, layout, module, "sky_image_pipeline", ("vs_sky", "fs_sky_image"), format)
+}
+
+fn create_water_fft_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let constants = Shading::Near.constants();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("water_fft_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_water_fft"),
+            buffers: &[Vertex::desc(), InstanceRaw::desc()],
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_water_fft"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
 }
 
 /// Camera-facing quads: tested against the depth of the scene and never written to it.

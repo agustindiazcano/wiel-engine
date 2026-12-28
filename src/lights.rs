@@ -17,7 +17,7 @@ pub const MAX_AREA_LIGHTS: usize = 24;
 pub const MAX_SPOT_LIGHTS: usize = 16;
 pub const TILE_SIZE: u32 = 16;
 pub const LIGHT_DATA_W: u32 = 256;
-pub const LIGHT_DATA_H: u32 = 2;
+pub const LIGHT_DATA_H: u32 = 3;
 pub const LIGHT_DATA_TEXELS: usize = (LIGHT_DATA_W * LIGHT_DATA_H) as usize;
 const LTC_SIZE: u32 = 64;
 
@@ -59,9 +59,10 @@ pub struct SpotLight {
 }
 
 /// Matches `LocalLights` header uniform in `common.wgsl`, `lights_tile.wgsl`, and `froxel.wgsl`.
-/// Packed light payloads live in the `256x2` `Rgba32Float` `light_data` texture (row 0 = up to 128
-/// point lights, row 1 = up to 24 LTC area lights + 16 spotlights) so integrated GPUs read them
-/// through the L1 texture cache without uniform-array register spills. 64 bytes.
+/// Packed light payloads live in the `256x3` `Rgba32Float` `light_data` texture (row 0 = up to 128
+/// point lights, row 1 = up to 24 LTC area lights + 16 spotlights, row 2 = up to 8 local env probes
+/// + 16 translucent smoke shadow volumes) so integrated GPUs read them through the L1 texture cache
+/// without uniform-array register spills. 80 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct LocalLightsUniform {
@@ -73,9 +74,11 @@ pub struct LocalLightsUniform {
     pub tiles: [u32; 4],
     /// `[froxel_d, has_tiles, has_area, has_spot]`
     pub grid: [u32; 4],
+    /// `[env_probe_count, smoke_shadow_count, feature_flags, 0]`
+    pub extra: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 64);
+const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 80);
 
 /// Matches `TileParams` in `lights_tile.wgsl`.
 #[repr(C)]
@@ -125,29 +128,35 @@ pub struct FroxelView {
     pub plain: bool,
 }
 
-/// Returns whether the adapter can run the tiled lighting and froxel compute passes.
+/// Returns whether the adapter can run the tiled lighting, froxel, world GI, FFT ocean, and GPU particle compute passes.
 pub fn compute_capable(adapter: &wgpu::Adapter) -> bool {
     let most = adapter.limits();
     cfg!(not(target_arch = "wasm32"))
         && adapter.get_info().backend != wgpu::Backend::Gl
         && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
-        && most.max_storage_textures_per_shader_stage >= 1
+        && most.max_storage_textures_per_shader_stage >= 2
+        && most.max_storage_buffers_per_shader_stage >= 2
+        && most.max_compute_workgroup_storage_size >= 4096
         && most.max_compute_invocations_per_workgroup >= 64
         && most.max_compute_workgroup_size_x >= 8
         && most.max_compute_workgroup_size_y >= 8
 }
 
-/// Merges compute limits needed by tiled lights and froxel fog into `limits`.
+/// Merges compute and shader-stage limits needed by Phase 3A/3B passes into `limits`.
 pub fn merge_limits(adapter: &wgpu::Adapter, limits: wgpu::Limits) -> wgpu::Limits {
     if !compute_capable(adapter) {
         return limits;
     }
     let most = adapter.limits();
     wgpu::Limits {
-        max_storage_textures_per_shader_stage: limits.max_storage_textures_per_shader_stage.max(1),
+        max_sampled_textures_per_shader_stage: limits.max_sampled_textures_per_shader_stage.max(most.max_sampled_textures_per_shader_stage.min(32)),
+        max_storage_textures_per_shader_stage: limits.max_storage_textures_per_shader_stage.max(most.max_storage_textures_per_shader_stage.min(4)),
+        max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage.max(most.max_storage_buffers_per_shader_stage.min(4)),
+        max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size.max(most.max_storage_buffer_binding_size.min(128 * 1024 * 1024)),
+        max_compute_workgroup_storage_size: limits.max_compute_workgroup_storage_size.max(most.max_compute_workgroup_storage_size.min(16_384)),
         max_compute_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup.max(64),
-        max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x.max(8),
-        max_compute_workgroup_size_y: limits.max_compute_workgroup_size_y.max(8),
+        max_compute_workgroup_size_x: limits.max_compute_workgroup_size_x.max(64),
+        max_compute_workgroup_size_y: limits.max_compute_workgroup_size_y.max(64),
         max_compute_workgroup_size_z: limits.max_compute_workgroup_size_z.max(1),
         max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension.max(most.max_compute_workgroups_per_dimension.min(65_535)),
         ..limits
@@ -334,9 +343,9 @@ impl LocalLights {
             + self.froxel.as_ref().map_or(0, |f| f.bytes)
     }
 
-    /// Uploads the packed local light payload (`row 0`: 128 point lights, `row 1`: 24 area + 16 spot lights).
-    pub fn upload_data(&self, queue: &wgpu::Queue, data: &[[f32; 4]; LIGHT_DATA_TEXELS], has_row1: bool) {
-        let rows = if has_row1 { 2 } else { 1 };
+    /// Uploads the packed local light payload (`rows`: 1 = point lights, 2 = +area/spot, 3 = +probes/smoke).
+    pub fn upload_data(&self, queue: &wgpu::Queue, data: &[[f32; 4]; LIGHT_DATA_TEXELS], rows: u32) {
+        let rows = rows.clamp(1, LIGHT_DATA_H);
         let texels = (LIGHT_DATA_W * rows) as usize;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {

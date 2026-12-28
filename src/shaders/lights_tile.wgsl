@@ -15,6 +15,7 @@ struct LocalLights {
     params: vec4<f32>, // froxel_near, froxel_far, fog_density, froxel_active
     tiles: vec4<u32>,  // tile_cols, tile_rows, froxel_w, froxel_h
     grid: vec4<u32>,   // froxel_d, has_tiles, has_area, has_spot
+    extra: vec4<u32>,  // probe_count, smoke_count, flags, 0
 };
 
 @group(0) @binding(0) var<uniform> tp: TileParams;

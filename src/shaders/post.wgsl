@@ -298,6 +298,7 @@ fn fs_occlusion_blur(in: FsIn) -> OccOut {
     var sum_g = center_g;
     var w_g = 1.0;
     let do_gi = post.q5.x >= 1.5;
+    let do_world_gi = post.q5.w >= 1.5;
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             if (x == 0 && y == 0) {
@@ -320,9 +321,16 @@ fn fs_occlusion_blur(in: FsIn) -> OccOut {
             }
         }
     }
+    var final_gi = select(vec3<f32>(0.0), sum_g / w_g, do_gi);
+    if (do_world_gi) {
+        // Upsample quarter-res compute SDF + spatial-hash World GI and fill off-screen bounce gaps.
+        let wgi = textureSampleLevel(tex_c, smp, in.uv, 0.0);
+        let ssgi_cov = clamp(luma(final_gi) * 0.55, 0.0, 0.65);
+        final_gi = min(final_gi + wgi.rgb * (1.0 - ssgi_cov), vec3<f32>(1.65));
+    }
     var out: OccOut;
     out.light = vec4<f32>(sum_l / w_l, 1.0);
-    out.gi = vec4<f32>(select(vec3<f32>(0.0), sum_g / w_g, do_gi), 1.0);
+    out.gi = vec4<f32>(final_gi, 1.0);
     return out;
 }
 
@@ -553,6 +561,17 @@ fn down(uv: vec2<f32>, first: bool) -> vec3<f32> {
 @fragment
 fn fs_first_half(in: FsIn) -> @location(0) vec4<f32> {
     return vec4<f32>(glowing(down(in.uv * post.texel.zw, true)), 1.0);
+}
+
+@fragment
+fn fs_history_down(in: FsIn) -> @location(0) vec4<f32> {
+    // Fast 4-tap bilinear box downsample for Rough SSR mip-chain (clamped to prevent HDR fireflies).
+    let t = 0.5 / vec2<f32>(textureDimensions(tex_a));
+    let a = min(tap(in.uv + vec2<f32>(-t.x, -t.y)), vec3<f32>(10.0));
+    let b = min(tap(in.uv + vec2<f32>(t.x, -t.y)), vec3<f32>(10.0));
+    let c = min(tap(in.uv + vec2<f32>(-t.x, t.y)), vec3<f32>(10.0));
+    let d = min(tap(in.uv + vec2<f32>(t.x, t.y)), vec3<f32>(10.0));
+    return vec4<f32>((a + b + c + d) * 0.25, 1.0);
 }
 
 @fragment

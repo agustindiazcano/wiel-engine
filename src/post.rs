@@ -15,6 +15,8 @@ const SKY_MIPS: u32 = 6;
 /// Frames that the image of the sky lasts when the light does not change: its clouds drift slowly.
 const SKY_FRAMES: u32 = 24;
 const MAX_BLOOM: usize = 6;
+/// Mip levels of `history` when Rough SSR is active (1 when off).
+const HISTORY_MIPS: u32 = 5;
 /// Images joined before the pattern repeats.
 const JITTERS: u32 = 16;
 
@@ -111,6 +113,8 @@ struct Needs {
     shafts: bool,
     /// Whether the finished image is kept for the next frame.
     history: bool,
+    /// Mip levels of `history` (>1 for Rough SSR mip-chain).
+    history_mips: u32,
     /// Whether the image being written also reads the last one.
     joined: bool,
     bloom: usize,
@@ -122,11 +126,12 @@ impl Needs {
             screen,
             drawn,
             half_depth: q.reads_screen(),
-            light: q.ao_taps > 0 || q.contact_shadows || q.gi_mode != GiMode::Off || q.skylighting,
+            light: q.ao_taps > 0 || q.contact_shadows || q.gi_mode != GiMode::Off || q.world_gi || q.skylighting,
             gi: q.uses_ssgi(),
             velocity: q.uses_velocity(),
             shafts: q.light_shafts > 0 && q.volumetric_fog == FroxelMode::Off,
             history: q.keeps_history(),
+            history_mips: if q.uses_rough_ssr() { HISTORY_MIPS } else { 1 },
             joined: q.uses_taa(),
             bloom: q.bloom_levels.min(MAX_BLOOM as u32) as usize,
         }
@@ -190,7 +195,13 @@ impl Set<TargetRequest> {
             shafts: n.shafts.then(|| {
                 [step::SHAFTS..=step::SHAFTS_BLUR, step::SHAFTS_BLUR..=step::COMPOSITE].map(|life| image("light_shafts", half(small), hdr_format, life))
             }),
-            history: (0..if !n.history { 0 } else if n.joined { 2 } else { 1 }).map(|_| image("history", n.screen, HISTORY_FORMAT, WHOLE_FRAME)).collect(),
+            history: (0..if !n.history { 0 } else if n.joined { 2 } else { 1 })
+                .map(|_| TargetRequest {
+                    label: "history",
+                    key: TargetKey { mips: n.history_mips, ..TargetKey::new(n.screen, HISTORY_FORMAT) },
+                    life: WHOLE_FRAME,
+                })
+                .collect(),
             bloom: (0..n.bloom).map(|i| image("bloom", level(i), hdr_format, step::BLOOM..=step::COMPOSITE)).collect(),
         }
     }
@@ -222,6 +233,9 @@ struct Images {
     shafts_blur_in: Option<wgpu::BindGroup>,
     /// Writes `history[i]`.
     resolve_in: [wgpu::BindGroup; 2],
+    /// Single-mip views for rendering into `history[i]` mip 0 and downsampling mips 1..N (Rough SSR).
+    history_mips: Vec<Vec<wgpu::TextureView>>,
+    history_down_in: Vec<Vec<wgpu::BindGroup>>,
     /// From `history[i]`, or from `hdr` at 2.
     first_in: [wgpu::BindGroup; 3],
     composite_in: [wgpu::BindGroup; 3],
@@ -269,6 +283,7 @@ struct Pipelines {
     shafts: wgpu::RenderPipeline,
     shafts_blur: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
+    history_down: wgpu::RenderPipeline,
     first_quarter: wgpu::RenderPipeline,
     first_half: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
@@ -454,6 +469,7 @@ impl Post {
             shafts: make("fs_shafts", hdr, None),
             shafts_blur: make("fs_shafts_blur", hdr, None),
             resolve: make("fs_resolve", HISTORY_FORMAT, None),
+            history_down: make("fs_history_down", HISTORY_FORMAT, None),
             first_quarter: make("fs_first_quarter", hdr, None),
             first_half: make("fs_first_half", hdr, None),
             down: make("fs_down", hdr, None),
@@ -550,8 +566,25 @@ impl Post {
             self.sky = Some(self.make_sky(device));
         }
         let wanted = Set::wanted(&needs, self.hdr_format);
-        let mut textures = pool.arrange(&wanted.list(), |t| t.key.create(device, t.label)).into_iter();
-        let v = wanted.map(|_| textures.next().expect("one for each").create_view(&Default::default()));
+        let raw_textures = pool.arrange(&wanted.list(), |t| t.key.create(device, t.label));
+        let mut textures = raw_textures.into_iter();
+        let mut history_texs = Vec::with_capacity(wanted.history.len());
+        let mut idx = 0usize;
+        let hist_start = 2
+            + wanted.half_depth.is_some() as usize
+            + wanted.light.is_some() as usize * 2
+            + wanted.gi.is_some() as usize * 2
+            + wanted.velocity.is_some() as usize
+            + wanted.shafts.is_some() as usize * 2;
+        let hist_end = hist_start + wanted.history.len();
+        let v = wanted.map(|_| {
+            let tex = textures.next().expect("one for each");
+            if idx >= hist_start && idx < hist_end {
+                history_texs.push(tex.clone());
+            }
+            idx += 1;
+            tex.create_view(&Default::default())
+        });
 
         let (w, d, zv) = (&self.blank, &self.blank_depth, &self.zero_vel);
         let vel = v.velocity.as_ref().unwrap_or(zv);
@@ -563,14 +596,39 @@ impl Post {
         // Without joining there is a single history, which cannot be read while it is written.
         let last = |old: usize| if needs.joined { history(old) } else { w };
         let shafts = v.shafts.as_ref().map_or(w, |s| &s[1]);
+        let history_mips: Vec<Vec<wgpu::TextureView>> = history_texs
+            .iter()
+            .map(|tex| {
+                (0..needs.history_mips)
+                    .map(|m| {
+                        tex.create_view(&wgpu::TextureViewDescriptor {
+                            base_mip_level: m,
+                            mip_level_count: Some(1),
+                            ..Default::default()
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let history_down_in: Vec<Vec<wgpu::BindGroup>> = history_mips
+            .iter()
+            .map(|mips| {
+                mips.iter()
+                    .take(mips.len().saturating_sub(1))
+                    .map(|m| self.input(device, m, w, w, d, w, zv))
+                    .collect()
+            })
+            .collect();
         self.images = Some(Images {
             needs,
             half_depth_in: needs.half_depth.then(|| self.input(device, w, w, &v.depth, d, w, zv)),
             occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, half_depth, d, w, zv)),
-            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, w, zv)),
+            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, &self.black, zv)),
             shafts_in: self.input(device, w, w, half_depth, shadow, w, zv),
             shafts_blur_in: v.shafts.as_ref().map(|s| self.input(device, &s[0], w, half_depth, d, w, zv)),
             resolve_in: [1, 0].map(|old| self.input(device, &v.hdr, last(old), &v.depth, d, w, vel)),
+            history_mips,
+            history_down_in,
             first_in: sources.map(|s| self.input(device, s, w, w, d, w, zv)),
             composite_in: sources.map(|s| self.input(device, s, glow, &v.depth, d, shafts, vel)),
             down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
@@ -578,6 +636,18 @@ impl Post {
             views: v,
         });
         true
+    }
+
+    /// Binds the quarter-res world SDF GI output into `occlusion_blur` (`tex_c`) for bilateral upsampling.
+    pub fn set_world_gi(&mut self, device: &wgpu::Device, world_gi: Option<&wgpu::TextureView>) {
+        let Some(img) = self.images.as_ref() else { return };
+        let Some(light) = &img.views.light else { return };
+        let half_depth = img.views.half_depth.as_ref().unwrap_or(&self.blank);
+        let gi_in = img.views.gi.as_ref().map_or(&self.black, |g| &g[0]);
+        let bg = self.input(device, &light[0], gi_in, half_depth, &self.blank_depth, world_gi.unwrap_or(&self.black), &self.zero_vel);
+        if let Some(img) = self.images.as_mut() {
+            img.occlusion_blur_in = Some(bg);
+        }
     }
 
     fn images(&self) -> &Images {
@@ -686,7 +756,7 @@ impl Post {
             q2: [q.tonemap as u32 as f32, q.exposure, q.contrast, q.saturation],
             q3: [taa as u32 as f32, (self.images().needs.shafts && !v.plain) as u32 as f32, (q.render_scale >= 0.85) as u32 as f32, (q.render_scale > 1.01) as u32 as f32],
             q4: [(q.aa == AaMode::Fxaa) as u32 as f32, q.halation, q.color_grade as u32 as f32, q.auto_exposure as u32 as f32],
-            q5: [q.gi_mode as u32 as f32, q.skylighting as u32 as f32, (q.heat_haze && !v.plain) as u32 as f32, (!v.plain) as u32 as f32],
+            q5: [q.gi_mode as u32 as f32, q.skylighting as u32 as f32, (q.heat_haze && !v.plain) as u32 as f32, if v.plain { 0.0 } else if q.world_gi { 2.0 } else { 1.0 }],
             flash_pos: v.flash_pos,
             flash_dir: v.flash_dir,
             heat: v.heat,
@@ -708,16 +778,22 @@ impl Post {
         }
     }
 
-    /// Depth at half size, SSILVB bitmask AO + SSGI + Skylighting + contact shadows.
-    pub fn draw_screen(&self, encoder: &mut wgpu::CommandEncoder, timer: Option<&GpuTimer>) {
+    /// Half-resolution depth pass (run before world-GI compute and SSILVB occlusion).
+    pub fn draw_half_depth(&self, encoder: &mut wgpu::CommandEncoder, timer: Option<&GpuTimer>) {
         let (i, p) = (self.images(), self.pipelines.as_ref().expect("made by prepare"));
         let (Some(half_depth), Some(input)) = (&i.views.half_depth, &i.half_depth_in) else { return };
         let area = Some(half(self.drawn));
         let time = |first, last| timer.and_then(|t| t.span(8, first, last));
         drop(pass(encoder, "half_depth", half_depth, &p.half_depth, input, area, time(true, !i.needs.light), true));
+    }
+
+    /// SSILVB bitmask AO + SSGI + World-GI bilateral merge + Skylighting + contact shadows.
+    pub fn draw_occlusion(&self, encoder: &mut wgpu::CommandEncoder, timer: Option<&GpuTimer>) {
+        let (i, p) = (self.images(), self.pipelines.as_ref().expect("made by prepare"));
+        let area = Some(half(self.drawn));
+        let time = |first, last| timer.and_then(|t| t.span(8, first, last));
         if let (Some(light), Some(blur_in)) = (&i.views.light, &i.occlusion_blur_in) {
             let [first, blur] = p.occlusion[i.needs.gi as usize].as_ref().expect("made by prepare");
-            // The light of the screen is the second target, if it is on.
             let targets = |k: usize| [Some(&light[k]), i.views.gi.as_ref().map(|g| &g[k])];
             drop(pass_mrt(encoder, "occlusion", targets(0), first, &i.occlusion_in[self.turn()], area, None));
             drop(pass_mrt(encoder, "occlusion_blur", targets(1), blur, blur_in, area, time(false, true)));
@@ -740,7 +816,14 @@ impl Post {
         let kept = i.needs.history;
         let turn = (self.frame & 1) as usize;
         if let Some(target) = i.history(turn) {
-            drop(pass(encoder, "resolve", target, &p.resolve, &i.resolve_in[turn], None, timer.and_then(|t| t.span(10, true, true)), true));
+            let slot = turn.min(i.history_mips.len().saturating_sub(1));
+            let mip0 = i.history_mips.get(slot).and_then(|m| m.first()).unwrap_or(target);
+            drop(pass(encoder, "resolve", mip0, &p.resolve, &i.resolve_in[turn], None, timer.and_then(|t| t.span(10, true, true)), true));
+            if let (Some(mips), Some(downs)) = (i.history_mips.get(slot), i.history_down_in.get(slot)) {
+                for (m, input) in downs.iter().enumerate() {
+                    drop(pass(encoder, "history_mip", &mips[m + 1], &p.history_down, input, None, None, true));
+                }
+            }
             self.valid = true;
         }
         let levels = i.needs.bloom;

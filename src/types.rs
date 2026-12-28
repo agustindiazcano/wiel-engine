@@ -236,6 +236,11 @@ impl InstanceRaw {
         glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
     }
 
+    #[inline]
+    pub(crate) fn yaw(&self) -> f32 {
+        self.rows[2][0].atan2(self.rows[0][0])
+    }
+
     /// Largest axis scale (column length) of the model matrix.
     #[inline]
     pub fn max_scale(&self) -> f32 {
