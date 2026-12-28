@@ -125,6 +125,8 @@ pub struct MemoryUse {
     pub materials: u64,
     /// Textures and meshes of the skinned characters.
     pub characters: u64,
+    /// Textures and meshes of the models with their own materials.
+    pub models: u64,
     /// Images that the renderer draws to, with the shadow maps.
     pub targets: u64,
     /// Vertices and indices of every mesh.
@@ -136,7 +138,7 @@ pub struct MemoryUse {
 impl MemoryUse {
     /// Everything that the engine keeps on the GPU.
     pub fn gpu(&self) -> u64 {
-        self.materials + self.characters + self.targets + self.geometry + self.dynamic
+        self.materials + self.characters + self.models + self.targets + self.geometry + self.dynamic
     }
 }
 

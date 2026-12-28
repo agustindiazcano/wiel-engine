@@ -484,6 +484,7 @@ pub struct Renderer {
     rigs: Vec<Rig>,
     creatures: Vec<CreatureBatch>,
     characters: Option<Characters>,
+    pbr_assets: crate::pbr_asset::PbrAssetRenderer,
     /// Console switch that forces the procedural soldiers.
     pub procedural_soldiers: bool,
 
@@ -916,6 +917,14 @@ impl Renderer {
             shader_dir,
             &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
         );
+        let pbr_assets = crate::pbr_asset::PbrAssetRenderer::new(
+            &device,
+            &queue,
+            &scene_bgl,
+            surface_format,
+            hdr_format,
+            shader_dir,
+        );
         let sprite_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sprite_buffer"),
             size: (MAX_SPRITES * std::mem::size_of::<Sprite>()) as wgpu::BufferAddress,
@@ -1009,6 +1018,7 @@ impl Renderer {
             rigs: content.rigs.to_vec(),
             creatures,
             characters,
+            pbr_assets,
             procedural_soldiers: false,
             sprites: Vec::with_capacity(MAX_SPRITES),
             sprite_buffer,
@@ -1141,6 +1151,7 @@ impl Renderer {
         if let Some(c) = &mut self.characters {
             c.clear();
         }
+        self.pbr_assets.clear();
         self.sprites.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
@@ -1285,6 +1296,7 @@ impl Renderer {
         crate::memory::MemoryUse {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
+            models: self.pbr_assets.bytes(),
             targets: self.render_target_bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
@@ -1784,6 +1796,29 @@ impl Renderer {
         }
     }
 
+    /// Uploads or replaces a generic UV-textured, transmissive, or skinned glTF 2.0 PBR asset in `slot`.
+    pub fn set_pbr_asset(&mut self, slot: usize, asset: Option<&crate::pbr_asset::PbrAssetData>) {
+        self.pbr_assets.set_slot(&self.device, &self.queue, slot, asset);
+    }
+
+    /// Queues a generic PBR asset instance for this frame (with optional glTF animation playback).
+    pub fn submit_pbr_asset(
+        &mut self,
+        slot: usize,
+        model: Mat4,
+        tint: [f32; 4],
+        anim_time: Option<f32>,
+        clip_index: usize,
+        center: Vec3,
+        radius: f32,
+    ) {
+        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+            self.culled_count += 1;
+            return;
+        }
+        self.pbr_assets.submit(slot, model, tint, anim_time, clip_index);
+    }
+
     /// Queues a GPU-animated creature.
     pub fn submit_creature(&mut self, id: impl Into<CreatureIndex>, inst: CreatureInstance, center: Vec3, radius: f32) {
         let id = id.into().0;
@@ -1941,6 +1976,7 @@ impl Renderer {
         if let Some(c) = &mut self.characters {
             c.upload(&self.device, &self.queue);
         }
+        self.pbr_assets.upload(&self.device, &self.queue);
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let creature_count: u32 = self.creatures.iter().map(CreatureBatch::visible).sum();
 
@@ -2164,6 +2200,12 @@ impl Renderer {
                 draw_calls += calls;
                 triangles += tris;
             }
+            // Opaque generic PBR assets (UV-textured / skinned) also bind their own buffers.
+            {
+                let (calls, tris) = self.pbr_assets.draw_opaque(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
+            }
             self.arena.bind(&mut main_pass);
             for batch in self.creatures.iter().filter(|_| !skips(4)) {
                 let (calls, tris) = batch.draw(&mut main_pass, &self.arena, &pipes.creatures[batch.rig], &cheap.creatures[batch.rig]);
@@ -2232,6 +2274,13 @@ impl Renderer {
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                 self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
                 draw_calls += 1;
+            }
+
+            // Transmissive glass primitives of PBR assets blend over the opaque scene and water.
+            {
+                let (calls, tris) = self.pbr_assets.draw_glass(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
             }
 
             if !self.sprites.is_empty() {
