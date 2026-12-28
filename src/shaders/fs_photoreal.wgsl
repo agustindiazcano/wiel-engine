@@ -134,6 +134,23 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
     return mix(cur_uv, prev_uv, weight);
 }
 
+// Self-shadowing raymarch through the heightfield toward the sun in tangent space (POM self-shadow).
+fn parallax_self_shadow(uv: vec2<f32>, light_shift: vec2<f32>, layer: i32, lod: f32) -> f32 {
+    let base_h = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, lod).a;
+    if (base_h >= 0.96) {
+        return 1.0;
+    }
+    var max_occ = 0.0;
+    let step_uv = light_shift * 0.2;
+    for (var i = 1; i <= 5; i = i + 1) {
+        let f = f32(i) * 0.2;
+        let sample_h = textureSampleLevel(mat_normal_height, mat_sampler, uv + step_uv * f32(i), layer, lod).a;
+        let ray_h = base_h + (1.0 - base_h) * f;
+        max_occ = max(max_occ, (sample_h - ray_h) * (1.0 - f * 0.65));
+    }
+    return clamp(1.0 - max_occ * 2.6, 0.22, 1.0);
+}
+
 // Texture layer of the leaves: must match CUTICLE_LAYER in textures.rs.
 const CUTICLE_LAYER: u32 = 19u;
 
@@ -337,6 +354,9 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
             // Frostbite/Hable cavity micro-shadowing (~2 ALU ops).
             let micro = clamp(n_dot_l + 2.0 * texture_ao * texture_ao - 1.0, 0.0, 1.0);
             shadow = shadow * mix(1.0, micro, 0.65);
+            if (!FAR && local_lights.extra.y > 0u) {
+                shadow = shadow * eval_smoke_shadows(in.world_pos.xyz, l);
+            }
         }
     }
 
@@ -566,11 +586,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (FX) {
         fine = 1.0 - smoothstep(scene.fx[0].w * 0.70, scene.fx[0].w * 0.98, dist);
     }
+    var pom_shadow = 1.0;
     let pom_fade = fine * (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
         if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
             uv = parallax_occlusion_uv(uv, shift, layer, suv.lod);
+            if (FX && (local_lights.extra.z & 8u) != 0u) {
+                let l_sun = scene.sun_dir.xyz;
+                let l_face = dot(l_sun, geo_n);
+                if (l_face > 0.06) {
+                    let l_shift = vec2<f32>(dot(l_sun, t_vec), dot(l_sun, b_vec)) / max(l_face, 0.28) * (mp.y * pom_fade * 1.15);
+                    pom_shadow = mix(1.0, parallax_self_shadow(uv, l_shift, layer, suv.lod), pom_fade);
+                }
+            }
         }
     }
 
@@ -622,7 +651,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
 
-    return shade(in, ar, nh.b, geo_n, n, mp, v, fog_col);
+    return shade(in, ar, nh.b * pom_shadow, geo_n, n, mp, v, fog_col);
 }
 
 // Water and glass, blended over the finished opaque scene.

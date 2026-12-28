@@ -334,6 +334,36 @@ fn screen_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
+// Translucent smoke shadow attenuation (packed into light_data row 2, texels 32..63).
+// Up to 16 dense smoke/explosion plumes cast soft analytical shadows onto terrain and units.
+fn eval_smoke_shadows(p: vec3<f32>, sun_dir: vec3<f32>) -> f32 {
+    let count = min(local_lights.extra.y, 16u);
+    if (count == 0u || sun_dir.y <= 0.04) {
+        return 1.0;
+    }
+    var trans = 1.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let bx = i32(32u + i * 2u);
+        let sp = textureLoad(light_data, vec2<i32>(bx, 2), 0);
+        let r = sp.w;
+        let to_s = sp.xyz - p;
+        let proj = dot(to_s, sun_dir);
+        if (proj <= -r) {
+            continue;
+        }
+        let perp = to_s - sun_dir * max(proj, 0.0);
+        let d2 = dot(perp, perp);
+        let r2 = r * r;
+        if (d2 >= r2) {
+            continue;
+        }
+        let info = textureLoad(light_data, vec2<i32>(bx + 1, 2), 0);
+        let k = 1.0 - d2 / r2;
+        trans *= 1.0 - clamp(k * k * info.w, 0.0, 0.62);
+    }
+    return clamp(trans, 0.34, 1.0);
+}
+
 // Local staggered environment probe radiance (packed into light_data row 2, texels 0..31).
 // Returns (rgb = blended local reflection/ambient, a = blend weight).
 fn eval_local_probes(p: vec3<f32>, dir: vec3<f32>, roughness: f32) -> vec4<f32> {

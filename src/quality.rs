@@ -162,6 +162,18 @@ pub struct Quality {
 
     /// Relief of the ground and the walls.
     pub parallax: bool,
+    /// Heightfield self-shadowing on POM surfaces (rocks, trenches, bricks, bark).
+    pub pom_self_shadow: bool,
+    /// Analytical soft shadows cast by dense smoke plumes onto terrain and units.
+    pub smoke_shadows: bool,
+    /// Grass bending around nearby actors/vehicles + wind sway in dynamic foliage shadows.
+    pub grass_collision: bool,
+    /// RAM-cached octahedral impostors replacing distant trees/palms/clouds with single quads.
+    pub impostors: bool,
+    /// Projected screen-space combat decals (bullet holes, scorches, craters, blood, acid).
+    pub decals: bool,
+    /// Compute GPU particles with screen-space depth collisions and curl turbulence.
+    pub gpu_particles: bool,
     /// 1 to 16.
     pub anisotropy: u16,
     /// Breaks the repetition of the ground from afar and adds grain up close.
@@ -233,6 +245,12 @@ impl Default for Quality {
             halation: 0.0,
             heat_haze: false,
             parallax: true,
+            pom_self_shadow: false,
+            smoke_shadows: false,
+            grass_collision: false,
+            impostors: false,
+            decals: false,
+            gpu_particles: false,
             anisotropy: 1,
             surface_detail: false,
             terrain_blend: false,
@@ -294,6 +312,12 @@ impl Quality {
             halation: 0.0,
             heat_haze: false,
             parallax: true,
+            pom_self_shadow: false,
+            smoke_shadows: false,
+            grass_collision: false,
+            impostors: false,
+            decals: false,
+            gpu_particles: false,
             anisotropy: 8,
             surface_detail: true,
             terrain_blend: false,
@@ -336,6 +360,7 @@ impl Quality {
             bloom_levels: 4,
             halation: 0.25,
             parallax: false,
+            impostors: true,
             anisotropy: 2,
             surface_detail: true,
             terrain_blend: true,
@@ -372,6 +397,8 @@ impl Quality {
             volumetric_fog: FroxelMode::Off,
             bloom_levels: 5,
             parallax: true,
+            grass_collision: true,
+            decals: true,
             anisotropy: 4,
             shader_twins: true,
             detail_distance: 36.0,
@@ -406,6 +433,9 @@ impl Quality {
             halation: 0.35,
             heat_haze: true,
             motion_blur: 0.25,
+            pom_self_shadow: true,
+            smoke_shadows: true,
+            gpu_particles: true,
             anisotropy: 8,
             detail_distance: 80.0,
             draw_distance: 1.5,
@@ -608,6 +638,7 @@ impl Governor {
             q.world_gi = false;
             q.rough_ssr = false;
             q.fft_ocean = false;
+            q.pom_self_shadow = false;
         }
         if self.trim >= 3 && q.ao_taps > 6 {
             q.ao_taps = (q.ao_taps * 2 / 3).max(6);

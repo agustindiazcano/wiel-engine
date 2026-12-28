@@ -45,6 +45,8 @@ pub struct ProceduralTextures {
 const WTX_HEADER: usize = 16;
 const WTX_FLAG_BC3: u32 = 1;
 const WTX_FLAG_BC7: u32 = 2;
+/// `WTX2` hybrid pack: BC7 albedo+roughness, BC5 (RGTC2) 2-channel tangent normals with full mips.
+const WTX_FLAG_BC7_BC5: u32 = 4;
 /// Largest side of a layer: what every GPU accepts.
 const MAX_TEX_SIZE: usize = 2048;
 
@@ -53,8 +55,10 @@ const MAX_TEX_SIZE: usize = 2048;
 enum Stored {
     Rgba8,
     Bc3,
-    /// With its own mips.
+    /// Both arrays in BC7 with their own mips.
     Bc7,
+    /// Albedo+roughness in BC7, tangent normals in BC5 (RGTC2) with their own mips.
+    Bc7Bc5,
 }
 
 /// Optional PBR texture pack that overrides layers of [`ProceduralTextures`].
@@ -90,17 +94,19 @@ impl<'a> TexturePack<'a> {
             (b"WTX1", 0) => Stored::Rgba8,
             (b"WTX1", WTX_FLAG_BC3) => Stored::Bc3,
             (b"WTX2", WTX_FLAG_BC7) => Stored::Bc7,
+            (b"WTX2", WTX_FLAG_BC7_BC5) => Stored::Bc7Bc5,
             (b"WTX1" | b"WTX2", _) => return Err("unsupported texture pack flags"),
             _ => return Err("not a texture pack"),
         };
-        let fits = if stored == Stored::Bc7 { size.is_power_of_two() && (TEX_SIZE..=MAX_TEX_SIZE).contains(&size) } else { size == TEX_SIZE };
+        let is_wtx2 = matches!(stored, Stored::Bc7 | Stored::Bc7Bc5);
+        let fits = if is_wtx2 { size.is_power_of_two() && (TEX_SIZE..=MAX_TEX_SIZE).contains(&size) } else { size == TEX_SIZE };
         if !fits {
             return Err("unsupported texture pack size");
         }
         let slice_bytes = match stored {
             Stored::Rgba8 => size * size * 4,
             Stored::Bc3 => size * size,
-            Stored::Bc7 => mip_sizes(size).map(bc7::image_bytes).sum(),
+            Stored::Bc7 | Stored::Bc7Bc5 => mip_sizes(size).map(bc7::image_bytes).sum(),
         };
         let entry_bytes = 4 + slice_bytes * 2;
         if data.len() < WTX_HEADER + count * entry_bytes {
@@ -119,9 +125,39 @@ impl<'a> TexturePack<'a> {
             if stored == Stored::Bc7 && !data[ar_off..off].chunks_exact(16).all(bc7::readable) {
                 return Err("texture pack with BC7 modes other than 4, 5 and 6");
             }
+            if stored == Stored::Bc7Bc5 && !data[ar_off..nh_off].chunks_exact(16).all(bc7::readable) {
+                return Err("texture pack albedo with BC7 modes other than 4, 5 and 6");
+            }
             layers.push((layer_id, ar_off, nh_off));
         }
         Ok(Self { data, stored, size, slice_bytes, layers })
+    }
+
+    /// Encodes a `WTX2` BC7 texture pack (512, 1024, or 2048 px per layer) with full mipmaps.
+    pub fn pack_wtx2(size: usize, layers: &[(u8, &[u8], &[u8])]) -> Result<Vec<u8>, &'static str> {
+        if !size.is_power_of_two() || !(TEX_SIZE..=MAX_TEX_SIZE).contains(&size) {
+            return Err("unsupported texture pack size");
+        }
+        let raw_bytes = size * size * 4;
+        let slice_bytes: usize = mip_sizes(size).map(bc7::image_bytes).sum();
+        let mut out = Vec::with_capacity(WTX_HEADER + layers.len() * (4 + slice_bytes * 2));
+        out.extend_from_slice(b"WTX2");
+        out.extend_from_slice(&(size as u16).to_le_bytes());
+        out.extend_from_slice(&(layers.len() as u16).to_le_bytes());
+        out.extend_from_slice(&WTX_FLAG_BC7.to_le_bytes());
+        out.extend_from_slice(&[0u8; 4]);
+        for &(id, ar, nh) in layers {
+            if id as usize >= LAYER_COUNT || ar.len() != raw_bytes || nh.len() != raw_bytes {
+                return Err("invalid WTX2 layer dimensions or id");
+            }
+            out.extend_from_slice(&[id, 0, 0, 0]);
+            for src in [ar, nh] {
+                for (mip, s) in mip_chain(src.to_vec(), size).into_iter().zip(mip_sizes(size)) {
+                    out.extend_from_slice(&bc7::encode(&mip, s));
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn layer_count(&self) -> usize {
@@ -136,25 +172,33 @@ impl<'a> TexturePack<'a> {
     /// Every mip of the slices of `layer`, ready for the GPU.
     fn mips(&self, layer: usize, want: Want) -> Option<[Mips; 2]> {
         let &(_, ar, nh) = self.layers.iter().rev().find(|l| l.0 == layer)?;
-        let slice = |at: usize, want: Option<bool>| {
+        let slice = |at: usize, want: Option<bool>, is_bc5_normal: bool| {
             let Some(compressed) = want else { return Mips::new() };
             let src = &self.data[at..at + self.slice_bytes];
             match self.stored {
                 Stored::Rgba8 => finish(mip_chain(src.to_vec(), self.size), self.size, compressed),
                 Stored::Bc3 => finish(mip_chain(decode_bc3(src, self.size, self.size), self.size), self.size, compressed),
-                Stored::Bc7 => {
+                Stored::Bc7 | Stored::Bc7Bc5 => {
                     let mut rest = src;
                     mip_sizes(self.size)
                         .map(|size| {
                             let (mip, after) = rest.split_at(bc7::image_bytes(size));
                             rest = after;
-                            if compressed { mip.to_vec() } else { bc7::decode(mip, size) }
+                            if is_bc5_normal {
+                                let rgba = decode_bc5(mip, size, size);
+                                if compressed { bc7::encode(&rgba, size) } else { rgba }
+                            } else if compressed {
+                                mip.to_vec()
+                            } else {
+                                bc7::decode(mip, size)
+                            }
                         })
                         .collect()
                 }
             }
         };
-        Some([slice(ar, want[0]), slice(nh, want[1])])
+        let bc5_nh = self.stored == Stored::Bc7Bc5;
+        Some([slice(ar, want[0], false), slice(nh, want[1], bc5_nh)])
     }
 }
 
@@ -166,6 +210,53 @@ type Mips = Vec<Vec<u8>>;
 
 fn mip_sizes(size: usize) -> impl Iterator<Item = usize> {
     (0..=size.ilog2()).map(move |m| size >> m)
+}
+
+/// Decodes a BC5 (RGTC2) 2-channel normal texture into 4-channel `(nx, ny, cavity=255, height=128)`.
+fn decode_bc5(src: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    let bw = w.div_ceil(4);
+    let bh = h.div_ceil(4);
+    let decode_chan = |b: &[u8]| -> [u8; 16] {
+        let (a0, a1) = (b[0] as u32, b[1] as u32);
+        let mut pal = [0u8; 8];
+        pal[0] = a0 as u8;
+        pal[1] = a1 as u8;
+        if a0 > a1 {
+            for k in 1..7 {
+                pal[k + 1] = (((7 - k as u32) * a0 + k as u32 * a1 + 3) / 7) as u8;
+            }
+        } else {
+            for k in 1..5 {
+                pal[k + 1] = (((5 - k as u32) * a0 + k as u32 * a1 + 2) / 5) as u8;
+            }
+            pal[6] = 0;
+            pal[7] = 255;
+        }
+        let bits = u64::from_le_bytes([b[2], b[3], b[4], b[5], b[6], b[7], 0, 0]);
+        std::array::from_fn(|i| pal[((bits >> (i * 3)) & 7) as usize])
+    };
+    for by in 0..bh {
+        for bx in 0..bw {
+            let off = (by * bw + bx) * 16;
+            let r = decode_chan(&src[off..off + 8]);
+            let g = decode_chan(&src[off + 8..off + 16]);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= h { continue; }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= w { continue; }
+                    let dst = (y * w + x) * 4;
+                    out[dst] = r[py * 4 + px];
+                    out[dst + 1] = g[py * 4 + px];
+                    out[dst + 2] = 255;
+                    out[dst + 3] = 128;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Level 0 of an RGBA8 image and its box-filtered mips. Without them, minified samples alias into noise.
@@ -1376,6 +1467,20 @@ mod tests {
         assert!(broken(5, 16).is_err(), "4096 pixels");
         assert!(broken(16, LAYER_COUNT as u8).is_err(), "layer");
         assert!(broken(20, 1).is_err(), "mode 0");
+    }
+
+    #[test]
+    fn pack_wtx2_and_bc5_decode_roundtrip() {
+        let ar = [120u8, 135, 110, 190].repeat(TEX_SIZE * TEX_SIZE);
+        let nh = [128u8, 128, 240, 100].repeat(TEX_SIZE * TEX_SIZE);
+        let packed = TexturePack::pack_wtx2(TEX_SIZE, &[(MAT_STONE, &ar, &nh)]).expect("packed");
+        let parsed = TexturePack::parse(&packed).expect("parsed");
+        assert_eq!((parsed.size(), parsed.layer_count()), (TEX_SIZE, 1));
+        let mut block = [0u8; 16];
+        block[0] = 140; block[1] = 140;
+        block[8] = 116; block[9] = 116;
+        let dec = decode_bc5(&block, 4, 4);
+        assert!(dec.chunks_exact(4).all(|p| p == [140, 116, 255, 128]));
     }
 
     #[test]
