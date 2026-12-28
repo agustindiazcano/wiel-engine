@@ -280,6 +280,47 @@ fn f32_to_f16(v: f32) -> u16 {
     sign | half
 }
 
+/// Per-instance current + previous affine transform for the `Rg16Float` velocity pass (96 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct VelocityInstance {
+    pub curr_rows: [[f32; 4]; 3],
+    pub prev_rows: [[f32; 4]; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<VelocityInstance>() == 96);
+
+impl VelocityInstance {
+    pub const ATTRIBS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        3 => Float32x4,
+        4 => Float32x4,
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+    ];
+
+    #[inline]
+    pub fn from_instance(curr: InstanceRaw, prev_model: glam::Mat4) -> Self {
+        Self {
+            curr_rows: curr.rows,
+            prev_rows: [
+                prev_model.row(0).to_array(),
+                prev_model.row(1).to_array(),
+                prev_model.row(2).to_array(),
+            ],
+        }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VelocityInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBS,
+        }
+    }
+}
+
 /// Compact 32-byte GPU-animated creature instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -298,11 +339,25 @@ impl CreatureInstance {
         5 => Unorm8x4,
     ];
 
+    pub const PREV_ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        6 => Float32x4,
+        7 => Float32x3,
+        8 => Unorm8x4,
+    ];
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CreatureInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &Self::ATTRIBS,
+        }
+    }
+
+    pub fn prev_desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<CreatureInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::PREV_ATTRIBS,
         }
     }
 }

@@ -89,6 +89,8 @@ pub struct Quality {
     pub sharpen: f32,
     /// Shutter time over the time of a frame: 0 is off and 0.5 is film.
     pub motion_blur: f32,
+    /// Per-object screen-space velocity vectors (`Rg16Float`) for moving units, vehicles, and creatures.
+    pub object_velocity: bool,
 
     /// Side of the shadow map in texels (1024..8192).
     pub shadow_size: u32,
@@ -176,6 +178,7 @@ impl Default for Quality {
             taa: false,
             sharpen: 0.0,
             motion_blur: 0.0,
+            object_velocity: false,
             shadow_size: 1024,
             shadow_filter: 1,
             far_shadows: false,
@@ -229,6 +232,7 @@ impl Quality {
             taa: true,
             sharpen: 0.35,
             motion_blur: 0.25,
+            object_velocity: false,
             shadow_size: 2048,
             shadow_filter: 2,
             far_shadows: true,
@@ -277,6 +281,7 @@ impl Quality {
             aa: AaMode::Taa,
             taa: true,
             sharpen: 0.25,
+            object_velocity: true,
             shadow_filter: 0,
             environment: true,
             wet_surfaces: true,
@@ -433,6 +438,11 @@ impl Quality {
     /// Whether screen-space indirect lighting (SSGI color bounce) is active.
     pub(crate) fn uses_ssgi(&self) -> bool {
         self.advanced && matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh)
+    }
+
+    /// Whether the per-object velocity pass (`Rg16Float`) is active for TAA or motion blur.
+    pub(crate) fn uses_velocity(&self) -> bool {
+        self.advanced && self.object_velocity && (self.uses_taa() || self.motion_blur > 0.0)
     }
 }
 

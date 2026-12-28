@@ -7,7 +7,7 @@ struct Post {
     light_view_proj: mat4x4<f32>,
     eye: vec4<f32>,      // w = time
     sun: vec4<f32>,      // w = radius of the occlusion in meters
-    sun_color: vec4<f32>,
+    sun_color: vec4<f32>, // w = 1 when per-object velocity buffer is active
     ray: vec4<f32>,      // From the eye to the top left corner, one meter along the view
     ray_x: vec4<f32>,
     ray_y: vec4<f32>,
@@ -34,6 +34,7 @@ struct Post {
 @group(0) @binding(5) var shadow_map: texture_depth_2d;
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var tex_c: texture_2d<f32>;
+@group(0) @binding(8) var tex_vel: texture_2d<f32>;
 
 const PI: f32 = 3.14159265359;
 
@@ -448,24 +449,40 @@ fn fs_resolve(in: FsIn) -> @location(0) vec4<f32> {
     let best = exp(-2.6 * dot(f, f));
     let sum = c0 + c1 * side.x + c2 * side.y + c3 * side.z + c4 * side.w;
     let total = 1.0 + dot(side, vec4<f32>(1.0));
-    // Edges move with what is in front of them.
-    let d0 = textureLoad(tex_raw, clamp(p, vec2<i32>(0), most), 0).r;
-    let d1 = textureLoad(tex_raw, clamp(p + vec2<i32>(-1, -1), vec2<i32>(0), most), 0).r;
-    let d2 = textureLoad(tex_raw, clamp(p + vec2<i32>(1, -1), vec2<i32>(0), most), 0).r;
-    let d3 = textureLoad(tex_raw, clamp(p + vec2<i32>(-1, 1), vec2<i32>(0), most), 0).r;
-    let d4 = textureLoad(tex_raw, clamp(p + vec2<i32>(1, 1), vec2<i32>(0), most), 0).r;
-    let near = min(d0, min(min(d1, d2), min(d3, d4)));
+    // Edges move with what is in front of them: pick the closest depth and dilate its object velocity.
+    let p0 = clamp(p, vec2<i32>(0), most);
+    let p1 = clamp(p + vec2<i32>(-1, -1), vec2<i32>(0), most);
+    let p2 = clamp(p + vec2<i32>(1, -1), vec2<i32>(0), most);
+    let p3 = clamp(p + vec2<i32>(-1, 1), vec2<i32>(0), most);
+    let p4 = clamp(p + vec2<i32>(1, 1), vec2<i32>(0), most);
+    let d0 = textureLoad(tex_raw, p0, 0).r;
+    let d1 = textureLoad(tex_raw, p1, 0).r;
+    let d2 = textureLoad(tex_raw, p2, 0).r;
+    let d3 = textureLoad(tex_raw, p3, 0).r;
+    let d4 = textureLoad(tex_raw, p4, 0).r;
+    var near = d0;
+    var best_p = p0;
+    if (d1 < near) { near = d1; best_p = p1; }
+    if (d2 < near) { near = d2; best_p = p2; }
+    if (d3 < near) { near = d3; best_p = p3; }
+    if (d4 < near) { near = d4; best_p = p4; }
     let far_d = max(d0, max(max(d1, d2), max(d3, d4)));
     let now = sum / total;
-    let old_uv = moved(in.uv, meters(near));
+    var delta_uv = vec2<f32>(0.0);
+    if (post.sun_color.w > 0.5) {
+        delta_uv = textureLoad(tex_vel, best_p, 0).rg;
+    }
+    let old_uv = moved(in.uv, meters(near)) + delta_uv;
     if (post.jitter.z == 0.0 || any(old_uv < vec2<f32>(0.0)) || any(old_uv > vec2<f32>(1.0))) {
         return vec4<f32>(expand(ycocg_to_rgb(now)), 1.0);
     }
     let mean = (c0 + c1 + c2 + c3 + c4) * 0.2;
     let variance = max((c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3 + c4 * c4) * 0.2 - mean * mean, vec3<f32>(0.0));
-    // Tighten variance box on depth edges (disocclusion rejection, SGSR 2 style) to eliminate unit trails.
+    // Tighten variance box on depth edges & moving objects (SGSR 2 style) to eliminate unit/vehicle ghosting.
     let edge_gap = clamp((meters(far_d) - meters(near)) / max(meters(near) * 0.15, 0.2), 0.0, 1.0);
-    let gamma = mix(1.30, 0.82, edge_gap);
+    let obj_speed = length(delta_uv * post.size.zw);
+    let moving_tighten = clamp(obj_speed * 0.12, 0.0, 1.0);
+    let gamma = mix(1.30, 0.78, max(edge_gap, moving_tighten * 0.75));
     let spread = sqrt(variance) * gamma;
     let speed = length((in.uv - old_uv) * post.size.zw);
     var last: vec3<f32>;
@@ -478,8 +495,8 @@ fn fs_resolve(in: FsIn) -> @location(0) vec4<f32> {
     let away = old - mean;
     let over = abs(away) / max(spread, vec3<f32>(1e-4));
     let kept = mean + away / max(max(over.x, max(over.y, over.z)), 1.0);
-    let share = 0.04 + 0.10 * best + min(speed * 0.005, 0.10) + edge_gap * 0.12;
-    return vec4<f32>(expand(ycocg_to_rgb(mix(kept, now, clamp(share, 0.04, 0.45)))), 1.0);
+    let share = 0.04 + 0.10 * best + min(speed * 0.005, 0.10) + edge_gap * 0.12 + moving_tighten * 0.08;
+    return vec4<f32>(expand(ycocg_to_rgb(mix(kept, now, clamp(share, 0.04, 0.50)))), 1.0);
 }
 
 // ---------------------------------------------------------------- bloom
@@ -705,8 +722,13 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
 
     var blur_mix = 0.0;
     if (post.q0.w > 0.0) {
-        let d = textureLoad(tex_raw, vec2<i32>(in.uv * post.size.xy), 0).r;
-        var step = (in.uv - moved(in.uv, meters(d))) * post.q0.w;
+        let px = clamp(vec2<i32>(in.uv * post.size.xy), vec2<i32>(0), vec2<i32>(post.size.xy) - 1);
+        let d = textureLoad(tex_raw, px, 0).r;
+        var delta_uv = vec2<f32>(0.0);
+        if (post.sun_color.w > 0.5) {
+            delta_uv = textureLoad(tex_vel, px, 0).rg;
+        }
+        var step = (in.uv - (moved(in.uv, meters(d)) + delta_uv)) * post.q0.w;
         let long = length(step * post.size.zw);
         if (long > 1.5 && long < 1000.0 && post.jitter.z > 0.0) {
             blur_mix = smoothstep(1.5, 5.0, long);

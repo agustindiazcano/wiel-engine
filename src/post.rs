@@ -87,12 +87,16 @@ mod step {
     pub const OCCLUSION: u8 = 2;
     pub const OCCLUSION_BLUR: u8 = 3;
     pub const SCENE: u8 = 4;
-    pub const SHAFTS: u8 = 5;
-    pub const SHAFTS_BLUR: u8 = 6;
-    pub const RESOLVE: u8 = 7;
-    pub const BLOOM: u8 = 8;
-    pub const COMPOSITE: u8 = 9;
+    pub const VELOCITY: u8 = 5;
+    pub const SHAFTS: u8 = 6;
+    pub const SHAFTS_BLUR: u8 = 7;
+    pub const RESOLVE: u8 = 8;
+    pub const BLOOM: u8 = 9;
+    pub const COMPOSITE: u8 = 10;
 }
+
+/// Format of the per-object screen-space velocity delta target (`obj_old_uv - cam_old_uv`).
+pub const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
 /// What decides which images a frame needs.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -103,6 +107,7 @@ struct Needs {
     half_depth: bool,
     light: bool,
     gi: bool,
+    velocity: bool,
     shafts: bool,
     /// Whether the finished image is kept for the next frame.
     history: bool,
@@ -119,6 +124,7 @@ impl Needs {
             half_depth: q.reads_screen(),
             light: q.ao_taps > 0 || q.contact_shadows || q.gi_mode != GiMode::Off || q.skylighting,
             gi: q.uses_ssgi(),
+            velocity: q.uses_velocity(),
             shafts: q.light_shafts > 0,
             history: q.keeps_history(),
             joined: q.uses_taa(),
@@ -139,6 +145,7 @@ struct Set<T> {
     /// Before and after the blur.
     light: Option<[T; 2]>,
     gi: Option<[T; 2]>,
+    velocity: Option<T>,
     shafts: Option<[T; 2]>,
     /// Two that take turns if each frame reads the last one, or one that is written over.
     history: Vec<T>,
@@ -153,6 +160,7 @@ impl<T> Set<T> {
             half_depth: self.half_depth.map(&mut f),
             light: self.light.map(|a| a.map(&mut f)),
             gi: self.gi.map(|a| a.map(&mut f)),
+            velocity: self.velocity.map(&mut f),
             shafts: self.shafts.map(|a| a.map(&mut f)),
             history: self.history.into_iter().map(&mut f).collect(),
             bloom: self.bloom.into_iter().map(&mut f).collect(),
@@ -178,6 +186,7 @@ impl Set<TargetRequest> {
                 [step::OCCLUSION..=step::OCCLUSION_BLUR, step::OCCLUSION_BLUR..=step::SCENE].map(|life| image("screen_light", small, LIGHT_FORMAT, life))
             }),
             gi: n.gi.then(|| [step::OCCLUSION..=step::OCCLUSION_BLUR, step::OCCLUSION_BLUR..=step::SCENE].map(|life| image("screen_gi", small, hdr_format, life))),
+            velocity: n.velocity.then(|| image("scene_velocity", n.drawn, VELOCITY_FORMAT, step::VELOCITY..=step::COMPOSITE)),
             shafts: n.shafts.then(|| {
                 [step::SHAFTS..=step::SHAFTS_BLUR, step::SHAFTS_BLUR..=step::COMPOSITE].map(|life| image("light_shafts", half(small), hdr_format, life))
             }),
@@ -190,7 +199,11 @@ impl Set<TargetRequest> {
     fn list(&self) -> Vec<TargetRequest> {
         let mut all = vec![self.depth.clone(), self.hdr.clone()];
         all.extend(self.half_depth.clone());
-        for pair in [&self.light, &self.gi, &self.shafts].into_iter().flatten() {
+        for pair in [&self.light, &self.gi].into_iter().flatten() {
+            all.extend(pair.iter().cloned());
+        }
+        all.extend(self.velocity.clone());
+        for pair in [&self.shafts].into_iter().flatten() {
             all.extend(pair.iter().cloned());
         }
         all.extend(self.history.iter().chain(&self.bloom).cloned());
@@ -273,6 +286,8 @@ pub struct Post {
     pub blank: wgpu::TextureView,
     /// Black, for disabled additive buffers (`screen_gi`).
     pub black: wgpu::TextureView,
+    /// Zero velocity delta (`Rg16Float`), used when per-object velocity is disabled.
+    pub zero_vel: wgpu::TextureView,
     pub blank_depth: wgpu::TextureView,
     hdr_format: wgpu::TextureFormat,
     pipelines: Option<Pipelines>,
@@ -328,6 +343,7 @@ impl Post {
                 entry(5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
                 texture(7, true),
+                texture(8, false),
             ],
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -358,6 +374,14 @@ impl Post {
         };
         let blank = device.create_texture_with_data(queue, &white, Default::default(), &[255; 4]).create_view(&Default::default());
         let black = device.create_texture_with_data(queue, &wgpu::TextureDescriptor { label: Some("black"), ..white }, Default::default(), &[0; 4]).create_view(&Default::default());
+        let zero_vel = device
+            .create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor { label: Some("zero_vel"), format: VELOCITY_FORMAT, ..white },
+                Default::default(),
+                &[0; 4],
+            )
+            .create_view(&Default::default());
         let blank_depth = TargetKey::new((1, 1), wgpu::TextureFormat::Depth16Unorm).create(device, "blank_depth").create_view(&Default::default());
         Self {
             layout,
@@ -366,6 +390,7 @@ impl Post {
             compare,
             blank,
             black,
+            zero_vel,
             blank_depth,
             hdr_format,
             pipelines: None,
@@ -380,7 +405,8 @@ impl Post {
         }
     }
 
-    fn input(&self, device: &wgpu::Device, a: &wgpu::TextureView, b: &wgpu::TextureView, raw: &wgpu::TextureView, shadow: &wgpu::TextureView, c: &wgpu::TextureView) -> wgpu::BindGroup {
+    #[allow(clippy::too_many_arguments)]
+    fn input(&self, device: &wgpu::Device, a: &wgpu::TextureView, b: &wgpu::TextureView, raw: &wgpu::TextureView, shadow: &wgpu::TextureView, c: &wgpu::TextureView, vel: &wgpu::TextureView) -> wgpu::BindGroup {
         let entry = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post_input"),
@@ -394,6 +420,7 @@ impl Post {
                 entry(5, shadow),
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.compare) },
                 entry(7, c),
+                entry(8, vel),
             ],
         })
     }
@@ -468,7 +495,7 @@ impl Post {
     fn make_sky(&self, device: &wgpu::Device) -> Sky {
         let sky = sky_key(self.hdr_format).create(device, "sky_image");
         let mips: Vec<_> = (0..SKY_MIPS).map(|m| sky.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
-        let inputs = mips[..SKY_MIPS as usize - 1].iter().map(|m| self.input(device, m, &self.blank, &self.blank, &self.blank_depth, &self.blank)).collect();
+        let inputs = mips[..SKY_MIPS as usize - 1].iter().map(|m| self.input(device, m, &self.blank, &self.blank, &self.blank_depth, &self.blank, &self.zero_vel)).collect();
         Sky { view: sky.create_view(&Default::default()), mips, inputs, key: [0; 20], age: SKY_FRAMES }
     }
 
@@ -526,7 +553,8 @@ impl Post {
         let mut textures = pool.arrange(&wanted.list(), |t| t.key.create(device, t.label)).into_iter();
         let v = wanted.map(|_| textures.next().expect("one for each").create_view(&Default::default()));
 
-        let (w, d) = (&self.blank, &self.blank_depth);
+        let (w, d, zv) = (&self.blank, &self.blank_depth, &self.zero_vel);
+        let vel = v.velocity.as_ref().unwrap_or(zv);
         let half_depth = v.half_depth.as_ref().unwrap_or(w);
         let glow = v.bloom.first().unwrap_or(w);
         let history = |i: usize| v.history.get(i).or(v.history.first()).unwrap_or(w);
@@ -537,16 +565,16 @@ impl Post {
         let shafts = v.shafts.as_ref().map_or(w, |s| &s[1]);
         self.images = Some(Images {
             needs,
-            half_depth_in: needs.half_depth.then(|| self.input(device, w, w, &v.depth, d, w)),
-            occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, half_depth, d, w)),
-            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, w)),
-            shafts_in: self.input(device, w, w, half_depth, shadow, w),
-            shafts_blur_in: v.shafts.as_ref().map(|s| self.input(device, &s[0], w, half_depth, d, w)),
-            resolve_in: [1, 0].map(|old| self.input(device, &v.hdr, last(old), &v.depth, d, w)),
-            first_in: sources.map(|s| self.input(device, s, w, w, d, w)),
-            composite_in: sources.map(|s| self.input(device, s, glow, &v.depth, d, shafts)),
-            down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w)).collect(),
-            up_in: v.bloom.iter().skip(1).map(|b| self.input(device, b, w, w, d, w)).collect(),
+            half_depth_in: needs.half_depth.then(|| self.input(device, w, w, &v.depth, d, w, zv)),
+            occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, half_depth, d, w, zv)),
+            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, w, zv)),
+            shafts_in: self.input(device, w, w, half_depth, shadow, w, zv),
+            shafts_blur_in: v.shafts.as_ref().map(|s| self.input(device, &s[0], w, half_depth, d, w, zv)),
+            resolve_in: [1, 0].map(|old| self.input(device, &v.hdr, last(old), &v.depth, d, w, vel)),
+            first_in: sources.map(|s| self.input(device, s, w, w, d, w, zv)),
+            composite_in: sources.map(|s| self.input(device, s, glow, &v.depth, d, shafts, vel)),
+            down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
+            up_in: v.bloom.iter().skip(1).map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
             views: v,
         });
         true
@@ -562,6 +590,10 @@ impl Post {
 
     pub fn hdr(&self) -> &wgpu::TextureView {
         &self.images().views.hdr
+    }
+
+    pub fn velocity(&self) -> Option<&wgpu::TextureView> {
+        self.images().views.velocity.as_ref()
     }
 
     /// Images that the scene reads: screen light, half depth, the two history frames, and screen GI.
@@ -640,7 +672,7 @@ impl Post {
             light_view_proj: v.light_view_proj.to_cols_array_2d(),
             eye: put(v.eye, v.time),
             sun: put(v.sun_dir, 0.9),
-            sun_color: put(v.sun_color.into(), 0.0),
+            sun_color: put(v.sun_color.into(), (self.images().needs.velocity && self.valid) as u32 as f32),
             ray: put(corner, 0.0),
             ray_x: put(right - corner, 0.0),
             ray_y: put(down - corner, 0.0),
@@ -865,5 +897,12 @@ mod tests {
         assert_eq!(count(Quality::medium()), 2);
         assert_eq!(count(still), 1);
         assert_eq!(count(Quality { reflections: 0, ..still }), 0);
+        // Velocity target is allocated only when object_velocity is enabled and TAA or motion blur is on.
+        let has_vel = |q: Quality| Set::wanted(&Needs::new(&q, (1280, 720), (1280, 720)), HISTORY_FORMAT).velocity.is_some();
+        assert!(!has_vel(Quality::default()));
+        assert!(!has_vel(Quality::classic_ultra()));
+        assert!(has_vel(Quality::low()));
+        assert!(has_vel(Quality::high()));
+        assert!(!has_vel(Quality { aa: AaMode::Off, taa: false, motion_blur: 0.0, ..Quality::high() }));
     }
 }

@@ -23,7 +23,7 @@ use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRA
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -86,11 +86,19 @@ struct Advanced {
     /// Without sky, water nor sprites, which are the ones of `near`.
     far: ScenePipelines,
     depth: DepthPipelines,
+    velocity: VelocityPipelines,
     sky_image: wgpu::RenderPipeline,
 }
 
 /// Depth of the whole scene, before it is shaded.
 struct DepthPipelines {
+    statics: wgpu::RenderPipeline,
+    /// One per rig.
+    creatures: Vec<wgpu::RenderPipeline>,
+}
+
+/// Per-object velocity delta (`Rg16Float`) pipelines for moving actors.
+struct VelocityPipelines {
     statics: wgpu::RenderPipeline,
     /// One per rig.
     creatures: Vec<wgpu::RenderPipeline>,
@@ -235,6 +243,13 @@ struct CreatureBatch {
     shadow: Vec<CreatureInstance>,
     buffer: wgpu::Buffer,
     capacity: usize,
+    vel_near_curr: Vec<CreatureInstance>,
+    vel_near_prev: Vec<CreatureInstance>,
+    vel_far_curr: [Vec<CreatureInstance>; MAX_LODS],
+    vel_far_prev: [Vec<CreatureInstance>; MAX_LODS],
+    vel_curr_buf: Option<wgpu::Buffer>,
+    vel_prev_buf: Option<wgpu::Buffer>,
+    vel_capacity: usize,
 }
 
 impl CreatureBatch {
@@ -250,6 +265,13 @@ impl CreatureBatch {
             shadow: Vec::with_capacity(cap),
             buffer: create_creature_buffer(device, creature.label, cap),
             capacity: cap,
+            vel_near_curr: Vec::new(),
+            vel_near_prev: Vec::new(),
+            vel_far_curr: std::array::from_fn(|_| Vec::new()),
+            vel_far_prev: std::array::from_fn(|_| Vec::new()),
+            vel_curr_buf: None,
+            vel_prev_buf: None,
+            vel_capacity: 0,
         }
     }
 
@@ -257,6 +279,14 @@ impl CreatureBatch {
         self.near.clear();
         self.far.iter_mut().for_each(Vec::clear);
         self.shadow.clear();
+        self.vel_near_curr.clear();
+        self.vel_near_prev.clear();
+        self.vel_far_curr.iter_mut().for_each(Vec::clear);
+        self.vel_far_prev.iter_mut().for_each(Vec::clear);
+    }
+
+    fn vel_len(&self) -> usize {
+        self.vel_near_curr.len() + self.vel_far_curr.iter().map(Vec::len).sum::<usize>()
     }
 
     fn visible(&self) -> u32 {
@@ -271,6 +301,51 @@ impl CreatureBatch {
         }
         let parts = std::iter::once(&self.near).chain(&self.far).chain(std::iter::once(&self.shadow));
         uploader.write(&self.buffer, len, parts.map(Vec::as_slice));
+        let vlen = self.vel_len();
+        if vlen > 0 {
+            if vlen > self.vel_capacity {
+                self.vel_capacity = vlen.max(64).next_power_of_two();
+                self.vel_curr_buf = Some(create_creature_buffer(uploader.device, "creature_vel_curr", self.vel_capacity));
+                self.vel_prev_buf = Some(create_creature_buffer(uploader.device, "creature_vel_prev", self.vel_capacity));
+            }
+            let curr_parts = std::iter::once(&self.vel_near_curr).chain(&self.vel_far_curr);
+            let prev_parts = std::iter::once(&self.vel_near_prev).chain(&self.vel_far_prev);
+            uploader.write(self.vel_curr_buf.as_ref().unwrap(), vlen, curr_parts.map(Vec::as_slice));
+            uploader.write(self.vel_prev_buf.as_ref().unwrap(), vlen, prev_parts.map(Vec::as_slice));
+        }
+    }
+
+    fn draw_velocity(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
+        let (Some(curr_buf), Some(prev_buf)) = (&self.vel_curr_buf, &self.vel_prev_buf) else {
+            return (0, 0);
+        };
+        if self.vel_len() == 0 {
+            return (0, 0);
+        }
+        let near = &arena.meshes[self.mesh_near];
+        let far = &arena.meshes[self.mesh_far];
+        let mut start = self.vel_near_curr.len() as u32;
+        let levels = self.vel_far_curr.iter().enumerate().map(|(i, bucket)| {
+            let range = start..start + bucket.len() as u32;
+            start = range.end;
+            (far, far.lods[i.min(far.lods.len() - 1)].range.clone(), range)
+        });
+        let detailed = (near, near.lods[0].range.clone(), 0..self.vel_near_curr.len() as u32);
+        let (mut draws, mut tris) = (0, 0);
+        for (mesh, indices, instances) in std::iter::once(detailed).chain(levels) {
+            if instances.is_empty() {
+                continue;
+            }
+            if draws == 0 {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(1, curr_buf.slice(..));
+                pass.set_vertex_buffer(2, prev_buf.slice(..));
+            }
+            tris += indices.len() as u32 / 3 * instances.len() as u32;
+            arena.draw(pass, mesh, indices, instances);
+            draws += 1;
+        }
+        (draws, tris)
     }
 
     /// Returns (draw calls, triangles).
@@ -478,6 +553,11 @@ pub struct Renderer {
 
     // Dynamic instance batching, per mesh and detail level
     pending_instances: Vec<[Vec<InstanceRaw>; BUCKETS]>,
+    /// Moving instances with previous-frame transforms for the per-object velocity pass.
+    pending_velocity: Vec<[Vec<VelocityInstance>; MAX_LODS]>,
+    velocity_batches: Vec<DrawBatch>,
+    velocity_buffer: Option<wgpu::Buffer>,
+    velocity_capacity: usize,
     /// Moving casters, and static ones gathered only in frames that draw them.
     dynamic_casters: Vec<Vec<InstanceRaw>>,
     static_casters: Vec<Vec<InstanceRaw>>,
@@ -1020,6 +1100,10 @@ impl Renderer {
             belt: StagingBelt::new(UPLOAD_CHUNK_SIZE),
             arena,
             pending_instances: meshes.iter().map(|_| std::array::from_fn(|_| Vec::new())).collect(),
+            pending_velocity: meshes.iter().map(|_| std::array::from_fn(|_| Vec::new())).collect(),
+            velocity_batches: Vec::with_capacity(meshes.len()),
+            velocity_buffer: None,
+            velocity_capacity: 0,
             dynamic_casters: vec![Vec::new(); meshes.len()],
             static_casters: vec![Vec::new(); meshes.len()],
             draw_batches: Vec::with_capacity(meshes.len() * MAX_LODS),
@@ -1063,6 +1147,7 @@ impl Renderer {
         self.materials.load(used_materials(meshes));
         self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
+        self.pending_velocity.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
         self.static_casters.resize_with(meshes.len(), Vec::new);
         self.far_casters.resize_with(meshes.len(), Vec::new);
@@ -1164,6 +1249,9 @@ impl Renderer {
         muzzle_intensity: f32,
     ) {
         for bucket in self.pending_instances.iter_mut().flatten() {
+            bucket.clear();
+        }
+        for bucket in self.pending_velocity.iter_mut().flatten() {
             bucket.clear();
         }
         for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters).chain(&mut self.far_casters) {
@@ -1337,7 +1425,15 @@ impl Renderer {
             models: self.pbr_assets.bytes(),
             targets: self.render_target_bytes(),
             geometry: self.arena.bytes(),
-            dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
+            dynamic: self.instance_buffer.size()
+                + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
+                + self.sprite_buffer.size()
+                + self.hud_buffer.size()
+                + self.creatures.iter().map(|c| {
+                    c.buffer.size()
+                        + c.vel_curr_buf.as_ref().map_or(0, wgpu::Buffer::size)
+                        + c.vel_prev_buf.as_ref().map_or(0, wgpu::Buffer::size)
+                }).sum::<u64>(),
         }
     }
 
@@ -1434,12 +1530,21 @@ impl Renderer {
             let modules = scene_modules(&self.device, GraphicsMode::Photoreal, &self.rigs, dir);
             let build = |shading| scene_pipelines(&self.device, GraphicsMode::Photoreal, &self.scene_layout, &modules, &sky, self.hdr_format, shading);
             let depth = |module: &wgpu::ShaderModule, instances| geometry_pipeline(&self.device, &self.scene_layout, module, instances, None, Stage::DepthOnly, Shading::Near);
+            let vel_static_mod = shaders::module(&self.device, "velocity_static", wgsl!(in dir; "common.wgsl", "vs_static.wgsl", "velocity_static.wgsl"));
+            let vel_creatures = self.rigs.iter().map(|r| {
+                let m = shaders::module(&self.device, "velocity_creature", r.velocity_module(dir));
+                create_velocity_pipeline(&self.device, &self.scene_layout, &m, &[Vertex::desc(), CreatureInstance::desc(), CreatureInstance::prev_desc()])
+            }).collect();
             self.fancy = Some(Advanced {
                 near: build(Shading::Near),
                 far: build(Shading::Far),
                 depth: DepthPipelines {
                     statics: depth(&modules.statics, InstanceRaw::desc()),
                     creatures: modules.creatures.iter().map(|m| depth(m, CreatureInstance::desc())).collect(),
+                },
+                velocity: VelocityPipelines {
+                    statics: create_velocity_pipeline(&self.device, &self.scene_layout, &vel_static_mod, &[Vertex::desc(), VelocityInstance::desc()]),
+                    creatures: vel_creatures,
                 },
                 sky_image: create_sky_image_pipeline(&self.device, &self.scene_layout, &sky, self.hdr_format),
             });
@@ -1722,6 +1827,25 @@ impl Renderer {
         }
     }
 
+    /// Submits a moving instance together with its previous-frame transform so TAA and motion blur
+    /// receive exact per-object screen-space velocity vectors.
+    pub fn submit_moving(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, prev_model: Mat4, center: Vec3, radius: f32) {
+        let mesh = mesh.into();
+        let lod = self.submit_visible(mesh, instance, center, radius, false);
+        if let Some(lod) = lod {
+            if self.advanced && self.quality.uses_velocity() && !self.arena.meshes[mesh.0].traits.water {
+                let vel = VelocityInstance::from_instance(instance, prev_model);
+                if velocity_differs(&vel) {
+                    self.pending_velocity[mesh.0][lod % MAX_LODS].push(vel);
+                }
+            }
+        }
+        if self.casts_into_shadow_map(mesh, center, radius) && self.shadow_reaches_view(center, radius) {
+            let caster = self.shadow_mesh(mesh);
+            self.dynamic_casters[caster].push(instance);
+        }
+    }
+
     /// Submits an instance that never changes: its shadow is cached.
     pub fn submit_static(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
@@ -1734,22 +1858,22 @@ impl Renderer {
         self.keep_static_caster(mesh.into(), instance, center, radius);
     }
 
-    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) {
+    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) -> Option<usize> {
         if self.dump_request.is_some() {
             self.dump_all.push((mesh.0, instance));
         }
         if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
             self.culled_count += 1;
-            return;
+            return None;
         }
         let d2 = center.distance_squared(self.camera_pos);
         if radius > 0.0 && radius * radius < d2 * self.min_angle * self.min_angle {
             self.culled_count += 1;
-            return;
+            return None;
         }
         if self.occluded(center, radius) {
             self.culled_count += 1;
-            return;
+            return None;
         }
         let mesh_idx = mesh.0;
         let lod = if radius > 0.0 {
@@ -1771,6 +1895,7 @@ impl Renderer {
                 }
             }
         }
+        Some(lod)
     }
 
     /// Whether a moving caster's shadow can be on screen. Static casters skip this test, since
@@ -1822,6 +1947,16 @@ impl Renderer {
     }
 
     pub fn submit_character(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        self.submit_character_inner(id.into().0, bones, None, tint, center, radius);
+    }
+
+    /// Submits a textured character with its previous-frame bone transforms for skeletal velocity vectors.
+    pub fn submit_character_moving(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], prev_bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        let prev = (self.advanced && self.quality.uses_velocity()).then_some(prev_bones);
+        self.submit_character_inner(id.into().0, bones, prev, tint, center, radius);
+    }
+
+    fn submit_character_inner(&mut self, id: usize, bones: &[Mat4; BONES], prev_bones: Option<&[Mat4; BONES]>, tint: [f32; 4], center: Vec3, radius: f32) {
         let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
@@ -1831,14 +1966,14 @@ impl Renderer {
         let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
         let cheap = distance * distance > self.detail2;
         if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
-            c.push(id.into().0, bones, tint, visible.then_some(lod), shadow, false, cheap);
+            c.push(id, bones, prev_bones, tint, visible.then_some(lod), shadow, false, cheap);
         }
     }
 
     /// First-person arms: only the arm triangles, never culled, without a shadow.
     pub fn submit_character_arms(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4]) {
         if let Some(c) = &mut self.characters {
-            c.push(id.into().0, bones, tint, Some(0), false, true, false);
+            c.push(id.into().0, bones, None, tint, Some(0), false, true, false);
         }
     }
 
@@ -1871,6 +2006,28 @@ impl Renderer {
         let mesh = self.creatures[id].mesh_far;
         let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
         push_creature(&mut self.creatures[id], inst, visible, level, shadow);
+    }
+
+    /// Queues a GPU-animated creature together with its previous-frame animation state for velocity vectors.
+    pub fn submit_creature_moving(&mut self, id: impl Into<CreatureIndex>, inst: CreatureInstance, prev_inst: CreatureInstance, center: Vec3, radius: f32) {
+        let id = id.into().0;
+        let mesh = self.creatures[id].mesh_far;
+        let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
+        let batch = &mut self.creatures[id];
+        push_creature(batch, inst, visible, level, shadow);
+        if visible && self.advanced && self.quality.uses_velocity() && (inst.pos_scale != prev_inst.pos_scale || inst.anim_params != prev_inst.anim_params) {
+            match level {
+                Some(l) => {
+                    let slot = l % MAX_LODS;
+                    batch.vel_far_curr[slot].push(inst);
+                    batch.vel_far_prev[slot].push(prev_inst);
+                }
+                None => {
+                    batch.vel_near_curr.push(inst);
+                    batch.vel_near_prev.push(prev_inst);
+                }
+            }
+        }
     }
 
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
@@ -1977,6 +2134,26 @@ impl Renderer {
         if total_packed > 0 {
             self.ensure_instance_capacity(total_packed);
         }
+        self.velocity_batches.clear();
+        let mut vel_packed = 0u32;
+        for lod in 0..MAX_LODS {
+            for (mesh_idx, levels) in self.pending_velocity.iter().enumerate() {
+                let len = levels[lod].len() as u32;
+                if len > 0 {
+                    self.velocity_batches.push(DrawBatch { mesh_idx, lod, start: vel_packed, end: vel_packed + len });
+                    vel_packed += len;
+                }
+            }
+        }
+        if vel_packed as usize > self.velocity_capacity {
+            self.velocity_capacity = (vel_packed as usize).max(64).next_power_of_two();
+            self.velocity_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("velocity_instance_buffer"),
+                size: (self.velocity_capacity * std::mem::size_of::<VelocityInstance>()) as wgpu::BufferAddress,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
         let eye = self.camera_pos;
         self.sprites.sort_unstable_by(|a, b| Vec3::from(b.pos).distance_squared(eye).total_cmp(&Vec3::from(a.pos).distance_squared(eye)));
         if !self.hud_vertices.is_empty() {
@@ -2022,6 +2199,10 @@ impl Renderer {
             .chain(far_statics.iter().map(|b| &self.far_casters[b.mesh_idx]));
         let mut uploader = Uploader { belt: &mut self.belt, device: &self.device, encoder: &mut encoder };
         uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
+        if vel_packed > 0 {
+            let vel_buckets = self.velocity_batches.iter().map(|b| self.pending_velocity[b.mesh_idx][b.lod].as_slice());
+            uploader.write(self.velocity_buffer.as_ref().unwrap(), vel_packed as usize, vel_buckets);
+        }
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
         let far_uniform = SceneUniform { light_view_proj: self.uniform.far_light_view_proj, ..self.uniform };
         let draws_far = self.far_key.is_some() && self.far_key != self.far_shadow_key;
@@ -2410,6 +2591,48 @@ impl Renderer {
         }
 
         if self.advanced {
+            if let (Some(f), Some(vel_view)) = (fancy, self.post.velocity()) {
+                let mut vel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("velocity_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: vel_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: self.post.depth(),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                let (w, h) = self.post.drawn;
+                vel_pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                vel_pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
+                    let (calls, tris) = c.draw_velocity(&mut vel_pass);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                self.arena.bind(&mut vel_pass);
+                for batch in self.creatures.iter().filter(|_| !skips(4)) {
+                    let (calls, tris) = batch.draw_velocity(&mut vel_pass, &self.arena, &f.velocity.creatures[batch.rig]);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                if let Some(vel_buf) = self.velocity_buffer.as_ref().filter(|_| !self.velocity_batches.is_empty()) {
+                    vel_pass.set_pipeline(&f.velocity.statics);
+                    vel_pass.set_vertex_buffer(1, vel_buf.slice(..));
+                    for batch in &self.velocity_batches {
+                        let mesh = &self.arena.meshes[batch.mesh_idx];
+                        let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
+                        triangles += range.len() as u32 / 3 * (batch.end - batch.start);
+                        self.arena.draw(&mut vel_pass, mesh, range, batch.start..batch.end);
+                        draw_calls += 1;
+                    }
+                }
+            }
             self.post.draw_shafts(&mut encoder, self.gpu_timer.as_ref());
             self.post.draw_resolve(&mut encoder, self.gpu_timer.as_ref());
             let mut pass = self.post.composite(&mut encoder, &color_view, self.gpu_timer.as_ref());
@@ -3381,6 +3604,59 @@ fn create_hud_pipeline(
     })
 }
 
+fn velocity_differs(v: &VelocityInstance) -> bool {
+    let mut d = 0.0f32;
+    for r in 0..3 {
+        for c in 0..4 {
+            let x = v.curr_rows[r][c] - v.prev_rows[r][c];
+            d += x * x;
+        }
+    }
+    d > 1e-9
+}
+
+fn create_velocity_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    buffers: &[wgpu::VertexBufferLayout<'static>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("velocity_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_velocity"),
+            buffers,
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_velocity"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: crate::post::VELOCITY_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 fn create_hud_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("hud_vertex_buffer"),
@@ -3449,8 +3725,10 @@ mod shader_tests {
         let modules = [
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "vs_static.wgsl", "velocity_static.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
+            wgsl!("common.wgsl", "character_vs.wgsl", "velocity_character.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
             wgsl!("common.wgsl", "sprite.wgsl"),
             wgsl!("shadow_restore.wgsl"),
