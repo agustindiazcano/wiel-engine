@@ -343,11 +343,17 @@ pub struct Options {
     /// Makes materials and the pipelines of PHOTOREAL when they are first used. Starts sooner,
     /// and pauses for a moment on that first use.
     pub lazy: bool,
+    /// Keeps the material textures in BC7, a quarter of the memory, where the GPU reads it. The
+    /// normals stay in RGBA8 for PHOTOREAL without the advanced renderer, to look exactly the same.
+    /// Off in browsers, which would compress them in a single thread.
+    pub compress_textures: bool,
+    /// Folder where the compressed textures are kept: making them takes a few seconds of processor.
+    pub texture_cache: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false }
+        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false, compress_textures: cfg!(not(target_arch = "wasm32")), texture_cache: None }
     }
 }
 
@@ -484,6 +490,7 @@ pub struct Renderer {
     rigs: Vec<Rig>,
     creatures: Vec<CreatureBatch>,
     characters: Option<Characters>,
+    pbr_assets: crate::pbr_asset::PbrAssetRenderer,
     /// Console switch that forces the procedural soldiers.
     pub procedural_soldiers: bool,
 
@@ -625,8 +632,8 @@ impl Renderer {
 
         let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device, SHADOW_MAP_SIZE));
         let shadow_view = create_shadow_map(&device, "shadow_map", SHADOW_MAP_SIZE);
-        let mut materials = ProceduralTextures::new(&device, &queue, options.lazy);
-        materials.load(&queue, used_materials(meshes));
+        let mut materials = ProceduralTextures::new(&device, options.lazy, options.compress_textures, options.texture_cache.clone());
+        materials.load(used_materials(meshes));
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
@@ -918,6 +925,14 @@ impl Renderer {
             shader_dir,
             &Targets { shadow_bgl: &shadow_bgl, scene_bgl: &scene_bgl, depth: DEPTH_FORMAT, shadow_depth: SHADOW_FORMAT, surface: surface_format, hdr: hdr_format },
         );
+        let pbr_assets = crate::pbr_asset::PbrAssetRenderer::new(
+            &device,
+            &queue,
+            &scene_bgl,
+            surface_format,
+            hdr_format,
+            shader_dir,
+        );
         let sprite_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sprite_buffer"),
             size: (MAX_SPRITES * std::mem::size_of::<Sprite>()) as wgpu::BufferAddress,
@@ -1014,6 +1029,7 @@ impl Renderer {
             rigs: content.rigs.to_vec(),
             creatures,
             characters,
+            pbr_assets,
             procedural_soldiers: false,
             sprites: Vec::with_capacity(MAX_SPRITES),
             sprite_buffer,
@@ -1044,7 +1060,7 @@ impl Renderer {
     /// Replaces the whole list of meshes, for programs that load them while running. Instances
     /// submitted for the current frame are lost, so call it before `begin_frame`.
     pub fn set_meshes(&mut self, meshes: &[OptimizedMesh]) {
-        self.materials.load(&self.queue, used_materials(meshes));
+        self.materials.load(used_materials(meshes));
         self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
@@ -1157,6 +1173,7 @@ impl Renderer {
         if let Some(c) = &mut self.characters {
             c.clear();
         }
+        self.pbr_assets.clear();
         self.sprites.clear();
         self.hud_vertices.clear();
         self.culled_count = 0;
@@ -1312,6 +1329,18 @@ impl Renderer {
         self.can_cull
     }
 
+    /// What the engine keeps on the GPU now. It does not allocate: it can be shown every frame.
+    pub fn memory_use(&self) -> crate::memory::MemoryUse {
+        crate::memory::MemoryUse {
+            materials: self.materials.bytes(),
+            characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
+            models: self.pbr_assets.bytes(),
+            targets: self.render_target_bytes(),
+            geometry: self.arena.bytes(),
+            dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
+        }
+    }
+
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
         self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
@@ -1342,6 +1371,26 @@ impl Renderer {
         if self.advanced { self.post.drawn } else { self.size }
     }
 
+    /// Bind group of the scene without the advanced renderer.
+    fn rebuild_plain_group(&mut self) {
+        let post = &self.post;
+        let plain = SceneInputs {
+            buffer: &self.scene_buffer,
+            shadow: &self.shadow_view,
+            shadow_sampler: &self.shadow_sampler,
+            materials: &self.materials,
+            material_sampler: &self.materials.sampler,
+            screen_light: &post.blank,
+            screen_depth: &post.blank,
+            last_frame: &post.blank,
+            far_shadow: &post.blank_depth,
+            sky: &post.blank,
+            screen_gi: &post.black,
+            post,
+        };
+        self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+    }
+
     /// Makes the images and shaders that the settings need.
     fn prepare_advanced(&mut self) {
         let q = self.quality;
@@ -1353,6 +1402,12 @@ impl Renderer {
             self.prepare_plain();
         }
         let resized = size != self.shadow_size;
+        // Only PHOTOREAL as it always was needs every bit of the normals.
+        let exact_normals = self.graphics_mode == GraphicsMode::Photoreal && !self.advanced;
+        let new_materials = self.materials.prepare(&self.device, &self.queue, exact_normals);
+        if new_materials {
+            self.fancy_groups = None;
+        }
         if resized {
             self.shadow_size = size;
             self.shadow_view = create_shadow_map(&self.device, "shadow_map", size);
@@ -1360,22 +1415,9 @@ impl Renderer {
                 cache.resize(&self.device, size);
             }
             self.static_shadow_key = None;
-            let post = &self.post;
-            let plain = SceneInputs {
-                buffer: &self.scene_buffer,
-                shadow: &self.shadow_view,
-                shadow_sampler: &self.shadow_sampler,
-                materials: &self.materials,
-                material_sampler: &self.materials.sampler,
-                screen_light: &post.blank,
-                screen_depth: &post.blank,
-                last_frame: &post.blank,
-                far_shadow: &post.blank_depth,
-            sky: &post.blank,
-                screen_gi: &post.black,
-                post,
-            };
-            self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+        }
+        if resized || new_materials {
+            self.rebuild_plain_group();
         }
         let wants_timer = self.timing || self.watched || self.advanced && q.target_fps > 0.0;
         if wants_timer != self.gpu_timer.is_some() && self.can_time {
@@ -1617,8 +1659,18 @@ impl Renderer {
 
     /// Overrides material texture layers with an optional [`crate::textures::TexturePack`],
     /// or restores the default procedural textures when `None`.
-    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'_>>) {
-        self.materials.apply_pack(&self.queue, pack);
+    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'static>>) {
+        self.materials.set_pack(pack);
+    }
+
+    /// Changes [`Options::compress_textures`] while running.
+    pub fn set_compress_textures(&mut self, on: bool) {
+        self.materials.set_compressed(&self.device, on);
+    }
+
+    /// GPU memory of the material textures.
+    pub fn material_texture_bytes(&self) -> u64 {
+        self.materials.bytes()
     }
 
     /// Set before begin_frame. Only affects camera visibility, never shadow submissions.
@@ -1790,6 +1842,29 @@ impl Renderer {
         }
     }
 
+    /// Uploads or replaces a generic UV-textured, transmissive, or skinned glTF 2.0 PBR asset in `slot`.
+    pub fn set_pbr_asset(&mut self, slot: usize, asset: Option<&crate::pbr_asset::PbrAssetData>) {
+        self.pbr_assets.set_slot(&self.device, &self.queue, slot, asset);
+    }
+
+    /// Queues a generic PBR asset instance for this frame (with optional glTF animation playback).
+    pub fn submit_pbr_asset(
+        &mut self,
+        slot: usize,
+        model: Mat4,
+        tint: [f32; 4],
+        anim_time: Option<f32>,
+        clip_index: usize,
+        center: Vec3,
+        radius: f32,
+    ) {
+        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+            self.culled_count += 1;
+            return;
+        }
+        self.pbr_assets.submit(slot, model, tint, anim_time, clip_index);
+    }
+
     /// Queues a GPU-animated creature.
     pub fn submit_creature(&mut self, id: impl Into<CreatureIndex>, inst: CreatureInstance, center: Vec3, radius: f32) {
         let id = id.into().0;
@@ -1909,6 +1984,7 @@ impl Renderer {
         }
 
         self.uniform.light_count[0] = self.light_len as f32;
+        self.uniform.fx[9][1] = self.materials.extra_mips() as f32;
         for (i, l) in self.lights[..self.light_len].iter().enumerate() {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
@@ -1959,6 +2035,7 @@ impl Renderer {
         if let Some(c) = &mut self.characters {
             c.upload(&self.device, &self.queue);
         }
+        self.pbr_assets.upload(&self.device, &self.queue);
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let creature_count: u32 = self.creatures.iter().map(CreatureBatch::visible).sum();
 
@@ -2217,6 +2294,12 @@ impl Renderer {
                 draw_calls += calls;
                 triangles += tris;
             }
+            // Opaque generic PBR assets (UV-textured / skinned) also bind their own buffers.
+            {
+                let (calls, tris) = self.pbr_assets.draw_opaque(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
+            }
             self.arena.bind(&mut main_pass);
             for batch in self.creatures.iter().filter(|_| !skips(4)) {
                 let (calls, tris) = batch.draw(&mut main_pass, &self.arena, &pipes.creatures[batch.rig], &cheap.creatures[batch.rig]);
@@ -2304,6 +2387,13 @@ impl Renderer {
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                 self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
                 draw_calls += 1;
+            }
+
+            // Transmissive glass primitives of PBR assets blend over the opaque scene and water.
+            {
+                let (calls, tris) = self.pbr_assets.draw_glass(&mut main_pass, self.graphics_mode == GraphicsMode::Photoreal);
+                draw_calls += calls;
+                triangles += tris;
             }
 
             if !self.sprites.is_empty() {

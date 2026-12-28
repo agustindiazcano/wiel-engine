@@ -39,7 +39,7 @@ fn surfaces(mesh: &OptimizedMesh) -> Vec<Vec<[Vec3; 3]>> {
         let mut scores = [0.0; 8];
         for t in mesh.indices[lod.range.start as usize..lod.range.end as usize].chunks_exact(3) {
             let vertices = [0, 1, 2].map(|i| &mesh.vertices[t[i] as usize]);
-            if vertices.iter().any(|v| v.normal[3] != 0 || v.color[3] == crate::types::MAT_WATER) {
+            if vertices.iter().any(|v| v.normal[3] != 0 || matches!(v.color[3], crate::types::MAT_WATER | crate::types::MAT_GLASS)) {
                 continue;
             }
             let tri = vertices.map(|v| Vec3::from_array(v.position));
@@ -121,6 +121,11 @@ impl GeometryArena {
             meshes,
             has_base_vertex,
         }
+    }
+
+    /// Bytes of both buffers.
+    pub fn bytes(&self) -> u64 {
+        self.vertex_buffer.size() + self.index_buffer.size()
     }
 
     pub fn has_base_vertex(&self) -> bool {

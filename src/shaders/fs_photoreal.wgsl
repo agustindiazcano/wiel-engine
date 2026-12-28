@@ -558,7 +558,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pom_fade = fine * (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
-        if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod)) {
+        if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
             uv = parallax_occlusion_uv(uv, shift, layer, suv.lod);
         }
     }
@@ -614,10 +614,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     return shade(in, ar, nh.b, geo_n, n, mp, v, fog_col);
 }
 
-// Water, blended over the finished opaque scene.
+// Water and glass, blended over the finished opaque scene.
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
+    // Outside the condition: its texture reads need derivatives.
+    var w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
+    if (in.mat_id == MAT_GLASS) {
+        w = glass_surface(in.world_pos.xyz, normalize(in.world_normal.xyz), in.tint.rgb, shadow, in.clip_pos.xy);
+    }
     return vec4<f32>(view_filter(w.rgb), w.a);
 }

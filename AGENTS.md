@@ -45,6 +45,7 @@ src/                         # Librería `wiel_engine`
 │                        #   gltf (importador), optimize (LOD por error y sombra, meshopt)
 ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
+├── bc7.rs              # BC7 compressor of the material textures (modes 4, 5 and 6) and its decoder
 ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 ├── characters.rs        # Personajes texturados con skinning (.chr/.tex, BC1/BC3, 3 LODs)
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas

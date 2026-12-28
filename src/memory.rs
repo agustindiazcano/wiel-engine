@@ -78,6 +78,18 @@ impl MemoryBudget {
         (self.target_mb as f32 / 2048.0).clamp(1.0, 8.0)
     }
 
+    /// Machines of 8 GB or less, where the GPU usually takes its memory from the same RAM. The OS
+    /// reports a little less than what is installed.
+    pub fn is_small(&self) -> bool {
+        self.total_mb <= 8_192
+    }
+
+    /// Whether caches that nothing on screen needs should be let go of, with `available_mb` of RAM
+    /// free now. Never on machines with more than 8 GB, which gain nothing from it.
+    pub fn should_evict(&self, available_mb: u64) -> bool {
+        self.is_small() && self.mode != CacheMode::Unlimited && available_mb < (self.total_mb / 6).max(768)
+    }
+
     /// Recommended resident block slots for streaming cities (baseline 128, up to 1024 on 32 GB).
     pub fn city_block_slots(&self) -> usize {
         ((128.0 * self.scale()) as usize).clamp(128, 1024)
@@ -104,6 +116,88 @@ impl MemoryBudget {
     pub fn loot_cap(&self) -> usize {
         ((128.0 * self.scale().sqrt()) as usize).clamp(128, 512)
     }
+}
+
+/// Memory in use now, in bytes. What the driver adds to align textures and buffers is not counted.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryUse {
+    /// Textures of the materials.
+    pub materials: u64,
+    /// Textures and meshes of the skinned characters.
+    pub characters: u64,
+    /// Textures and meshes of the models with their own materials.
+    pub models: u64,
+    /// Images that the renderer draws to, with the shadow maps.
+    pub targets: u64,
+    /// Vertices and indices of every mesh.
+    pub geometry: u64,
+    /// Instances, sprites and interface, which are sent every frame.
+    pub dynamic: u64,
+}
+
+impl MemoryUse {
+    /// Everything that the engine keeps on the GPU.
+    pub fn gpu(&self) -> u64 {
+        self.materials + self.characters + self.models + self.targets + self.geometry + self.dynamic
+    }
+}
+
+/// RAM of this process, in bytes. On integrated GPUs it may include part of what is on the GPU.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProcessMemory {
+    /// Pages in physical RAM.
+    pub resident: u64,
+    /// Memory that only this process uses, also what was paged out: the one to look at for leaks.
+    pub private: u64,
+}
+
+/// RAM that is free now in the whole machine, in MiB.
+pub fn available_mb() -> u64 {
+    query_system_ram_mb().1
+}
+
+/// Zeros where the system does not say.
+#[cfg(target_os = "windows")]
+pub fn process_memory() -> ProcessMemory {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota: [usize; 4],
+        pagefile: usize,
+        peak_pagefile: usize,
+        private: usize,
+    }
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters { size, ..Default::default() };
+    // SAFETY: `c` is a PROCESS_MEMORY_COUNTERS_EX of the size that is given.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0 {
+        return ProcessMemory::default();
+    }
+    ProcessMemory { resident: c.working_set as u64, private: c.private as u64 }
+}
+
+/// Zeros where the system does not say.
+#[cfg(target_os = "linux")]
+pub fn process_memory() -> ProcessMemory {
+    let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
+        return ProcessMemory::default();
+    };
+    let kb = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
+    ProcessMemory { resident: kb("VmRSS:") * 1024, private: (kb("RssAnon:") + kb("VmSwap:")) * 1024 }
+}
+
+/// Zeros where the system does not say.
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn process_memory() -> ProcessMemory {
+    ProcessMemory::default()
 }
 
 #[cfg(target_os = "windows")]
@@ -194,6 +288,27 @@ mod tests {
         let u = MemoryBudget::from_system_mb(CacheMode::Unlimited, 32_768, 28_000);
         assert_eq!(c.target_mb, 2048);
         assert!(a.target_mb > c.target_mb && u.target_mb > a.target_mb);
+    }
+
+    #[test]
+    fn only_small_machines_short_of_ram_evict() {
+        let of = |total, free| MemoryBudget::from_system_mb(CacheMode::Auto, total, free).should_evict(free);
+        assert!(of(7_950, 900), "8 GB with little left");
+        assert!(!of(7_950, 3_000), "8 GB with room");
+        assert!(!of(16_100, 500) && !of(32_500, 500), "never with 16 GB or more");
+        assert!(!MemoryBudget::from_system_mb(CacheMode::Unlimited, 7_950, 900).should_evict(900));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    fn the_process_sees_what_it_allocates() {
+        let before = process_memory();
+        assert!(before.resident > 0 && before.private > 0, "{before:?}");
+        // Written, so that the pages exist
+        let block = vec![1u8; 256 << 20];
+        let after = process_memory();
+        assert!(after.private > before.private + (128 << 20), "{before:?} {after:?}");
+        drop(std::hint::black_box(block));
     }
 
     #[test]

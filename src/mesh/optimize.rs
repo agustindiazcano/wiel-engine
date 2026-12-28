@@ -104,7 +104,7 @@ pub struct MeshTraits {
     /// Noisy organic surface: normals may deviate much more than on manufactured props.
     pub organic: bool,
     pub casts_shadow: bool,
-    /// Blended after everything opaque (`MAT_WATER`).
+    /// Blended after everything opaque (`MAT_WATER`, `MAT_GLASS`).
     pub water: bool,
     /// Cheaper mesh that casts the shadow of this one.
     pub shadow_mesh: Option<MeshIndex>,

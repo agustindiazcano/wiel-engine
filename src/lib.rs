@@ -8,6 +8,7 @@
 pub use {glam, wgpu, winit};
 
 pub mod audio;
+pub mod bc7;
 pub mod camera;
 pub mod characters;
 pub mod content;
@@ -25,6 +26,7 @@ pub mod memory;
 pub mod mesh;
 mod occlusion;
 pub mod os;
+pub mod pbr_asset;
 pub mod png;
 mod post;
 pub mod quality;

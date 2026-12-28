@@ -29,7 +29,7 @@ struct SceneUniform {
     // [6] x = physical sky & aerial perspective, y = hex-tiling & terrain blend, z = close-range WGSL Shader Twins, w = wet ripples & unit sheen
     // [7] rgb = Jerlov deep-water scatter tint, w = zoom factor (ADS/scope brings detail closer)
     // [8] x = gi_mode (0 off, 1 SSILVB AO, 2 SSILVB GI half, 3 SSILVB GI high), y = skylighting, z = capsule_shadows, w = cloud_mode (0..3)
-    // [9] x = active capsule shadow count, yzw = reserved
+    // [9] x = active capsule shadow count, y = mips over those of a texture of 512 (also without FX), zw = reserved
     fx: array<vec4<f32>, 10>,
     // Analytical soft grounding shadow capsules: [center.xyz, radius]
     capsules: array<vec4<f32>, 16>,
@@ -110,6 +110,8 @@ const MAT_LAST: f32 = 21.0;
 const MAT_ROOM: u32 = 22u;
 // Opt-in textureless vitreous glaze, dielectric exterior.
 const MAT_GLAZED_CERAMIC: u32 = 23u;
+// Pane to look through, blended in the pass of the water.
+const MAT_GLASS: u32 = 24u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -141,6 +143,7 @@ struct VertexOutput {
 fn unpack_mat(a: f32) -> u32 {
     let id = round(a * 255.0);
     if (id == f32(MAT_GLAZED_CERAMIC)) { return MAT_GLAZED_CERAMIC; }
+    if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
 
@@ -203,7 +206,7 @@ fn surface_uv(p: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, n: vec3<f32>, scale:
     }
     // Geometric mean of both footprint axes: sharper than max() at grazing angles, no shimmer.
     let area2 = max(dot(s.ddx_uv, s.ddx_uv) * dot(s.ddy_uv, s.ddy_uv), 1e-24);
-    s.lod = clamp(0.25 * log2(area2) + LOG2_TEX_SIZE, 0.0, 9.0);
+    s.lod = clamp(0.25 * log2(area2) + LOG2_TEX_SIZE + scene.fx[9].y, 0.0, 9.0);
     return s;
 }
 
@@ -809,7 +812,7 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
     }
     if (dist < 320.0) {
         let q = p.xz + refraction(p);
-        let lod = clamp(log2(dist * 0.045), 0.0, 9.0);
+        let lod = clamp(log2(dist * 0.045) + scene.fx[9].y, 0.0, 9.0);
         let grain = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.09, i32(MAT_TERRAIN), lod).g * 2.0;
         let patches = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.011, i32(MAT_ROCK), max(lod - 3.0, 4.5)).g * 2.0;
         let sand = mix(vec3<f32>(0.10, 0.13, 0.09), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.55, 1.05, patches)) * grain;
@@ -817,6 +820,30 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
         col = mix(near, col, smoothstep(180.0, 320.0, dist));
     }
     return mix(col, scene.fog_color.rgb, fog_factor(dist));
+}
+
+// Pane of glass: premultiplied color and coverage. It covers little seen from the front and mirrors the
+// sky at grazing angles; `body` is the color of the glass.
+fn glass_surface(p: vec3<f32>, side: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
+    let to_cam = scene.camera_pos.xyz - p;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let n = side * select(-1.0, 1.0, dot(side, v) >= 0.0);
+    let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    let f2 = f * f;
+    // Two surfaces: twice the reflection of one.
+    let fres = 0.08 + 0.82 * f2 * f2 * f;
+    let r = reflect(-v, n);
+    let light = water_light(0.35 + 0.65 * shadow);
+    let dust = 0.10;
+    var col = mirrored(p, r, 0.02, pixel) * fres + body * light * dust;
+    var a = clamp(fres + dust + (1.0 - fres) * 0.10, 0.0, 1.0);
+    let s = max(dot(r, scene.sun_dir.xyz), 0.0);
+    let glint = (pow(s, 1400.0) * 5.0 + pow(s, 90.0) * 0.10) * shadow;
+    col = col + scene.sun_color.rgb * glint;
+    a = max(a, clamp(glint, 0.0, 1.0));
+    let fog = fog_factor(dist);
+    return vec4<f32>(mix(col, scene.fog_color.rgb * a, fog), a);
 }
 
 // Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
