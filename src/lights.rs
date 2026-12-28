@@ -17,7 +17,7 @@ pub const MAX_AREA_LIGHTS: usize = 24;
 pub const MAX_SPOT_LIGHTS: usize = 16;
 pub const TILE_SIZE: u32 = 16;
 pub const LIGHT_DATA_W: u32 = 256;
-pub const LIGHT_DATA_H: u32 = 2;
+pub const LIGHT_DATA_H: u32 = 3;
 pub const LIGHT_DATA_TEXELS: usize = (LIGHT_DATA_W * LIGHT_DATA_H) as usize;
 const LTC_SIZE: u32 = 64;
 
@@ -59,9 +59,10 @@ pub struct SpotLight {
 }
 
 /// Matches `LocalLights` header uniform in `common.wgsl`, `lights_tile.wgsl`, and `froxel.wgsl`.
-/// Packed light payloads live in the `256x2` `Rgba32Float` `light_data` texture (row 0 = up to 128
-/// point lights, row 1 = up to 24 LTC area lights + 16 spotlights) so integrated GPUs read them
-/// through the L1 texture cache without uniform-array register spills. 64 bytes.
+/// Packed light payloads live in the `256x3` `Rgba32Float` `light_data` texture (row 0 = up to 128
+/// point lights, row 1 = up to 24 LTC area lights + 16 spotlights, row 2 = up to 8 local env probes
+/// + 16 translucent smoke shadow volumes) so integrated GPUs read them through the L1 texture cache
+/// without uniform-array register spills. 80 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct LocalLightsUniform {
@@ -73,9 +74,11 @@ pub struct LocalLightsUniform {
     pub tiles: [u32; 4],
     /// `[froxel_d, has_tiles, has_area, has_spot]`
     pub grid: [u32; 4],
+    /// `[env_probe_count, smoke_shadow_count, feature_flags, 0]`
+    pub extra: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 64);
+const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 80);
 
 /// Matches `TileParams` in `lights_tile.wgsl`.
 #[repr(C)]
@@ -334,9 +337,9 @@ impl LocalLights {
             + self.froxel.as_ref().map_or(0, |f| f.bytes)
     }
 
-    /// Uploads the packed local light payload (`row 0`: 128 point lights, `row 1`: 24 area + 16 spot lights).
-    pub fn upload_data(&self, queue: &wgpu::Queue, data: &[[f32; 4]; LIGHT_DATA_TEXELS], has_row1: bool) {
-        let rows = if has_row1 { 2 } else { 1 };
+    /// Uploads the packed local light payload (`rows`: 1 = point lights, 2 = +area/spot, 3 = +probes/smoke).
+    pub fn upload_data(&self, queue: &wgpu::Queue, data: &[[f32; 4]; LIGHT_DATA_TEXELS], rows: u32) {
+        let rows = rows.clamp(1, LIGHT_DATA_H);
         let texels = (LIGHT_DATA_W * rows) as usize;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {

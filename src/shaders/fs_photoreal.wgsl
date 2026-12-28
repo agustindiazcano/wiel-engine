@@ -292,7 +292,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
             contact = mix(1.0, s.g, scene.fx[1].y);
             sky_vis = mix(1.0, s.b, scene.fx[8].y);
         }
-        if (scene.fx[8].x >= 1.5 && !FAR) {
+        if ((scene.fx[8].x >= 1.5 || (local_lights.extra.z & 2u) != 0u) && !FAR) {
             gi_bounce = textureSampleLevel(screen_gi, clamp_sampler, screen_uv, 0.0).rgb;
         }
         if (scene.fx[8].z > 0.0 && !FAR) {
@@ -397,6 +397,10 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         // Sunlight that the ground throws back at whatever looks down on it.
         let ground = scene.ground_color.rgb / max(max(scene.ground_color.r, max(scene.ground_color.g, scene.ground_color.b)), 0.05);
         irrad += scene.sun_color.rgb * ground * (max(l.y, 0.0) * 0.11 * (0.55 - 0.45 * n.y) * eff_sky);
+        if (!FAR && local_lights.extra.x > 0u) {
+            let p_diff = eval_local_probes(in.world_pos.xyz, n, 0.95);
+            irrad = mix(irrad, irrad * 0.55 + p_diff.rgb * 0.45, p_diff.a * 0.65);
+        }
         env = mix(mirrored(in.world_pos.xyz, r_dir, roughness, in.clip_pos.xy) * mix(0.42, 1.0, eff_sky), hemi * mix(0.42, 1.0, eff_sky), roughness * roughness);
         // Light that bounces inside a corner takes its color (Jimenez et al. 2016).
         bounce = max(vec3<f32>(ao), ((ao * (2.0404 * albedo - 0.3324) + (0.6417 - 4.7951 * albedo)) * ao + (2.7552 * albedo + 0.6903)) * ao);

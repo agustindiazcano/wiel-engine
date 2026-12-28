@@ -79,6 +79,7 @@ struct LocalLights {
     params: vec4<f32>, // x = froxel_near, y = froxel_far, z = fog_density, w = froxel_active
     tiles: vec4<u32>,  // x = tile_cols, y = tile_rows, z = froxel_w, w = froxel_h
     grid: vec4<u32>,   // x = froxel_d, y = has_tiles, z = has_area, w = has_spot
+    extra: vec4<u32>,  // x = env_probe_count, y = smoke_shadow_count, z = feature_flags, w = 0
 };
 
 @group(0) @binding(14)
@@ -333,9 +334,61 @@ fn screen_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
+// Local staggered environment probe radiance (packed into light_data row 2, texels 0..31).
+// Returns (rgb = blended local reflection/ambient, a = blend weight).
+fn eval_local_probes(p: vec3<f32>, dir: vec3<f32>, roughness: f32) -> vec4<f32> {
+    let count = min(local_lights.extra.x, 8u);
+    if (count == 0u) {
+        return vec4<f32>(0.0);
+    }
+    var acc_col = vec3<f32>(0.0);
+    var acc_w = 0.0;
+    var acc_indoor = 0.0;
+    let d_xz = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
+    let lobe_pow = mix(3.2, 1.1, roughness);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let bx = i32(i * 4u);
+        let t0 = textureLoad(light_data, vec2<i32>(bx, 2), 0);
+        let dist = length(p - t0.xyz);
+        if (dist >= t0.w) {
+            continue;
+        }
+        let w = smoothstep(t0.w, t0.w * 0.22, dist);
+        let t1 = textureLoad(light_data, vec2<i32>(bx + 1, 2), 0);
+        let t2 = textureLoad(light_data, vec2<i32>(bx + 2, 2), 0);
+        let t3 = textureLoad(light_data, vec2<i32>(bx + 3, 2), 0);
+        let hemi = mix(t2.rgb, t1.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+        let accent_dot = max(dot(d_xz, vec2<f32>(t2.w, t3.w)), 0.0);
+        let horiz = 1.0 - abs(dir.y) * 0.65;
+        let col = hemi + t3.rgb * (pow(accent_dot, lobe_pow) * horiz);
+        acc_col += col * w;
+        acc_indoor += t1.w * w;
+        acc_w += w;
+    }
+    if (acc_w <= 1e-4) {
+        return vec4<f32>(0.0);
+    }
+    let indoor = acc_indoor / acc_w;
+    let blend = clamp(acc_w * mix(0.55, 0.92, indoor), 0.0, 0.95);
+    return vec4<f32>(acc_col / acc_w, blend);
+}
+
 // What the last frame shows in the direction `r` from `p`, and how much to trust it.
-fn screen_reflection(p: vec3<f32>, r: vec3<f32>, pixel: vec2<f32>) -> vec4<f32> {
+// Supports Rough SSR mip-chain sampling + virtual reflection motion vectors when `rough_ssr` is active.
+fn screen_reflection(p: vec3<f32>, r_in: vec3<f32>, roughness: f32, pixel: vec2<f32>) -> vec4<f32> {
     let steps = i32(scene.fx[1].z);
+    let rough_on = (local_lights.extra.z & 1u) != 0u;
+    var r = r_in;
+    if (rough_on && roughness > 0.06) {
+        // Subtle STBN-jittered cone perturbation for satin/rough reflections without temporal fizz.
+        let n0 = screen_noise(pixel) - 0.5;
+        let n1 = screen_noise(pixel + vec2<f32>(19.3, 41.7)) - 0.5;
+        let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(r.y) > 0.9);
+        let t_ax = normalize(cross(up, r));
+        let b_ax = cross(r, t_ax);
+        let spread = roughness * roughness * 0.24;
+        r = normalize(r + (t_ax * n0 + b_ax * n1) * spread);
+    }
     let start = (scene.view_proj * vec4<f32>(p, 1.0)).w;
     let half_size = scene.fx[3].xy * 0.5;
     // Each step is a fixed part longer than the one before, up to some 80 m.
@@ -359,14 +412,20 @@ fn screen_reflection(p: vec3<f32>, r: vec3<f32>, pixel: vec2<f32>) -> vec4<f32> 
                 let q = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * half_size;
                 if (c.w > textureLoad(screen_depth, vec2<i32>(q), 0).r) { b = m; } else { a = m; }
             }
-            let old = scene.prev_view_proj * vec4<f32>(p + r * b, 1.0);
+            // Virtual reflection motion vector: reproject the reflected virtual hit point via prev_view_proj.
+            let hit_world = p + r * b;
+            let old = scene.prev_view_proj * vec4<f32>(hit_world, 1.0);
             let uv = vec2<f32>(old.x / old.w * 0.5 + 0.5, 0.5 - old.y / old.w * 0.5);
             let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
             // The sky is better known by its own image.
             if (edge <= 0.0 || old.w <= 0.0) {
                 break;
             }
-            return vec4<f32>(min(textureSampleLevel(last_frame, clamp_sampler, uv, 0.0).rgb, vec3<f32>(12.0)), smoothstep(0.0, 0.12, edge));
+            var mip = 0.0;
+            if (rough_on) {
+                mip = clamp(roughness * roughness * 4.2 + log2(1.0 + b * roughness * 0.28), 0.0, 4.0);
+            }
+            return vec4<f32>(min(textureSampleLevel(last_frame, clamp_sampler, uv, mip).rgb, vec3<f32>(12.0)), smoothstep(0.0, 0.12, edge));
         }
         last = t;
         t = t * grow;
@@ -379,13 +438,22 @@ fn mirrored(p: vec3<f32>, r: vec3<f32>, roughness: f32, pixel: vec2<f32>) -> vec
     if (!FX || FAR || scene.fx[1].w == 0.0) {
         return sky_env(r);
     }
-    let sky = sky_blurred(r, roughness);
-    let share = (1.0 - smoothstep(0.22, 0.42, roughness)) * scene.fx[5].w;
-    if (scene.fx[1].z == 0.0 || share <= 0.0) {
-        return sky;
+    var env_base = sky_blurred(r, roughness);
+    if (local_lights.extra.x > 0u) {
+        let probe = eval_local_probes(p, r, roughness);
+        env_base = mix(env_base, probe.rgb, probe.a);
     }
-    let hit = screen_reflection(p, r, pixel);
-    return mix(sky, hit.rgb, hit.a * share);
+    let rough_on = (local_lights.extra.z & 1u) != 0u;
+    let share = select(
+        (1.0 - smoothstep(0.22, 0.42, roughness)),
+        (1.0 - smoothstep(0.48, 0.78, roughness)),
+        rough_on,
+    ) * scene.fx[5].w;
+    if (scene.fx[1].z == 0.0 || share <= 0.0) {
+        return env_base;
+    }
+    let hit = screen_reflection(p, r, roughness, pixel);
+    return mix(env_base, hit.rgb, hit.a * share);
 }
 
 fn air_hash(p: vec2<f32>) -> f32 {

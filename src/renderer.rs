@@ -15,6 +15,7 @@ use crate::quality::{Governor, Quality};
 use winit::window::Window;
 
 use crate::geometry::{GeometryArena, GpuMesh};
+use crate::gi::{EnvProbe, GiOccluder, GiView, WorldGi, MAX_ENV_PROBES, MAX_GI_OCCLUDERS};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
@@ -618,6 +619,13 @@ pub struct Renderer {
     spot_lights: Vec<SpotLight>,
     spot_light_dist2: Vec<f32>,
     froxel_view: Option<FroxelView>,
+    // World-space SDF GI + spatial-hash radiance cache & staggered local environment probes.
+    world_gi: WorldGi,
+    gi_occluders: Vec<GiOccluder>,
+    gi_occluder_dist2: Vec<f32>,
+    gi_view: Option<GiView>,
+    env_probes: Vec<EnvProbe>,
+    env_probe_dist2: Vec<f32>,
 }
 
 struct FarShadow {
@@ -913,6 +921,7 @@ impl Renderer {
         });
         let post = Post::new(&device, &queue, hdr_format);
         let local_lights = LocalLights::new(&device, &queue, can_compute);
+        let world_gi = WorldGi::new(&device, can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
             shadow: &shadow_view,
@@ -1213,6 +1222,12 @@ impl Renderer {
             spot_lights: Vec::with_capacity(MAX_SPOT_LIGHTS),
             spot_light_dist2: Vec::with_capacity(MAX_SPOT_LIGHTS),
             froxel_view: None,
+            world_gi,
+            gi_occluders: Vec::with_capacity(MAX_GI_OCCLUDERS),
+            gi_occluder_dist2: Vec::with_capacity(MAX_GI_OCCLUDERS),
+            gi_view: None,
+            env_probes: Vec::with_capacity(MAX_ENV_PROBES),
+            env_probe_dist2: Vec::with_capacity(MAX_ENV_PROBES),
         }
     }
 
@@ -1269,6 +1284,7 @@ impl Renderer {
         self.far_shadow_key = None;
         self.post.release();
         self.local_lights.release();
+        self.world_gi.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
         if !self.gpu_culling {
@@ -1462,6 +1478,10 @@ impl Renderer {
         self.spot_light_dist2.clear();
         self.capsule_len = 0;
         self.heat_sources.clear();
+        self.gi_occluders.clear();
+        self.gi_occluder_dist2.clear();
+        self.env_probes.clear();
+        self.env_probe_dist2.clear();
     }
 
     /// Settings of PHOTOREAL from the next frame on. The first time that the advanced renderer is
@@ -1505,7 +1525,7 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes() + self.local_lights.bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size()
                 + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1657,6 +1677,13 @@ impl Renderer {
             self.far_shadow_key = None;
             changed = true;
         }
+        let [_, half_depth_view, hist0, hist1, _] = self.post.scene_inputs();
+        let alloc = self.post.allocated();
+        let half_dims = (alloc.0.div_ceil(2), alloc.1.div_ceil(2));
+        let wgi_changed = self.world_gi.prepare(&self.device, dir, q.world_gi && q.reads_screen(), half_dims, half_depth_view, [hist0, hist1]);
+        if changed || wgi_changed {
+            self.post.set_world_gi(&self.device, self.world_gi.view());
+        }
         let half_depth_view = self.post.scene_inputs()[1];
         if self.local_lights.prepare(&self.device, &self.queue, dir, self.post.drawn, q.area_lights, q.volumetric_fog, half_depth_view, &self.shadow_view) {
             changed = true;
@@ -1749,6 +1776,24 @@ impl Renderer {
         } else {
             None
         };
+        self.gi_view = if self.world_gi.is_active() && q.world_gi {
+            let alloc = self.post.allocated();
+            Some(GiView {
+                eye,
+                view_proj,
+                prev_view_proj: prev,
+                sun_dir: sun.sun_dir,
+                sun_color: sun.sun_color,
+                sky_color: sun.sky_color,
+                ground_floor: GROUND_FLOOR,
+                half_dims: (alloc.0.div_ceil(2), alloc.1.div_ceil(2)),
+                frame: self.post.turn_count(true) as u32,
+                valid_history: valid,
+                plain: goggles || space,
+            })
+        } else {
+            None
+        };
         let u = &mut self.uniform;
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
@@ -1812,6 +1857,59 @@ impl Renderer {
     pub fn push_heat_source(&mut self, pos: Vec3, radius: f32, strength: f32) {
         if self.heat_sources.len() < 16 && strength > 0.01 && radius > 0.1 {
             self.heat_sources.push((pos.to_array(), radius, strength));
+        }
+    }
+
+    /// Queues a proxy box occluder for the lightweight world-space SDF GI tracer.
+    pub fn push_gi_occluder(&mut self, occluder: GiOccluder) {
+        if !self.advanced || !self.quality.world_gi {
+            return;
+        }
+        let d2 = occluder.center.distance_squared(self.camera_pos);
+        if d2 > 95.0 * 95.0 {
+            return;
+        }
+        if self.gi_occluders.len() < MAX_GI_OCCLUDERS {
+            self.gi_occluders.push(occluder);
+            self.gi_occluder_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .gi_occluder_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.gi_occluder_dist2[far] = d2;
+                self.gi_occluders[far] = occluder;
+            }
+        }
+    }
+
+    /// Queues a local environment / cubemap probe for zone-accurate specular reflections and ambient fill.
+    pub fn push_env_probe(&mut self, probe: EnvProbe) {
+        if !self.advanced || !self.quality.local_probes || probe.radius <= 0.5 {
+            return;
+        }
+        let d2 = probe.pos.distance_squared(self.camera_pos);
+        let reach = probe.radius + 35.0;
+        if d2 > reach * reach {
+            return;
+        }
+        if self.env_probes.len() < MAX_ENV_PROBES {
+            self.env_probes.push(probe);
+            self.env_probe_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .env_probe_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.env_probe_dist2[far] = d2;
+                self.env_probes[far] = probe;
+            }
         }
     }
 
@@ -2046,6 +2144,13 @@ impl Renderer {
         let mesh = mesh.into();
         self.submit_visible(mesh, instance, center, radius, true);
         self.keep_static_caster(mesh, instance, center, radius);
+        if self.advanced && self.quality.world_gi && (1.8..=42.0).contains(&radius) {
+            let gpu_mesh = &self.arena.meshes[mesh.0];
+            if gpu_mesh.chunks.is_empty() && !gpu_mesh.traits.water && gpu_mesh.traits.kind != MeshKind::Grass {
+                let half = Vec3::splat(radius * 0.62);
+                self.push_gi_occluder(GiOccluder { center, half_extents: half, albedo_luma: 0.42 });
+            }
+        }
     }
 
     /// The shadow of a static instance that is not drawn itself.
@@ -2405,9 +2510,19 @@ impl Renderer {
                 self.light_data_cpu[ROW1 + 96 + i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
                 self.light_data_cpu[ROW1 + 96 + i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
             }
+            const ROW2: usize = 512;
+            let probe_count = if q.local_probes && !self.env_probes.is_empty() {
+                self.world_gi.pack_probes(&self.env_probes, &self.ext_lights, &mut self.light_data_cpu[ROW2..])
+            } else {
+                0
+            };
+            let flags = (q.uses_rough_ssr() as u32) | (((q.world_gi && self.world_gi.is_active()) as u32) << 1);
+            u.extra = [probe_count, 0, flags, 0];
+            let has_row2 = probe_count > 0;
             let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
-            if !self.ext_lights.is_empty() || has_row1 {
-                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, has_row1);
+            if has_row2 || has_row1 || !self.ext_lights.is_empty() {
+                let rows = if has_row2 { 3 } else if has_row1 { 2 } else { 1 };
+                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, rows);
             }
         }
         if let Some((dir, meshes)) = self.dump_request.take() {
@@ -2620,7 +2735,11 @@ impl Renderer {
                     triangles += tris;
                 }
             }
-            self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
+            self.post.draw_half_depth(&mut encoder, self.gpu_timer.as_ref());
+            if let Some(gv) = &self.gi_view {
+                self.world_gi.dispatch(&self.queue, &mut encoder, gv, &self.gi_occluders, self.post.turn());
+            }
+            self.post.draw_occlusion(&mut encoder, self.gpu_timer.as_ref());
             if self.local_lights.has_tiles() {
                 self.local_lights.dispatch_tiles(
                     &self.queue,

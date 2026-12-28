@@ -22,6 +22,7 @@ struct LocalLights {
     params: vec4<f32>,
     tiles: vec4<u32>,
     grid: vec4<u32>,
+    extra: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> fp: FroxelParams;

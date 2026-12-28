@@ -15,6 +15,7 @@ pub mod content;
 pub mod font;
 pub mod frame_clock;
 pub mod geometry;
+pub mod gi;
 pub mod gpu_timer;
 pub mod hiz;
 pub mod hud;

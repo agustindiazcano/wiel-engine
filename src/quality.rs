@@ -116,6 +116,8 @@ pub struct Quality {
     pub ao_taps: u32,
     /// SSILVB visibility bitmask AO & 1-bounce screen-space global illumination mode.
     pub gi_mode: GiMode,
+    /// World-space spatial-hash radiance cache + lightweight compute SDF GI (no RT cores).
+    pub world_gi: bool,
     /// Large-scale sky visibility (darkens interiors/overhangs, gates sky reflections & rain).
     pub skylighting: bool,
     /// Analytical soft capsule grounding shadows under nearby soldiers and vehicles.
@@ -125,6 +127,10 @@ pub struct Quality {
     pub environment: bool,
     /// Steps of the reflections of the scene on water, metal and wet ground, or 0.
     pub reflections: u32,
+    /// Mip-chain Rough SSR (glossy/satin reflections up to roughness 0.78 with virtual motion vectors).
+    pub rough_ssr: bool,
+    /// Staggered local environment / cubemap probes for zone-accurate reflections & interior bounce.
+    pub local_probes: bool,
     /// Lets the game wet the ground (`Renderer::set_wetness`).
     pub wet_surfaces: bool,
     /// Animated concentric raindrop ripples in puddles + wet sheen on units/vehicles.
@@ -203,10 +209,13 @@ impl Default for Quality {
             contact_shadows: false,
             ao_taps: 0,
             gi_mode: GiMode::Off,
+            world_gi: false,
             skylighting: false,
             capsule_shadows: false,
             environment: false,
             reflections: 0,
+            rough_ssr: false,
+            local_probes: false,
             wet_surfaces: false,
             wet_ripples: false,
             light_shafts: 0,
@@ -260,10 +269,13 @@ impl Quality {
             contact_shadows: true,
             ao_taps: 14,
             gi_mode: GiMode::Off,
+            world_gi: false,
             skylighting: false,
             capsule_shadows: false,
             environment: true,
             reflections: 24,
+            rough_ssr: false,
+            local_probes: false,
             wet_surfaces: true,
             wet_ripples: false,
             light_shafts: 12,
@@ -374,7 +386,10 @@ impl Quality {
             shadow_filter: 2,
             ao_taps: 14,
             gi_mode: GiMode::SsilvbHalf,
+            world_gi: false,
             reflections: 24,
+            rough_ssr: true,
+            local_probes: true,
             wet_ripples: true,
             light_shafts: 12,
             volumetric_fog: FroxelMode::Low,
@@ -401,7 +416,10 @@ impl Quality {
             shadow_size: 4096,
             ao_taps: 24,
             gi_mode: GiMode::SsilvbHigh,
+            world_gi: true,
             reflections: 40,
+            rough_ssr: true,
+            local_probes: true,
             light_shafts: 20,
             volumetric_fog: FroxelMode::High,
             srs_lights: 4,
@@ -466,17 +484,22 @@ impl Quality {
 
     /// Whether some effect reads the depth of the scene before it is shaded.
     pub(crate) fn reads_screen(&self) -> bool {
-        self.advanced && (self.contact_shadows || self.ao_taps > 0 || self.gi_mode != GiMode::Off || self.skylighting || self.reflections > 0 || self.light_shafts > 0)
+        self.advanced && (self.contact_shadows || self.ao_taps > 0 || self.gi_mode != GiMode::Off || self.world_gi || self.skylighting || self.reflections > 0 || self.light_shafts > 0)
     }
 
     /// Whether the finished image is kept for the next frame.
     pub(crate) fn keeps_history(&self) -> bool {
-        self.uses_taa() || self.reflections > 0 || matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh)
+        self.uses_taa() || self.reflections > 0 || self.world_gi || matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh)
     }
 
-    /// Whether screen-space indirect lighting (SSGI color bounce) is active.
+    /// Whether screen-space indirect lighting (SSGI / world SDF GI) is active.
     pub(crate) fn uses_ssgi(&self) -> bool {
-        self.advanced && matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh)
+        self.advanced && (self.world_gi || matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh))
+    }
+
+    /// Whether the history target needs a mip-chain for Rough SSR.
+    pub(crate) fn uses_rough_ssr(&self) -> bool {
+        self.advanced && self.rough_ssr && self.reflections > 0
     }
 
     /// Whether the per-object velocity pass (`Rg16Float`) is active for TAA or motion blur.
@@ -576,6 +599,8 @@ impl Governor {
             if q.gi_mode == GiMode::SsilvbHigh {
                 q.gi_mode = GiMode::SsilvbHalf;
             }
+            q.world_gi = false;
+            q.rough_ssr = false;
         }
         if self.trim >= 3 && q.ao_taps > 6 {
             q.ao_taps = (q.ao_taps * 2 / 3).max(6);
