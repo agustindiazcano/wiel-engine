@@ -1622,6 +1622,11 @@ impl Renderer {
         self.materials.set_pack(pack);
     }
 
+    /// Changes [`Options::compress_textures`] while running.
+    pub fn set_compress_textures(&mut self, on: bool) {
+        self.materials.set_compressed(&self.device, on);
+    }
+
     /// GPU memory of the material textures.
     pub fn material_texture_bytes(&self) -> u64 {
         self.materials.bytes()

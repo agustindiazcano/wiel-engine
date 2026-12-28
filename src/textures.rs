@@ -583,6 +583,11 @@ impl ProceduralTextures {
         }
     }
 
+    /// Chooses BC7 or RGBA8 from the next [`Self::prepare`] on.
+    pub fn set_compressed(&mut self, device: &wgpu::Device, on: bool) {
+        self.can_compress = on && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    }
+
     /// Asks for more `layers`.
     pub fn load(&mut self, layers: impl Iterator<Item = usize>) {
         for layer in layers.filter(|&l| l < LAYER_COUNT) {
