@@ -38,6 +38,7 @@ mod post;
 pub mod quality;
 pub mod renderer;
 pub mod sea;
+pub mod smoke;
 pub mod spatial;
 pub mod targets;
 pub mod textures;

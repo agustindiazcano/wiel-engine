@@ -172,6 +172,8 @@ pub struct Quality {
     pub impostors: bool,
     /// Projected screen-space combat decals (bullet holes, scorches, craters, blood, acid).
     pub decals: bool,
+    /// Explosions and fires simulated beforehand instead of soft puffs.
+    pub smoke_sheets: bool,
     /// Compute GPU particles with screen-space depth collisions and curl turbulence.
     pub gpu_particles: bool,
     /// 1 to 16.
@@ -250,6 +252,7 @@ impl Default for Quality {
             grass_collision: false,
             impostors: false,
             decals: false,
+            smoke_sheets: false,
             gpu_particles: false,
             anisotropy: 1,
             surface_detail: false,
@@ -317,6 +320,7 @@ impl Quality {
             grass_collision: false,
             impostors: false,
             decals: false,
+            smoke_sheets: false,
             gpu_particles: false,
             anisotropy: 8,
             surface_detail: true,
@@ -375,6 +379,7 @@ impl Quality {
             contrast: 1.06,
             saturation: 1.08,
             vignette: 0.8,
+            smoke_sheets: true,
             ..Self::default()
         }
     }
