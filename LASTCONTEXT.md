@@ -2,6 +2,25 @@
 
 > **Last updated**: 2026-12-28
 
+## SOTA Graphics Phase 3B (`v0.1.17`, branch `feat/graphics-phase3b`)
+- **World-space GI without RT cores, Rough SSR, and Local Environment Probes (`src/gi.rs`, `src/shaders/gi_world.wgsl`, `src/post.rs`, `src/shaders/post.wgsl`, `src/lights.rs`, `src/shaders/fs_photoreal.wgsl`, `src/quality.rs`)**:
+  - **World GI (`Quality::world_gi`)**: 16,384-cell 2-cascade spatial-hash radiance cache (`cs_gi_inject`) + quarter-res 2-ray×4-step SDF sphere tracer (`cs_gi_trace`) against up to 32 `GiOccluder` boxes (auto-populated from large static props + `Renderer::push_gi_occluder`), bilaterally upsampled and merged into `screen_gi` (`@binding(13)` in `occlusion_blur`, zero extra bindings in `scene_bgl`). Outdoor-gated (`sun_color == 0`) so dark underground interiors stay leak-free and unwashed.
+  - **Rough SSR (`Quality::rough_ssr`)**: 5-mip `history` pyramid (`fs_history_down`) sampled by roughness cone angle up to roughness `0.78` with virtual reflection motion vectors for specular hit stability.
+  - **Staggered local environment probes (`Quality::local_probes`, `Renderer::push_env_probe`)**: up to 8 `EnvProbe`s packed into expanded `light_data` row 2 (texels `0..31`, `256×3` `Rgba32Float`), refreshing one probe per frame as a smooth fallback when SSR misses off-screen.
+- **SOTA Ocean: JONSWAP/TMA FFT + Jacobian/Shoreline Foam + RGB Caustics (`src/ocean.rs`, `src/shaders/ocean_fft.wgsl`, `src/shaders/water_fft.wgsl`, `src/shaders/common.wgsl`)**:
+  - 3-cascade `64×64` radix-2 workgroup shared-memory GPU IFFT (`PATCH_SIZES = [140, 34, 9]` m, 8 real fields in 4 complex channels) driven by JONSWAP deep-water and TMA finite-depth shoaling spectra (`OceanConfig::open_sea()`, `coastal_shoaling()`, `calm_beach()`), `Renderer::set_ocean_config`.
+  - Jacobian folding whitecaps (`det(J) < 0`) with temporal persistence, 2×2-smoothed depth-buffer shoreline foam (free of `half_depth` min/max checkerboard artifacts), and Snell-dispersed chromatic RGB underwater caustics (`caustics_rgb` in `common.wgsl::submerge`).
+  - Preserves `TOASTER`, `PHOTOREAL (CLASSIC)`, `ULTRA (CLASSIC)`, and `WATER LAB` (`Optics::Golden` / `Sapito`) 100%.
+- **Materials, Foliage, Impostors, Decals, GPU Particles & `WTX2` 1K–2K (`src/impostors.rs`, `src/decals.rs`, `src/particles.rs`, `src/textures.rs`, `src/shaders/vs_static.wgsl`, `src/shaders/fs_photoreal.wgsl`, `src/shaders/common.wgsl`)**:
+  - **POM self-shadowing (`Quality::pom_self_shadow`)** and **translucent smoke shadows (`Quality::smoke_shadows`)** packing up to 16 dense smoke sprites into `light_data` row 2 (texels `32..63`).
+  - **Grass actor collision + wind in `vs_shadow` (`Quality::grass_collision`)**: unrolled 4-at-a-time over `scene.capsules[0..16]`.
+  - **RAM-cached Octahedral Impostors (`Quality::octahedral_impostors`, `Renderer::register_impostor`)**: pure-Rust 8×8 hemi-octahedral CPU atlas baker cached in RAM with instanced billboard drawing (zero extra `scene_bgl` textures; dedicated `@group(1)`).
+  - **Projected Screen-Space Decals (`Quality::decals`, `Renderer::push_decal`)**: `DecalKind::{BulletHole, Scorch, Crater, Blood, Acid}` with arena vertex/index rebind immediately after draw so subsequent water passes stay bound cleanly.
+  - **Compute GPU Particles (`Quality::gpu_particles`, `Renderer::push_particle_burst`)**: 4,096-particle ring buffer with compute simulation and screen-space depth collision bounce.
+  - **`WTX2` BC7/BC5 1K–2K (`src/textures.rs`)**: added `WTX_FLAG_BC7_BC5 = 4`, `decode_bc5`, `TexturePack::pack_wtx2`, and roundtrip unit test.
+  - **Compute capability limits (`src/lights.rs`)**: `compute_capable` & `merge_limits` request `max_storage_textures_per_shader_stage >= 2`, `max_storage_buffers_per_shader_stage >= 2`, `max_compute_workgroup_storage_size >= 4096`, `max_compute_workgroup_size_x/y >= 64`, and sampled textures up to adapter limits while keeping WebGL2 `@group(0)` <= 16 sampled textures.
+- **Verified**: `cargo check --all-targets` (0 warnings), 90/90 unit tests (including naga WGSL validation of every Phase 3B shader), `cargo check -p wiel3d --target wasm32-unknown-unknown` (empty `RUSTFLAGS`), and 7-map headless Vulkan captures + `--gpu-timing` on Intel UHD Graphics 620.
+
 ## SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)
 - **Per-object velocity vectors (`src/post.rs`, `src/characters.rs`, `src/renderer.rs`, `src/shaders/velocity_*.wgsl`)**:
   - Added `Quality::object_velocity` (off in `TOASTER`, `PHOTOREAL (CLASSIC)`, and `ULTRA (CLASSIC)`; on in `LOW`..`OVERDRIVE`) and pooled `Rg16Float` screen-space velocity target writing per-object delta UV (`obj_old_uv - cam_old_uv`) with `@invariant` depth match (`LessEqual`, no depth write) so static pixels remain `(0, 0)` and `InstanceRaw` stays 56 B.
