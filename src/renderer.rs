@@ -16,6 +16,7 @@ use winit::window::Window;
 
 use crate::geometry::{GeometryArena, GpuMesh};
 use crate::gi::{EnvProbe, GiOccluder, GiView, WorldGi, MAX_ENV_PROBES, MAX_GI_OCCLUDERS};
+use crate::ocean::{OceanConfig, OceanFft};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
@@ -93,6 +94,7 @@ struct Advanced {
     depth: DepthPipelines,
     velocity: VelocityPipelines,
     sky_image: wgpu::RenderPipeline,
+    water_fft: wgpu::RenderPipeline,
 }
 
 /// Depth of the whole scene, before it is shaded.
@@ -626,6 +628,8 @@ pub struct Renderer {
     gi_view: Option<GiView>,
     env_probes: Vec<EnvProbe>,
     env_probe_dist2: Vec<f32>,
+    // 3-cascade GPU JONSWAP/TMA FFT ocean simulation.
+    ocean: OceanFft,
 }
 
 struct FarShadow {
@@ -922,6 +926,7 @@ impl Renderer {
         let post = Post::new(&device, &queue, hdr_format);
         let local_lights = LocalLights::new(&device, &queue, can_compute);
         let world_gi = WorldGi::new(&device, can_compute);
+        let ocean = OceanFft::new(&device, can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
             shadow: &shadow_view,
@@ -1228,6 +1233,7 @@ impl Renderer {
             gi_view: None,
             env_probes: Vec::with_capacity(MAX_ENV_PROBES),
             env_probe_dist2: Vec::with_capacity(MAX_ENV_PROBES),
+            ocean,
         }
     }
 
@@ -1285,6 +1291,7 @@ impl Renderer {
         self.post.release();
         self.local_lights.release();
         self.world_gi.release();
+        self.ocean.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
         if !self.gpu_culling {
@@ -1525,7 +1532,7 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes() + self.ocean.bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size()
                 + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1542,6 +1549,11 @@ impl Renderer {
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
         self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
+    }
+
+    /// Configures the JONSWAP / TMA FFT ocean parameters (`None` restores default open-sea swells).
+    pub fn set_ocean_config(&mut self, config: Option<OceanConfig>) {
+        self.ocean.set_config(config.unwrap_or_default());
     }
 
     /// Whether the frame that began uses the advanced renderer.
@@ -1642,6 +1654,13 @@ impl Renderer {
                 let m = shaders::module(&self.device, "velocity_creature", r.velocity_module(dir));
                 create_velocity_pipeline(&self.device, &self.scene_layout, &m, &[Vertex::desc(), CreatureInstance::desc(), CreatureInstance::prev_desc()])
             }).collect();
+            let water_fft_mod = shaders::module(&self.device, "water_fft_shader", wgsl!(in dir; "common.wgsl", "fs_photoreal.wgsl", "water_fft.wgsl"));
+            let water_fft_layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("water_fft_layout"),
+                bind_group_layouts: &[&self.scene_bgl, &self.ocean.render_bgl],
+                push_constant_ranges: &[],
+            });
+            let water_fft = create_water_fft_pipeline(&self.device, &water_fft_layout, &water_fft_mod, self.hdr_format);
             self.fancy = Some(Advanced {
                 near: build(Shading::Near),
                 far: build(Shading::Far),
@@ -1654,6 +1673,7 @@ impl Renderer {
                     creatures: vel_creatures,
                 },
                 sky_image: create_sky_image_pipeline(&self.device, &self.scene_layout, &sky, self.hdr_format),
+                water_fft,
             });
             if let Some(c) = &mut self.characters {
                 c.build_advanced(&self.device, dir, &self.scene_bgl, DEPTH_FORMAT, self.hdr_format);
@@ -1688,6 +1708,7 @@ impl Renderer {
         if self.local_lights.prepare(&self.device, &self.queue, dir, self.post.drawn, q.area_lights, q.volumetric_fog, half_depth_view, &self.shadow_view) {
             changed = true;
         }
+        self.ocean.prepare(&self.device, &self.queue, dir, q.fft_ocean);
         if changed || self.fancy_groups.is_none() {
             let [light, depth, a, b, gi] = self.post.scene_inputs();
             // The image that is being written is the other one.
@@ -2516,7 +2537,10 @@ impl Renderer {
             } else {
                 0
             };
-            let flags = (q.uses_rough_ssr() as u32) | (((q.world_gi && self.world_gi.is_active()) as u32) << 1);
+            let fft_ocean_active = q.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0;
+            let flags = (q.uses_rough_ssr() as u32)
+                | (((q.world_gi && self.world_gi.is_active()) as u32) << 1)
+                | ((fft_ocean_active as u32) << 2);
             u.extra = [probe_count, 0, flags, 0];
             let has_row2 = probe_count > 0;
             let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
@@ -2753,6 +2777,10 @@ impl Renderer {
             if let Some(fv) = &self.froxel_view {
                 self.local_lights.dispatch_froxels(&self.queue, &mut encoder, fv, 0.5, 130.0);
             }
+            let q_now = self.governor.adjust(self.quality);
+            if q_now.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0 {
+                self.ocean.dispatch(&self.queue, &mut encoder, self.uniform.camera_pos[3]);
+            }
         }
 
         let glow = self.plain.as_ref().and_then(|p| p.bloom.as_ref());
@@ -2937,10 +2965,21 @@ impl Renderer {
             }
 
             // Water lets everything already drawn show through.
+            let use_fft_water = fancy.is_some()
+                && self.governor.adjust(self.quality).fft_ocean
+                && self.ocean.is_active()
+                && self.uniform.light_count[1] > 0.5
+                && self.uniform.sea[13][2] == 0.0;
             for batch in self.draw_batches.iter().filter(|b| self.arena.meshes[b.mesh_idx].traits.water && !skips(0)) {
                 let mesh = &self.arena.meshes[batch.mesh_idx];
                 let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
-                main_pass.set_pipeline(&pipes.water);
+                if use_fft_water {
+                    let f = fancy.unwrap();
+                    main_pass.set_pipeline(&f.water_fft);
+                    main_pass.set_bind_group(1, self.ocean.render_bind_group().unwrap(), &[]);
+                } else {
+                    main_pass.set_pipeline(&pipes.water);
+                }
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 triangles += range.len() as u32 / 3 * (batch.end - batch.start);
                 self.arena.draw(&mut main_pass, mesh, range, batch.start..batch.end);
@@ -3864,6 +3903,49 @@ fn create_sky_pipeline(
 
 fn create_sky_image_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     create_fullscreen(device, layout, module, "sky_image_pipeline", ("vs_sky", "fs_sky_image"), format)
+}
+
+fn create_water_fft_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let constants = Shading::Near.constants();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("water_fft_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_water_fft"),
+            buffers: &[Vertex::desc(), InstanceRaw::desc()],
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_water_fft"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
 }
 
 /// Camera-facing quads: tested against the depth of the scene and never written to it.

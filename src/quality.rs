@@ -135,6 +135,8 @@ pub struct Quality {
     pub wet_surfaces: bool,
     /// Animated concentric raindrop ripples in puddles + wet sheen on units/vehicles.
     pub wet_ripples: bool,
+    /// Multi-scale GPU JONSWAP/TMA FFT ocean with Jacobian folding whitecaps & RGB caustics.
+    pub fft_ocean: bool,
 
     /// Steps of the light shafts, or 0.
     pub light_shafts: u32,
@@ -218,6 +220,7 @@ impl Default for Quality {
             local_probes: false,
             wet_surfaces: false,
             wet_ripples: false,
+            fft_ocean: false,
             light_shafts: 0,
             volumetric_fog: FroxelMode::Off,
             srs_lights: 0,
@@ -278,6 +281,7 @@ impl Quality {
             local_probes: false,
             wet_surfaces: true,
             wet_ripples: false,
+            fft_ocean: false,
             light_shafts: 12,
             volumetric_fog: FroxelMode::Off,
             srs_lights: 0,
@@ -322,6 +326,7 @@ impl Quality {
             environment: true,
             wet_surfaces: true,
             wet_ripples: false,
+            fft_ocean: false,
             srs_lights: 3,
             area_lights: false,
             volumetric_fog: FroxelMode::Off,
@@ -391,6 +396,7 @@ impl Quality {
             rough_ssr: true,
             local_probes: true,
             wet_ripples: true,
+            fft_ocean: true,
             light_shafts: 12,
             volumetric_fog: FroxelMode::Low,
             srs_lights: 4,
@@ -601,6 +607,7 @@ impl Governor {
             }
             q.world_gi = false;
             q.rough_ssr = false;
+            q.fft_ocean = false;
         }
         if self.trim >= 3 && q.ao_taps > 6 {
             q.ao_taps = (q.ao_taps * 2 / 3).max(6);

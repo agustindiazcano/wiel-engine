@@ -26,6 +26,7 @@ pub mod lights;
 pub mod math;
 pub mod memory;
 pub mod mesh;
+pub mod ocean;
 mod occlusion;
 pub mod os;
 pub mod pbr_asset;
