@@ -151,7 +151,8 @@ fragment shading, both run on the same GPU and the gap depends on the shaders al
 - **GPU-driven culling and multi-draw indirect.** The scenes have a few hundred visible instances and about
   50 draws, so CPU culling is not the bottleneck. It also needs storage buffers and optional features that the
   target hardware may lack.
-- **Hi-Z occlusion culling.** The tactical camera looks down on an open arena, so little is occluded.
+- **Hi-Z occlusion culling, by default.** The tactical camera looks down on an open arena, so little is occluded.
+  In a city there is a lot hidden, and it still does not pay on a UHD 620: see "Occlusion culling on the GPU".
 - **Depth prepass in TOASTER.** Not measured. Its pixels are much cheaper, so there is less to save (PHOTOREAL has one, see below).
 - **Per-tile light lists.** A 64 px mask of the 12 point lights gave the same image and no gain (+1%, within noise).
 - **Clustered or deferred lighting.** There is one sun and two local lights.
@@ -164,6 +165,37 @@ fragment shading, both run on the same GPU and the gap depends on the shaders al
 - [`meshopt`](https://docs.rs/crate/meshopt/latest): Rust bindings of meshoptimizer.
 - wgpu, [`StagingBelt`](https://docs.rs/crate/wgpu/23.0.1/source/src/util/belt.rs).
 - Three.js forum, [WebGPURenderer on many-mesh scenes](https://discourse.threejs.org/t/webgpurenderer-2x-slower-cpu-and-5-10x-slower-first-frame-than-webglrenderer-on-many-mesh-scenes-r183-same-on-both-backends/91904).
+
+## Occlusion culling on the GPU (2026-12-27)
+
+`hiz.rs`, behind `Renderer::set_gpu_culling`, **off by default**. Two passes against a pyramid of depths, with one
+multi-draw indirect per group of batches. It needs compute, 6 storage buffers, `MULTI_DRAW_INDIRECT` and
+`INDIRECT_FIRST_INSTANCE`; the UHD 620 has them natively on Vulkan. GL and browsers never see it.
+
+- **Nothing goes missing.** Quick sweeps after a cut, nine frames on each of four maps, on against off: TOASTER and
+  PHOTOREAL were identical in 72 of 72. With the advanced renderer (MEDIUM), 31 of 36: one frame of BIG CITY changed 10
+  pixels at the edge, which TAA then faded. Drawing everything that the second test leaves out changes the same pixels, so
+  no object is lost: where two surfaces share a depth, the last one drawn wins, and drawing in halves changes the order.
+- **A lot is hidden**: of the instances of BIG CITY, 80 to 98 % from its streets and 63 % from the air; of those of
+  TOWN, 60 to 72 % and 14 %. In triangles it is 48 to 61 % in most cameras, since what is seen is near and detailed.
+- **It gives back what it costs.** "Ideal" draws only what a test of every pixel finds visible, for free.
+
+GPU time on a UHD 620 at 1280x720, `iter`, BIG CITY frozen, median of 4 turns of 0.6 s in one run, in ms:
+
+| Camera | Mode | Off | Ideal | Hi-Z |
+|---|---|---|---|---|
+| Street 1 | TOASTER | 6.49 | 5.48 | 6.49 |
+| Street 1 | PHOTOREAL | 9.95 | 8.11 | 9.25 |
+| Street 2 | TOASTER | 6.35 | 5.42 | 6.42 |
+| Street 2 | PHOTOREAL | 8.90 | 7.54 | 8.73 |
+| Street 3 | TOASTER | 5.69 | 4.33 | 5.01 |
+| Street 3 | PHOTOREAL | 8.35 | 6.66 | 8.46 |
+| From the air | TOASTER | 4.87 | 4.33 | 5.04 |
+| From the air | PHOTOREAL | 7.37 | 6.80 | 7.67 |
+
+The pyramid, the tests and the split pass cost 0.4 to 1.4 ms, against 0.5 to 1.8 ms that a perfect test would save. It is
+worth measuring on a dedicated GPU and with denser scenes. These times leave out the first
+test: the whole frame grows 0.1 to 0.2 ms more than they do.
 
 ## Advanced renderer (2026-12-25)
 

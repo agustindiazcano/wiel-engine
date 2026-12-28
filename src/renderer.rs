@@ -116,6 +116,8 @@ impl Shading {
 /// Images of TOASTER and of the plain PHOTOREAL.
 struct PlainImages {
     size: (u32, u32),
+    /// Whether the culling on the GPU can read the depth.
+    readable: bool,
     depth: wgpu::TextureView,
     /// Only in PHOTOREAL: TOASTER draws straight to the screen.
     bloom: Option<BloomResources>,
@@ -374,6 +376,10 @@ pub struct Renderer {
     pub timings: FrameTimings,
     /// Parts of the main pass left out for cost measurements (console `omit`, see `SKIP_NAMES`).
     pub skip: u32,
+    /// Occlusion culling on the GPU, where the adapter can do it.
+    hiz: Option<crate::hiz::Hiz>,
+    gpu_culling: bool,
+    can_cull: bool,
     /// Scene pipelines built from other shader folders, for A/B timing (console `abshaders`).
     pub variants: Vec<[ScenePipelines; 2]>,
     pub variant: Option<usize>,
@@ -558,12 +564,14 @@ impl Renderer {
         };
 
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let culling = crate::hiz::wanted(&adapter, &limits);
+        let (cull_features, limits) = culling.clone().unwrap_or((wgpu::Features::empty(), limits));
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("wiel_engine_device"),
                     // Textured characters need BC; without it soldiers use the procedural models.
-                    required_features: rg11b10 | timing_features | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
+                    required_features: cull_features | rg11b10 | timing_features | (adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC),
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::default(),
                 },
@@ -908,7 +916,7 @@ impl Renderer {
         let downlevel = adapter.get_downlevel_capabilities().flags;
         let arena = GeometryArena::new(&device, meshes, downlevel.contains(wgpu::DownlevelFlags::BASE_VERTEX));
 
-        let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY);
+        let instance_buffer = create_instance_buffer(&device, INITIAL_INSTANCE_CAPACITY, culling.is_some());
         let creatures = content.creatures.iter().map(|c| CreatureBatch::new(&device, c)).collect();
         let characters = Characters::new(
             &device,
@@ -938,6 +946,9 @@ impl Renderer {
             dump_request: None,
             dump_all: Vec::new(),
             skip: 0,
+            hiz: None,
+            gpu_culling: false,
+            can_cull: culling.is_some(),
             variants: Vec::new(),
             variant: None,
             hdr_format,
@@ -1078,20 +1089,30 @@ impl Renderer {
         }
     }
 
+    /// The depth of the scene is about to be another image.
+    fn forget_depth(&mut self) {
+        if let Some(h) = &mut self.hiz {
+            h.forget();
+        }
+    }
+
     /// Makes the images of TOASTER or of the plain PHOTOREAL, and lets go of every other one.
     fn prepare_plain(&mut self) {
         let glows = self.graphics_mode == GraphicsMode::Photoreal;
-        if self.plain.as_ref().is_some_and(|p| p.size == self.size && p.bloom.is_some() == glows) {
+        if self.plain.as_ref().is_some_and(|p| p.size == self.size && p.readable == self.gpu_culling && p.bloom.is_some() == glows) {
             return;
         }
         self.plain = None;
+        self.forget_depth();
         self.fancy_groups = None;
         self.far_shadow = None;
         self.far_shadow_key = None;
         self.post.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
-        depth.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if !self.gpu_culling {
+            depth.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        }
         let quarter = TargetKey::new((w / 4, h / 4), self.hdr_format);
         // Its bind groups name the three images of the glow in every pass, so none is shared.
         let image = |label, key| TargetRequest { label, key, life: WHOLE_FRAME };
@@ -1108,7 +1129,7 @@ impl Renderer {
             let mut next = || views.next().expect("asked for");
             create_bloom_resources(device, &self.bloom_bgl, &self.bloom_sampler, next(), next(), next())
         });
-        self.plain = Some(PlainImages { size: self.size, depth, bloom });
+        self.plain = Some(PlainImages { size: self.size, readable: self.gpu_culling, depth, bloom });
     }
 
     /// Images that the renderer draws to and that are resident now, without those of the window.
@@ -1119,7 +1140,8 @@ impl Renderer {
             self.static_shadow.as_ref().map(|s| shadow("static_shadow_map", s.size)),
             self.far_shadow.as_ref().map(|_| shadow("far_shadow_map", FAR_SHADOW_SIZE)),
         ];
-        self.targets.textures().copied().chain(self.post.sky_target()).chain(shadows.into_iter().flatten())
+        let pyramid = self.hiz.as_ref().and_then(|h| h.target()).map(|key| TargetInfo { label: "depth_pyramid", key, images: 1 });
+        self.targets.textures().copied().chain(self.post.sky_target()).chain(pyramid).chain(shadows.into_iter().flatten())
     }
 
     /// Bytes of `render_targets`. The driver may take a little more to align them.
@@ -1291,6 +1313,22 @@ impl Renderer {
         self.memory
     }
 
+    /// Leaves out, on the GPU, the instances that others hide. Only surfaces that share a depth may change. Off by
+    /// default: on a UHD 620 it gives back about what it costs (docs/PERFORMANCE_ARCHITECTURE.md).
+    pub fn set_gpu_culling(&mut self, on: bool) {
+        self.gpu_culling = on && self.can_cull;
+        if !self.gpu_culling {
+            self.hiz = None;
+        } else if self.hiz.is_none() {
+            self.hiz = Some(crate::hiz::Hiz::new(&self.device, self.shader_dir.as_deref()));
+        }
+    }
+
+    /// Whether the adapter has what `set_gpu_culling` needs.
+    pub fn can_gpu_cull(&self) -> bool {
+        self.can_cull
+    }
+
     /// What the engine keeps on the GPU now. It does not allocate: it can be shown every frame.
     pub fn memory_use(&self) -> crate::memory::MemoryUse {
         crate::memory::MemoryUse {
@@ -1411,6 +1449,9 @@ impl Renderer {
         }
         // What they hold could not be freed while the new images are made.
         if resized || self.post.is_outdated(&self.device, &q, self.size) {
+            if let Some(h) = &mut self.hiz {
+                h.forget();
+            }
             self.fancy_groups = None;
         }
         let mut changed = self.post.prepare(&mut self.targets, &self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
@@ -1908,6 +1949,19 @@ impl Renderer {
                 self.draw_batches.extend(batch(mesh_idx, lod, &levels[lod]));
             }
         }
+        // The hidden ones are left out on the GPU, except for cost measurements that skip parts.
+        let mut hiz = self.hiz.take();
+        let mut culling = hiz.as_mut().filter(|_| self.skip == 0 && self.plain.as_ref().map_or(true, |p| p.readable));
+        if let Some(h) = &mut culling {
+            h.start();
+            for b in &self.draw_batches {
+                let mesh = &self.arena.meshes[b.mesh_idx];
+                if mesh.chunks.is_empty() && !mesh.traits.water {
+                    h.add(mesh, b.lod, b.start, b.end);
+                }
+            }
+        }
+        let mut culling = culling.filter(|h| !h.is_empty());
         let main_instances = self.draw_batches.last().map_or(0, |b| b.end);
 
         // Ends of the moving casters and of the static ones of the near map
@@ -1987,6 +2041,11 @@ impl Renderer {
 
         let mut draw_calls = 0_u32;
         let mut triangles = 0_u32;
+        if let Some(h) = &mut culling {
+            let drawn = if self.advanced { self.post.drawn } else { self.size };
+            h.upload(&self.device, &self.queue, &mut encoder, &self.instance_buffer, Mat4::from_cols_array_2d(&self.uniform.view_proj), drawn);
+            h.test_first(&mut encoder);
+        }
 
         let draws_statics = self.static_shadow.is_some() && self.draws_static_casters();
         let photoreal = self.graphics_mode == GraphicsMode::Photoreal;
@@ -2073,21 +2132,26 @@ impl Renderer {
                 self.post.draw_sky(&mut encoder, &f.sky_image, &self.scene_bind_group, &[u.sun_dir, u.sun_color, u.sky_color, u.ground_color, u.fog_color]);
             }
             if depth_first {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("depth_pass"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: self.post.depth(),
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(7)),
-                    occlusion_query_set: None,
-                });
-                let (w, h) = self.post.drawn;
-                pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-                // It reads nothing that this frame has yet to draw: only the vertices use the group.
-                pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                // In two halves when what is hidden is left out: the first one says what hides.
+                let begin = |encoder: &mut wgpu::CommandEncoder, first: bool, last: bool| {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("depth_pass"),
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: self.post.depth(),
+                            depth_ops: Some(wgpu::Operations { load: if first { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.span(7, first, last)),
+                        occlusion_query_set: None,
+                    }).forget_lifetime();
+                    let (w, h) = self.post.drawn;
+                    pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                    // It reads nothing that this frame has yet to draw: only the vertices use the group.
+                    pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                    pass
+                };
+                let mut pass = begin(&mut encoder, true, culling.is_none());
                 if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
                     let (calls, tris) = c.draw_depth(&mut pass);
                     draw_calls += calls;
@@ -2101,10 +2165,19 @@ impl Renderer {
                     triangles += tris;
                 }
                 pass.set_pipeline(&f.depth.statics);
+                if let Some(h) = &mut culling {
+                    draw_calls += h.draw(&mut pass, 0, true, true);
+                    drop(pass);
+                    h.test_second(&self.device, &mut encoder, self.post.depth());
+                    pass = begin(&mut encoder, false, true);
+                    self.arena.bind(&mut pass);
+                    pass.set_pipeline(&f.depth.statics);
+                    draw_calls += h.draw(&mut pass, 1, true, true);
+                }
                 pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 for batch in &self.draw_batches {
                     let mesh = &self.arena.meshes[batch.mesh_idx];
-                    if mesh.traits.water {
+                    if mesh.traits.water || culling.is_some() && mesh.chunks.is_empty() {
                         continue;
                     }
                     let instances = batch.start..batch.end;
@@ -2139,40 +2212,47 @@ impl Renderer {
                 Some(v) => &self.variants[v][(self.graphics_mode == GraphicsMode::Photoreal) as usize],
                 None => pipes,
             };
-            let mut main_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(pass_label),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: self.clear_color[0] as f64,
-                            g: self.clear_color[1] as f64,
-                            b: self.clear_color[2] as f64,
-                            a: 1.0,
+            let depth_view = if fancy.is_some() { self.post.depth() } else { &self.plain.as_ref().expect("made by begin_frame").depth };
+            // In two halves when what is hidden is left out and the depth is not known yet.
+            let begin = |encoder: &mut wgpu::CommandEncoder, first: bool, last: bool| {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(pass_label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if !first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color {
+                                r: self.clear_color[0] as f64,
+                                g: self.clear_color[1] as f64,
+                                b: self.clear_color[2] as f64,
+                                a: 1.0,
+                            }) },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: if depth_first || !first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) },
+                            store: if fancy.is_some() || !last { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                         }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: if fancy.is_some() { self.post.depth() } else { &self.plain.as_ref().expect("made by begin_frame").depth },
-                    depth_ops: Some(wgpu::Operations {
-                        load: if depth_first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) },
-                        store: if fancy.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                        stencil_ops: None,
                     }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.writes(2)),
-                occlusion_query_set: None,
-            });
+                    timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.span(2, first, last)),
+                    occlusion_query_set: None,
+                }).forget_lifetime();
+                if fancy.is_some() {
+                    let (w, h) = self.post.drawn;
+                    pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                }
+                pass.set_bind_group(0, scene_group, &[]);
+                pass
+            };
+            let split = culling.is_some() && !depth_first;
+            let mut main_pass = begin(&mut encoder, true, !split);
 
             // Shaders for what is far away
             let cheap = fancy.map_or(pipes, |f| &f.far);
-            if fancy.is_some() {
-                let (w, h) = self.post.drawn;
-                main_pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-            }
-            main_pass.set_bind_group(0, scene_group, &[]);
             if skips(6) {
                 main_pass.set_scissor_rect(0, 0, 1, 1);
             }
@@ -2187,8 +2267,17 @@ impl Renderer {
             if let Some(p) = prepass {
                 self.arena.bind(&mut main_pass);
                 main_pass.set_pipeline(&p.depth);
+                if let Some(h) = &mut culling {
+                    draw_calls += h.draw(&mut main_pass, 0, true, true);
+                    drop(main_pass);
+                    h.test_second(&self.device, &mut encoder, depth_view);
+                    main_pass = begin(&mut encoder, false, true);
+                    self.arena.bind(&mut main_pass);
+                    main_pass.set_pipeline(&p.depth);
+                    draw_calls += h.draw(&mut main_pass, 1, true, true);
+                }
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-                for batch in &self.draw_batches {
+                for batch in self.draw_batches.iter().filter(|_| culling.is_none()) {
                     let mesh = &self.arena.meshes[batch.mesh_idx];
                     if !mesh.chunks.is_empty() || mesh.traits.water || skips(kind(mesh)) {
                         continue;
@@ -2223,6 +2312,25 @@ impl Renderer {
             if !self.draw_batches.is_empty() {
                 let full = prepass.map_or(&pipes.statics, |p| &p.shade);
                 let plain = prepass.and(cheap.prepass.as_ref()).map_or(&cheap.statics, |p| &p.shade);
+                if let Some(h) = &mut culling {
+                    let halves = if split && prepass.is_none() { 0..1 } else { 0..2 };
+                    for (pipe, near) in [(full, true), (plain, false)] {
+                        main_pass.set_pipeline(pipe);
+                        for phase in halves.clone() {
+                            draw_calls += h.draw(&mut main_pass, phase, near, !near);
+                        }
+                    }
+                    if halves.end == 1 {
+                        drop(main_pass);
+                        h.test_second(&self.device, &mut encoder, depth_view);
+                        main_pass = begin(&mut encoder, false, true);
+                        self.arena.bind(&mut main_pass);
+                        for (pipe, near) in [(full, true), (plain, false)] {
+                            main_pass.set_pipeline(pipe);
+                            draw_calls += h.draw(&mut main_pass, 1, near, !near);
+                        }
+                    }
+                }
                 main_pass.set_pipeline(full);
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 let mut on_plain = false;
@@ -2230,7 +2338,7 @@ impl Renderer {
                 for terrain_pass in [false, true] {
                     for batch in &self.draw_batches {
                         let mesh = &self.arena.meshes[batch.mesh_idx];
-                        if mesh.chunks.is_empty() == terrain_pass || mesh.traits.water {
+                        if mesh.chunks.is_empty() == terrain_pass || mesh.traits.water || culling.is_some() && !terrain_pass {
                             continue;
                         }
                         if skips(kind(mesh)) {
@@ -2402,6 +2510,7 @@ impl Renderer {
         if let Some(t) = &mut self.gpu_timer {
             t.end();
         }
+        self.hiz = hiz;
         self.static_shadow_key = Some(self.shadow_key);
         if self.far_key.is_some() {
             self.far_shadow_key = self.far_key;
@@ -2504,7 +2613,7 @@ impl Renderer {
             return;
         }
         let new_cap = required.max(self.instance_capacity * 2).next_power_of_two();
-        self.instance_buffer = create_instance_buffer(&self.device, new_cap);
+        self.instance_buffer = create_instance_buffer(&self.device, new_cap, self.can_cull);
         self.instance_capacity = new_cap;
     }
 
@@ -2996,11 +3105,11 @@ fn scene_pipelines(
     }
 }
 
-fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+fn create_instance_buffer(device: &wgpu::Device, capacity: usize, storage: bool) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("instance_buffer"),
         size: (capacity * std::mem::size_of::<InstanceRaw>()) as wgpu::BufferAddress,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | if storage { wgpu::BufferUsages::STORAGE } else { wgpu::BufferUsages::empty() },
         mapped_at_creation: false,
     })
 }

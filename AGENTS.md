@@ -35,6 +35,7 @@ src/                         # Librería `wiel_engine`
 ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
 ├── audio.rs             # Mezclador de 32 voces y salida de sonido (cpal, solo Windows)
 ├── os.rs                # Prioridad del hilo del loop (Windows)
+├── hiz.rs               # Two-pass occlusion culling on the GPU (`Renderer::set_gpu_culling`, off by default)
 ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
 ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
 ├── input.rs             # Estado de teclado y mouse

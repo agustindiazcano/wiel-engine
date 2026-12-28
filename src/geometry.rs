@@ -21,6 +21,10 @@ pub struct GpuMesh {
     /// Bounding radius around the box center, in object space.
     pub radius: f32,
     base_vertex: u32,
+    /// Lowest and highest corner of the box, in object space.
+    pub(crate) bounds: [Vec3; 2],
+    /// Meters that the wind may move it (`apply_wind` in vs_static.wgsl).
+    pub(crate) sway: f32,
 }
 
 // Cache a few large, rigid triangles from each actual draw range at upload time.
@@ -94,6 +98,8 @@ impl GeometryArena {
                         .map(|c| Chunk { lods: c.lods.iter().map(absolute).collect(), ..*c })
                         .collect(),
                     base_vertex,
+                    bounds: [lo, hi],
+                    sway: if m.vertices.iter().any(|v| v.normal[3] > 0) { 0.19 } else { 0.0 },
                 }
             })
             .collect();
