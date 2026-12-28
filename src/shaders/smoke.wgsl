@@ -1,11 +1,14 @@
 // Smoke sheets: a simulated explosion or fire on a quad that faces the camera. Only with FX.
 
+// Rows of 8 frames in the sheet.
+override SMOKE_ROWS: f32 = 8.0;
+
 struct SmokeFrame {
     window: vec4<f32>,  // center and half size, in meters from the foot
     play: vec4<f32>,    // xy = meters of a full step of the motion, zw = reserved
 };
 
-@group(1) @binding(0) var<uniform> smoke_frames: array<SmokeFrame, 64>;
+@group(1) @binding(0) var<uniform> smoke_frames: array<SmokeFrame, 128>;
 @group(1) @binding(1) var smoke_light: texture_2d<f32>;  // light from +X, -X and +Y, opacity
 @group(1) @binding(2) var smoke_heat: texture_2d<f32>;   // light from -Y, the eye and behind, heat
 @group(1) @binding(3) var smoke_motion: texture_2d<f32>;
@@ -74,7 +77,7 @@ fn smoke_cell(q: vec2<f32>, w: vec4<f32>) -> vec2<f32> {
 }
 
 fn smoke_atlas(frame: u32, u: vec2<f32>) -> vec2<f32> {
-    return (vec2<f32>(f32(frame & 7u), f32(frame >> 3u)) + clamp(u, vec2<f32>(0.012), vec2<f32>(0.988))) / 8.0;
+    return (vec2<f32>(f32(frame & 7u), f32(frame >> 3u)) + clamp(u, vec2<f32>(0.012), vec2<f32>(0.988))) / vec2<f32>(8.0, SMOKE_ROWS);
 }
 
 fn smoke_step(frame: u32, q: vec2<f32>) -> vec2<f32> {
@@ -91,7 +94,7 @@ fn smoke_at(frame: u32, q: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> Seen {
     let u = smoke_cell(q, w);
     let e = min(u, 1.0 - u);
     let inside = smoothstep(0.0, 0.03, min(e.x, e.y));
-    let k = 1.0 / (16.0 * w.zw);
+    let k = 0.5 / (vec2<f32>(8.0, SMOKE_ROWS) * w.zw);
     let at = smoke_atlas(frame, u);
     let a = textureSampleGrad(smoke_light, smoke_sampler, at, gx * k, gy * k);
     let b = textureSampleGrad(smoke_heat, smoke_sampler, at, gx * k, gy * k);
