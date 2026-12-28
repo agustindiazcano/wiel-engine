@@ -3050,6 +3050,10 @@ impl Renderer {
                 let (dc, dt) = self.decals.draw(&mut main_pass);
                 draw_calls += dc;
                 triangles += dt;
+                if ic > 0 || dc > 0 {
+                    // Restore arena vertex/index buffers before subsequent water draws.
+                    self.arena.bind(&mut main_pass);
+                }
             }
 
             // Sky last at the far plane: only pixels not covered by geometry are shaded.

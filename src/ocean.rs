@@ -534,7 +534,7 @@ fn build_jonswap_tma_h0(cfg: &OceanConfig) -> Vec<[f32; 4]> {
                 // Smooth band-split across cascades so energy never double-counts.
                 let band_w = smoothstep(k_min, k_min * 1.25, k) * (1.0 - smoothstep(k_max * 0.80, k_max, k));
                 let s = jonswap_tma_spectrum(kx, kz, cfg) * dk * dk * band_w;
-                let amp = (0.5 * s).sqrt() * (N as f32) * 0.55;
+                let amp = (0.5 * s).sqrt() * (N as f32) * 0.85;
                 let (g0, g1) = gaussian_pair(x, y, c);
                 h0[y * N + x] = [g0 * amp, g1 * amp];
             }

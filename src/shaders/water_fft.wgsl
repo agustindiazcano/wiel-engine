@@ -102,11 +102,16 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
     let fres = 0.022 + 0.78 * f2 * f2 * f;
     let light = water_light(shadow);
 
-    // Depth-buffer water thickness (exact contact around beaches, hulls, rocks, and wading units).
+    // Depth-buffer water thickness (2x2 average cancels half_depth min/max checkerboard at grazing angles).
     var water_thickness = 10.0;
     if (scene.fx[5].z > 0.5) {
-        let half_px = clamp(vec2<i32>(in.clip_pos.xy * 0.5), vec2<i32>(0), vec2<i32>(scene.fx[3].xy * 0.5) - 1);
-        let scene_z = textureLoad(screen_depth, half_px, 0).r;
+        let half_lim = max(vec2<i32>(scene.fx[3].xy * 0.5) - 1, vec2<i32>(0));
+        let hp = clamp(vec2<i32>(in.clip_pos.xy * 0.5), vec2<i32>(0), half_lim);
+        let z00 = textureLoad(screen_depth, hp, 0).r;
+        let z10 = textureLoad(screen_depth, min(hp + vec2<i32>(1, 0), half_lim), 0).r;
+        let z01 = textureLoad(screen_depth, min(hp + vec2<i32>(0, 1), half_lim), 0).r;
+        let z11 = textureLoad(screen_depth, min(hp + vec2<i32>(1, 1), half_lim), 0).r;
+        let scene_z = 0.25 * (z00 + z10 + z01 + z11);
         let water_z = 1.0 / max(in.clip_pos.w, 1e-4);
         if (scene_z > water_z && scene_z < 350.0) {
             water_thickness = max(scene_z - water_z, 0.0);
