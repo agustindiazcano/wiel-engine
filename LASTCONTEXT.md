@@ -2,6 +2,10 @@
 
 > **Last updated**: 2026-12-28
 
+## Smoke seen from above (`v0.1.21`, branch `feat/smoke-above`)
+- A sheet can hold pictures taken from above: the third number of the second `vec4` of a frame is 1. Those always face the camera, move toward it so that they do not sink into the ground, and are not cut at the foot. The game chooses which ones to submit.
+- `FRAMES` is 192 and `MAX_PLUMES` 160.
+
 ## Longer smoke sheets (`v0.1.20`, branch `feat/smoke-kinds`)
 - `SmokeSheet` reads `WSM2`: the header also says the rows of 8 frames, up to 16 (128 frames), so a sheet can hold several kinds of explosion. `WSM1` is no longer read. `SMOKE_ROWS` tells the shader how tall the sheet is.
 - Without BC7 the pictures are decoded square by square; that path has not been run with a tall sheet.
