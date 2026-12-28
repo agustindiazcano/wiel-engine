@@ -8,9 +8,9 @@ use glam::Vec3;
 use crate::bc7;
 use crate::shaders::{self, wgsl};
 
-pub const MAX_PLUMES: usize = 96;
+pub const MAX_PLUMES: usize = 160;
 /// Most frames of a sheet, in rows of 8.
-pub const FRAMES: usize = 128;
+pub const FRAMES: usize = 192;
 const ACROSS: usize = 8;
 const MAGIC: &[u8; 4] = b"WSM2";
 const HEADER: usize = 20;
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn a_sheet_is_read_whole_or_not_at_all() {
         let mips = 2;
-        for rows in [8usize, 16, 3] {
+        for rows in [8usize, 24, 3] {
             let picture = (bc7::image_bytes(256) + bc7::image_bytes(128)) / 8 * rows;
             let mut data = MAGIC.to_vec();
             for n in [256u32, 64, mips, rows as u32] {
@@ -342,7 +342,7 @@ mod tests {
             assert_eq!((sheet.size, sheet.motion, sheet.mips, sheet.len()), (256, 64, 2, rows * 8));
             assert_eq!((sheet.frames.len(), sheet.pictures[1].len(), sheet.moves.len()), (rows * 8 * 32, picture, 64 * 8 * rows * 2));
             assert!(SmokeSheet::parse(&data[..data.len() - 1]).is_err());
-            data[16] = 17;
+            data[16] = 25;
             assert!(SmokeSheet::parse(&data).is_err(), "more rows than there can be");
         }
         assert!(SmokeSheet::parse(b"WSM0").is_err());
