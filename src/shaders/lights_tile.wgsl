@@ -15,15 +15,13 @@ struct LocalLights {
     params: vec4<f32>, // froxel_near, froxel_far, fog_density, froxel_active
     tiles: vec4<u32>,  // tile_cols, tile_rows, froxel_w, froxel_h
     grid: vec4<u32>,   // froxel_d, has_tiles, has_area, has_spot
-    points: array<vec4<f32>, 256>,
-    areas: array<vec4<f32>, 96>,
-    spots: array<vec4<f32>, 64>,
 };
 
 @group(0) @binding(0) var<uniform> tp: TileParams;
 @group(0) @binding(1) var<uniform> lights: LocalLights;
 @group(0) @binding(2) var half_depth: texture_2d<f32>;
 @group(0) @binding(3) var tile_out: texture_storage_2d_array<rgba32uint, write>;
+@group(0) @binding(4) var light_data: texture_2d<f32>;
 
 var<workgroup> wg_min_z: atomic<u32>;
 var<workgroup> wg_max_z: atomic<u32>;
@@ -144,17 +142,17 @@ fn cs_tile_cull(
     for (var pass_i = 0u; pass_i < 2u; pass_i = pass_i + 1u) {
         let idx = tid + pass_i * 64u;
         if (idx < p_count) {
-            let pr = lights.points[idx * 2u];
+            let pr = textureLoad(light_data, vec2<i32>(i32(idx * 2u), 0), 0);
             if (sphere_in_tile(pr.xyz, pr.w, eye, fwd, n_l, n_r, n_t, n_b, min_z, max_z)) {
                 atomicOr(&wg_mask[idx >> 5u], 1u << (idx & 31u));
             }
         }
     }
 
-    // Threads 0..24 test LTC area lights; threads 32..48 test spotlights.
+    // Threads 0..24 test LTC area lights; threads 32..48 test spotlights (0.05..max_z so mid-air beams stay visible).
     if (tid < lights.counts.y && tid < 24u) {
-        let c = lights.areas[tid * 4u].xyz;
-        let r = lights.areas[tid * 4u + 2u].w;
+        let c = textureLoad(light_data, vec2<i32>(i32(tid * 4u), 1), 0).xyz;
+        let r = textureLoad(light_data, vec2<i32>(i32(tid * 4u + 2u), 1), 0).w;
         if (sphere_in_tile(c, r, eye, fwd, n_l, n_r, n_t, n_b, min_z, max_z)) {
             atomicOr(&wg_area, 1u << tid);
         }
@@ -162,12 +160,13 @@ fn cs_tile_cull(
     if (tid >= 32u && tid < 48u) {
         let s_idx = tid - 32u;
         if (s_idx < lights.counts.z) {
-            let pr = lights.spots[s_idx * 4u];
-            let dir = lights.spots[s_idx * 4u + 1u].xyz;
-            // Conservative bounding sphere around the spotlight cone.
+            let base_x = i32(96u + s_idx * 4u);
+            let pr = textureLoad(light_data, vec2<i32>(base_x, 1), 0);
+            let dir = textureLoad(light_data, vec2<i32>(base_x + 1, 1), 0).xyz;
+            // Conservative bounding sphere around the spotlight cone; keep near bound at 0.05 for mid-air froxel beams.
             let center = pr.xyz + dir * (pr.w * 0.5);
             let rad = pr.w * 0.62;
-            if (sphere_in_tile(center, rad, eye, fwd, n_l, n_r, n_t, n_b, min_z, max_z)) {
+            if (sphere_in_tile(center, rad, eye, fwd, n_l, n_r, n_t, n_b, 0.05, max_z)) {
                 atomicOr(&wg_spot, 1u << s_idx);
             }
         }

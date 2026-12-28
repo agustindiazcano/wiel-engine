@@ -19,8 +19,8 @@ use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
 use crate::lights::{
-    AreaLight, FroxelView, LocalLights, LocalLightsUniform, SpotLight, MAX_AREA_LIGHTS,
-    MAX_LOCAL_POINT_LIGHTS, MAX_SPOT_LIGHTS, TILE_SIZE,
+    AreaLight, FroxelView, LocalLights, LocalLightsUniform, SpotLight, LIGHT_DATA_TEXELS,
+    MAX_AREA_LIGHTS, MAX_LOCAL_POINT_LIGHTS, MAX_SPOT_LIGHTS, TILE_SIZE,
 };
 use crate::math::Frustum;
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
@@ -610,6 +610,7 @@ pub struct Renderer {
     // Scalable local lighting (SRS 16x16 tiled point lights, LTC area lights, froxel spotlights).
     local_lights: LocalLights,
     local_lights_uniform: LocalLightsUniform,
+    light_data_cpu: [[f32; 4]; LIGHT_DATA_TEXELS],
     ext_lights: Vec<[f32; 8]>,
     ext_light_dist2: Vec<f32>,
     area_lights: Vec<AreaLight>,
@@ -907,6 +908,7 @@ impl Renderer {
                     },
                     count: None,
                 },
+                flat_texture(18, false),
             ],
         });
         let post = Post::new(&device, &queue, hdr_format);
@@ -928,6 +930,7 @@ impl Renderer {
             tile_lights: &local_lights.dummy_tiles,
             ltc_lut: &local_lights.dummy_ltc,
             froxel_vol: &local_lights.dummy_froxel,
+            light_data: &local_lights.data_view,
         };
         let scene_bind_group = create_scene_group(&device, &scene_bgl, &plain);
 
@@ -1202,6 +1205,7 @@ impl Renderer {
             light_len: 0,
             local_lights,
             local_lights_uniform: bytemuck::Zeroable::zeroed(),
+            light_data_cpu: [[0.0; 4]; LIGHT_DATA_TEXELS],
             ext_lights: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
             ext_light_dist2: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
             area_lights: Vec::with_capacity(MAX_AREA_LIGHTS),
@@ -1565,6 +1569,7 @@ impl Renderer {
             tile_lights: &self.local_lights.dummy_tiles,
             ltc_lut: &self.local_lights.dummy_ltc,
             froxel_vol: &self.local_lights.dummy_froxel,
+            light_data: &self.local_lights.data_view,
         };
         self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
     }
@@ -1677,6 +1682,7 @@ impl Renderer {
                     tile_lights: self.local_lights.tile_view(),
                     ltc_lut: self.local_lights.ltc_view(),
                     froxel_vol: self.local_lights.froxel_view(),
+                    light_data: &self.local_lights.data_view,
                 })
             }));
         }
@@ -2357,46 +2363,51 @@ impl Renderer {
         }
         self.uniform.fx[9][0] = self.capsule_len as f32;
         self.uniform.capsules[..self.capsule_len].copy_from_slice(&self.capsules[..self.capsule_len]);
-        {
+        if self.advanced {
             let q = self.governor.adjust(self.quality);
-            let drawn = if self.advanced { self.post.drawn } else { self.size };
+            let drawn = self.post.drawn;
             let tile_cols = drawn.0.div_ceil(TILE_SIZE).max(1);
             let tile_rows = drawn.1.div_ceil(TILE_SIZE).max(1);
             let fdims = self.local_lights.froxel_dims();
-            let froxel_on = self.advanced && self.froxel_view.is_some();
+            let froxel_on = self.froxel_view.is_some();
             let u = &mut self.local_lights_uniform;
             u.counts = [
                 self.ext_lights.len() as u32,
                 self.area_lights.len() as u32,
                 self.spot_lights.len() as u32,
-                if self.advanced { q.srs_lights } else { 0 },
+                q.srs_lights,
             ];
             u.params = [0.5, 130.0, self.froxel_view.as_ref().map_or(0.0, |v| v.fog_density), froxel_on as u32 as f32];
             u.tiles = [tile_cols, tile_rows, fdims.0, fdims.1];
             u.grid = [
                 fdims.2,
-                (self.advanced && self.local_lights.has_tiles()) as u32,
-                (self.advanced && q.area_lights && !self.area_lights.is_empty()) as u32,
-                (self.advanced && !self.spot_lights.is_empty()) as u32,
+                self.local_lights.has_tiles() as u32,
+                (q.area_lights && !self.area_lights.is_empty()) as u32,
+                (!self.spot_lights.is_empty()) as u32,
             ];
             for (i, l) in self.ext_lights.iter().enumerate() {
-                u.points[i * 2] = [l[0], l[1], l[2], l[3]];
-                u.points[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+                self.light_data_cpu[i * 2] = [l[0], l[1], l[2], l[3]];
+                self.light_data_cpu[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
             }
+            const ROW1: usize = 256;
             for (i, a) in self.area_lights.iter().enumerate() {
                 let right = a.right.normalize_or(Vec3::X);
                 let up = a.up.normalize_or(Vec3::Y);
                 let signed_i = if a.two_sided { -a.intensity.abs() } else { a.intensity.abs() };
-                u.areas[i * 4] = [a.center.x, a.center.y, a.center.z, a.half_size[0].max(0.02)];
-                u.areas[i * 4 + 1] = [right.x, right.y, right.z, a.half_size[1].max(0.02)];
-                u.areas[i * 4 + 2] = [up.x, up.y, up.z, a.radius];
-                u.areas[i * 4 + 3] = [a.color[0], a.color[1], a.color[2], signed_i];
+                self.light_data_cpu[ROW1 + i * 4] = [a.center.x, a.center.y, a.center.z, a.half_size[0].max(0.02)];
+                self.light_data_cpu[ROW1 + i * 4 + 1] = [right.x, right.y, right.z, a.half_size[1].max(0.02)];
+                self.light_data_cpu[ROW1 + i * 4 + 2] = [up.x, up.y, up.z, a.radius];
+                self.light_data_cpu[ROW1 + i * 4 + 3] = [a.color[0], a.color[1], a.color[2], signed_i];
             }
             for (i, s) in self.spot_lights.iter().enumerate() {
-                u.spots[i * 4] = [s.pos.x, s.pos.y, s.pos.z, s.range];
-                u.spots[i * 4 + 1] = [s.dir.x, s.dir.y, s.dir.z, s.outer_cos];
-                u.spots[i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
-                u.spots[i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
+                self.light_data_cpu[ROW1 + 96 + i * 4] = [s.pos.x, s.pos.y, s.pos.z, s.range];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 1] = [s.dir.x, s.dir.y, s.dir.z, s.outer_cos];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
+            }
+            let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
+            if !self.ext_lights.is_empty() || has_row1 {
+                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, has_row1);
             }
         }
         if let Some((dir, meshes)) = self.dump_request.take() {
@@ -3389,6 +3400,7 @@ struct SceneInputs<'a> {
     tile_lights: &'a wgpu::TextureView,
     ltc_lut: &'a wgpu::TextureView,
     froxel_vol: &'a wgpu::TextureView,
+    light_data: &'a wgpu::TextureView,
 }
 
 fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: &SceneInputs<'_>) -> wgpu::BindGroup {
@@ -3416,6 +3428,7 @@ fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: 
             view(15, i.tile_lights),
             view(16, i.ltc_lut),
             view(17, i.froxel_vol),
+            view(18, i.light_data),
         ],
     })
 }

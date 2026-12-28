@@ -16,6 +16,9 @@ pub const MAX_LOCAL_POINT_LIGHTS: usize = 128;
 pub const MAX_AREA_LIGHTS: usize = 24;
 pub const MAX_SPOT_LIGHTS: usize = 16;
 pub const TILE_SIZE: u32 = 16;
+pub const LIGHT_DATA_W: u32 = 256;
+pub const LIGHT_DATA_H: u32 = 2;
+pub const LIGHT_DATA_TEXELS: usize = (LIGHT_DATA_W * LIGHT_DATA_H) as usize;
 const LTC_SIZE: u32 = 64;
 
 /// Rectangular or tube emissive area light shaded with Linearly Transformed Cosines (LTC).
@@ -55,7 +58,10 @@ pub struct SpotLight {
     pub volumetric: f32,
 }
 
-/// Matches `LocalLights` in `common.wgsl`, `lights_tile.wgsl`, and `froxel.wgsl`. 6,720 bytes.
+/// Matches `LocalLights` header uniform in `common.wgsl`, `lights_tile.wgsl`, and `froxel.wgsl`.
+/// Packed light payloads live in the `256x2` `Rgba32Float` `light_data` texture (row 0 = up to 128
+/// point lights, row 1 = up to 24 LTC area lights + 16 spotlights) so integrated GPUs read them
+/// through the L1 texture cache without uniform-array register spills. 64 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct LocalLightsUniform {
@@ -67,15 +73,9 @@ pub struct LocalLightsUniform {
     pub tiles: [u32; 4],
     /// `[froxel_d, has_tiles, has_area, has_spot]`
     pub grid: [u32; 4],
-    /// Per point light: `[pos.xyz, radius]`, `[color.rgb, intensity]`.
-    pub points: [[f32; 4]; MAX_LOCAL_POINT_LIGHTS * 2],
-    /// Per area light: `[center.xyz, half_w]`, `[right.xyz, half_h]`, `[up.xyz, radius]`, `[color.rgb, signed_intensity]`.
-    pub areas: [[f32; 4]; MAX_AREA_LIGHTS * 4],
-    /// Per spot light: `[pos.xyz, range]`, `[dir.xyz, outer_cos]`, `[color.rgb, intensity]`, `[inner_cos, volumetric, 0, 0]`.
-    pub spots: [[f32; 4]; MAX_SPOT_LIGHTS * 4],
 }
 
-const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 6720);
+const _: () = assert!(std::mem::size_of::<LocalLightsUniform>() == 64);
 
 /// Matches `TileParams` in `lights_tile.wgsl`.
 #[repr(C)]
@@ -170,6 +170,7 @@ struct FroxelTarget {
     temporal_bg: [wgpu::BindGroup; 2],
     integrate_bg: [wgpu::BindGroup; 2],
     shadow_ptr: usize,
+    tile_ptr: usize,
 }
 
 struct ComputePipelines {
@@ -185,6 +186,8 @@ struct ComputePipelines {
 /// 16x16 tiled light culling, and the 3D froxel volumetric fog volume.
 pub struct LocalLights {
     pub buffer: wgpu::Buffer,
+    data_tex: wgpu::Texture,
+    pub data_view: wgpu::TextureView,
     tile_params_buf: wgpu::Buffer,
     froxel_params_buf: wgpu::Buffer,
     /// 1x1x2 zero `Rgba32Uint` dummy texture for plain modes / WebGL2.
@@ -284,8 +287,22 @@ impl LocalLights {
             ..Default::default()
         });
 
+        let data_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("local_light_data"),
+            size: wgpu::Extent3d { width: LIGHT_DATA_W, height: LIGHT_DATA_H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let data_view = data_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
         Self {
             buffer: uniform("local_lights_uniform", std::mem::size_of::<LocalLightsUniform>()),
+            data_tex,
+            data_view,
             tile_params_buf: uniform("tile_params_uniform", std::mem::size_of::<TileParams>()),
             froxel_params_buf: uniform("froxel_params_uniform", std::mem::size_of::<FroxelParams>()),
             dummy_tiles,
@@ -311,9 +328,31 @@ impl LocalLights {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.ltc_bytes
+        (LIGHT_DATA_TEXELS * 16) as u64
+            + self.ltc_bytes
             + self.tiles.as_ref().map_or(0, |t| t.bytes)
             + self.froxel.as_ref().map_or(0, |f| f.bytes)
+    }
+
+    /// Uploads the packed local light payload (`row 0`: 128 point lights, `row 1`: 24 area + 16 spot lights).
+    pub fn upload_data(&self, queue: &wgpu::Queue, data: &[[f32; 4]; LIGHT_DATA_TEXELS], has_row1: bool) {
+        let rows = if has_row1 { 2 } else { 1 };
+        let texels = (LIGHT_DATA_W * rows) as usize;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.data_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&data[..texels]),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(LIGHT_DATA_W * 16),
+                rows_per_image: Some(rows),
+            },
+            wgpu::Extent3d { width: LIGHT_DATA_W, height: rows, depth_or_array_layers: 1 },
+        );
     }
 
     pub fn tile_view(&self) -> &wgpu::TextureView {
@@ -413,6 +452,7 @@ impl LocalLights {
                     wgpu::BindGroupEntry { binding: 1, resource: self.buffer.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(half_depth) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.data_view) },
                 ],
             });
             self.tiles = Some(TileTarget {
@@ -431,6 +471,8 @@ impl LocalLights {
             FroxelMode::High => Some((160u32, 90u32, 64u32)),
         };
         let shadow_ptr = shadow as *const wgpu::TextureView as usize;
+        let tile_view_ref = self.tiles.as_ref().map_or(&self.dummy_tiles, |t| &t.view);
+        let tile_ptr = tile_view_ref as *const wgpu::TextureView as usize;
         match want_froxel {
             None => {
                 if self.froxel.take().is_some() {
@@ -439,7 +481,7 @@ impl LocalLights {
                 }
             }
             Some(dims) => {
-                if self.froxel.as_ref().map_or(true, |f| f.dims != dims || f.shadow_ptr != shadow_ptr) {
+                if self.froxel.as_ref().map_or(true, |f| f.dims != dims || f.shadow_ptr != shadow_ptr || f.tile_ptr != tile_ptr) {
                     let make_3d = |label| {
                         device
                             .create_texture(&wgpu::TextureDescriptor {
@@ -470,6 +512,8 @@ impl LocalLights {
                                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(in_a) },
                                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(in_b) },
                                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(out) },
+                                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(tile_view_ref) },
+                                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.data_view) },
                             ],
                         })
                     };
@@ -491,6 +535,7 @@ impl LocalLights {
                         temporal_bg,
                         integrate_bg,
                         shadow_ptr,
+                        tile_ptr,
                     });
                     self.froxel_history_valid = false;
                     changed = true;
@@ -594,13 +639,19 @@ impl LocalLights {
 fn build_compute_pipelines(device: &wgpu::Device, dir: Option<&str>) -> ComputePipelines {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
     let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+    let tex2d_unfiltered = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
     let tile_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("lights_tile_bgl"),
         entries: &[
             entry(0, uniform),
             entry(1, uniform),
-            entry(2, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+            entry(2, tex2d_unfiltered),
             entry(3, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba32Uint, view_dimension: wgpu::TextureViewDimension::D2Array }),
+            entry(4, tex2d_unfiltered),
         ],
     });
     let tile_mod = shaders::module(device, "lights_tile", wgsl!(in dir; "lights_tile.wgsl"));
@@ -630,6 +681,8 @@ fn build_compute_pipelines(device: &wgpu::Device, dir: Option<&str>) -> ComputeP
             entry(5, tex3d),
             entry(6, tex3d),
             entry(7, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D3 }),
+            entry(8, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
+            entry(9, tex2d_unfiltered),
         ],
     });
     let froxel_mod = shaders::module(device, "froxel_volumetrics", wgsl!(in dir; "froxel.wgsl"));

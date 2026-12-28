@@ -79,9 +79,6 @@ struct LocalLights {
     params: vec4<f32>, // x = froxel_near, y = froxel_far, z = fog_density, w = froxel_active
     tiles: vec4<u32>,  // x = tile_cols, y = tile_rows, z = froxel_w, w = froxel_h
     grid: vec4<u32>,   // x = froxel_d, y = has_tiles, z = has_area, w = has_spot
-    points: array<vec4<f32>, 256>,
-    areas: array<vec4<f32>, 96>,
-    spots: array<vec4<f32>, 64>,
 };
 
 @group(0) @binding(14)
@@ -92,6 +89,9 @@ var tile_lights: texture_2d_array<u32>;
 var ltc_lut: texture_2d_array<f32>;
 @group(0) @binding(17)
 var froxel_vol: texture_3d<f32>;
+// Packed L1-cached local light payloads: row 0 = 128 point lights, row 1 = 24 LTC area + 16 spotlights.
+@group(0) @binding(18)
+var light_data: texture_2d<f32>;
 
 const PI: f32 = 3.14159265359;
 // Must match SHADOW_MAP_SIZE in renderer.rs.
@@ -1196,17 +1196,19 @@ fn eval_srs_point_lights(
             while (bits != 0u) {
                 let b = countTrailingZeros(bits);
                 bits &= bits - 1u;
-                let idx = base + b;
-                acc += point_light_pbr(local_lights.points[idx * 2u], local_lights.points[idx * 2u + 1u], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+                let idx = i32((base + b) * 2u);
+                let pr = textureLoad(light_data, vec2<i32>(idx, 0), 0);
+                let ci = textureLoad(light_data, vec2<i32>(idx + 1, 0), 0);
+                acc += point_light_pbr(pr, ci, p, n, v, albedo, roughness, f0, n_dot_v, ao);
             }
         }
         return acc;
     }
 
-    // Stratified 4-reservoir SRS (unbiased, zero duplicate picks, strict O(1) = at most 4 GGX BRDFs).
-    var r_idx = array<u32, 4>(0u, 0u, 0u, 0u);
-    var r_w = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
-    var r_sum = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    // Stratified 4-reservoir SRS using scalar registers (zero local arrays -> zero iGPU scratch spills).
+    var r_idx0 = 0u; var r_idx1 = 0u; var r_idx2 = 0u; var r_idx3 = 0u;
+    var r_w0 = 0.0;  var r_w1 = 0.0;  var r_w2 = 0.0;  var r_w3 = 0.0;
+    var r_s0 = 0.0;  var r_s1 = 0.0;  var r_s2 = 0.0;  var r_s3 = 0.0;
     let base_rng = screen_noise(pixel);
     var seen = 0u;
 
@@ -1217,14 +1219,15 @@ fn eval_srs_point_lights(
             let b = countTrailingZeros(bits);
             bits &= bits - 1u;
             let idx = base + b;
-            let pr = local_lights.points[idx * 2u];
-            let ci = local_lights.points[idx * 2u + 1u];
+            let tx = i32(idx * 2u);
+            let pr = textureLoad(light_data, vec2<i32>(tx, 0), 0);
             let to_l = pr.xyz - p;
             let d2 = dot(to_l, to_l);
             let r2 = pr.w * pr.w;
             if (d2 >= r2 || r2 <= 1e-6) {
                 continue;
             }
+            let ci = textureLoad(light_data, vec2<i32>(tx + 1, 0), 0);
             let q = d2 / r2;
             let win = 1.0 - q;
             let luma_c = dot(ci.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -1232,21 +1235,43 @@ fn eval_srs_point_lights(
             if (weight > 1e-5) {
                 let slot = seen & 3u;
                 seen = seen + 1u;
-                r_sum[slot] = r_sum[slot] + weight;
                 let rng = fract(base_rng + f32(idx) * 0.6180339887 + f32(slot) * 0.25);
-                if (rng * r_sum[slot] < weight) {
-                    r_idx[slot] = idx;
-                    r_w[slot] = weight;
+                switch slot {
+                    case 0u: {
+                        r_s0 += weight;
+                        if (rng * r_s0 < weight) { r_idx0 = idx; r_w0 = weight; }
+                    }
+                    case 1u: {
+                        r_s1 += weight;
+                        if (rng * r_s1 < weight) { r_idx1 = idx; r_w1 = weight; }
+                    }
+                    case 2u: {
+                        r_s2 += weight;
+                        if (rng * r_s2 < weight) { r_idx2 = idx; r_w2 = weight; }
+                    }
+                    default: {
+                        r_s3 += weight;
+                        if (rng * r_s3 < weight) { r_idx3 = idx; r_w3 = weight; }
+                    }
                 }
             }
         }
     }
-    for (var s = 0u; s < 4u; s = s + 1u) {
-        if (r_w[s] > 0.0) {
-            let idx = r_idx[s];
-            let contrib = point_light_pbr(local_lights.points[idx * 2u], local_lights.points[idx * 2u + 1u], p, n, v, albedo, roughness, f0, n_dot_v, ao);
-            acc += contrib * min(r_sum[s] / r_w[s], 16.0);
-        }
+    if (r_w0 > 0.0) {
+        let tx = i32(r_idx0 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s0 / r_w0, 16.0);
+    }
+    if (r_w1 > 0.0) {
+        let tx = i32(r_idx1 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s1 / r_w1, 16.0);
+    }
+    if (r_w2 > 0.0) {
+        let tx = i32(r_idx2 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s2 / r_w2, 16.0);
+    }
+    if (r_w3 > 0.0) {
+        let tx = i32(r_idx3 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s3 / r_w3, 16.0);
     }
     return acc;
 }
@@ -1262,117 +1287,22 @@ fn ltc_edge_vec(v1: vec3<f32>, v2: vec3<f32>) -> vec3<f32> {
     return cross(v1, v2) * theta_sintheta;
 }
 
-// Evaluates LTC solid-angle irradiance for a 4-vertex polygon transformed by `minv` in tangent space.
-fn ltc_eval_quad(l0: vec3<f32>, l1: vec3<f32>, l2: vec3<f32>, l3: vec3<f32>, minv: mat3x3<f32>, two_sided: bool) -> f32 {
-    let p0 = minv * l0;
-    let p1 = minv * l1;
-    let p2 = minv * l2;
-    let p3 = minv * l3;
-
-    var config = 0u;
-    if (p0.z > 0.0) { config |= 1u; }
-    if (p1.z > 0.0) { config |= 2u; }
-    if (p2.z > 0.0) { config |= 4u; }
-    if (p3.z > 0.0) { config |= 8u; }
-    if (config == 0u) {
+// Branchless C1-continuous horizon-clamped sphere-proxy LTC form factor (Heitz/Hill 2016).
+// Zero local arrays and zero polygon-clipping branches -> optimal SIMD occupancy on iGPUs.
+fn ltc_eval_quad(l0: vec3<f32>, l1: vec3<f32>, l2: vec3<f32>, l3: vec3<f32>, minv: mat3x3<f32>, wind: f32) -> f32 {
+    let p0 = normalize(minv * l0);
+    let p1 = normalize(minv * l1);
+    let p2 = normalize(minv * l2);
+    let p3 = normalize(minv * l3);
+    let vsum = (ltc_edge_vec(p0, p1) + ltc_edge_vec(p1, p2) + ltc_edge_vec(p2, p3) + ltc_edge_vec(p3, p0)) * wind;
+    let l_len = length(vsum);
+    if (l_len <= 1e-6) {
         return 0.0;
     }
-
-    var q = array<vec3<f32>, 5>(p0, p1, p2, p3, p0);
-    var n_verts = 0u;
-    if (config == 15u) {
-        n_verts = 4u;
-    } else if (config == 1u) {
-        q[0] = p0;
-        q[1] = -p1.z * p0 + p0.z * p1;
-        q[2] = -p3.z * p0 + p0.z * p3;
-        n_verts = 3u;
-    } else if (config == 2u) {
-        q[0] = -p0.z * p1 + p1.z * p0;
-        q[1] = p1;
-        q[2] = -p2.z * p1 + p1.z * p2;
-        n_verts = 3u;
-    } else if (config == 3u) {
-        q[0] = p0;
-        q[1] = p1;
-        q[2] = -p2.z * p1 + p1.z * p2;
-        q[3] = -p3.z * p0 + p0.z * p3;
-        n_verts = 4u;
-    } else if (config == 4u) {
-        q[0] = -p1.z * p2 + p2.z * p1;
-        q[1] = p2;
-        q[2] = -p3.z * p2 + p2.z * p3;
-        n_verts = 3u;
-    } else if (config == 5u) {
-        return 0.0;
-    } else if (config == 6u) {
-        q[0] = -p0.z * p1 + p1.z * p0;
-        q[1] = p1;
-        q[2] = p2;
-        q[3] = -p3.z * p2 + p2.z * p3;
-        n_verts = 4u;
-    } else if (config == 7u) {
-        q[0] = p0;
-        q[1] = p1;
-        q[2] = p2;
-        q[3] = -p3.z * p2 + p2.z * p3;
-        q[4] = -p3.z * p0 + p0.z * p3;
-        n_verts = 5u;
-    } else if (config == 8u) {
-        q[0] = -p2.z * p3 + p3.z * p2;
-        q[1] = p3;
-        q[2] = -p0.z * p3 + p3.z * p0;
-        n_verts = 3u;
-    } else if (config == 9u) {
-        q[0] = p0;
-        q[1] = -p1.z * p0 + p0.z * p1;
-        q[2] = -p2.z * p3 + p3.z * p2;
-        q[3] = p3;
-        n_verts = 4u;
-    } else if (config == 10u) {
-        return 0.0;
-    } else if (config == 11u) {
-        q[0] = p0;
-        q[1] = p1;
-        q[2] = -p2.z * p1 + p1.z * p2;
-        q[3] = -p2.z * p3 + p3.z * p2;
-        q[4] = p3;
-        n_verts = 5u;
-    } else if (config == 12u) {
-        q[0] = -p1.z * p2 + p2.z * p1;
-        q[1] = p2;
-        q[2] = p3;
-        q[3] = -p0.z * p3 + p3.z * p0;
-        n_verts = 4u;
-    } else if (config == 13u) {
-        q[0] = p0;
-        q[1] = -p1.z * p0 + p0.z * p1;
-        q[2] = -p1.z * p2 + p2.z * p1;
-        q[3] = p2;
-        q[4] = p3;
-        n_verts = 5u;
-    } else if (config == 14u) {
-        q[0] = -p0.z * p1 + p1.z * p0;
-        q[1] = p1;
-        q[2] = p2;
-        q[3] = p3;
-        q[4] = -p0.z * p3 + p3.z * p0;
-        n_verts = 5u;
-    }
-
-    for (var i = 0u; i < n_verts; i = i + 1u) {
-        q[i] = normalize(q[i]);
-    }
-    var vsum = ltc_edge_vec(q[0], q[1]) + ltc_edge_vec(q[1], q[2]);
-    if (n_verts == 3u) {
-        vsum += ltc_edge_vec(q[2], q[0]);
-    } else if (n_verts == 4u) {
-        vsum += ltc_edge_vec(q[2], q[3]) + ltc_edge_vec(q[3], q[0]);
-    } else {
-        vsum += ltc_edge_vec(q[2], q[3]) + ltc_edge_vec(q[3], q[4]) + ltc_edge_vec(q[4], q[0]);
-    }
-    let form = select(max(-vsum.z, 0.0), abs(vsum.z), two_sided);
-    return form / (2.0 * PI);
+    let z = vsum.z / l_len;
+    let s = sqrt(min(l_len, 1.0));
+    let hz = select((z + s) * (z + s) / max(4.0 * s, 1e-4), max(z, 0.0), abs(z) >= s);
+    return l_len * select(0.0, hz, z > -s);
 }
 
 // Physically based LTC rectangular/tube area lights (neon billboards, window strips, ceiling tubes).
@@ -1431,10 +1361,9 @@ fn eval_ltc_area_lights(
     while (bits != 0u) {
         let idx = countTrailingZeros(bits);
         bits &= bits - 1u;
-        let a0 = local_lights.areas[idx * 4u];
-        let a1 = local_lights.areas[idx * 4u + 1u];
-        let a2 = local_lights.areas[idx * 4u + 2u];
-        let a3 = local_lights.areas[idx * 4u + 3u];
+        let bx = i32(idx * 4u);
+        let a0 = textureLoad(light_data, vec2<i32>(bx, 1), 0);
+        let a2 = textureLoad(light_data, vec2<i32>(bx + 2, 1), 0);
         let center = a0.xyz;
         let radius = a2.w;
         let to_c = center - p;
@@ -1443,6 +1372,8 @@ fn eval_ltc_area_lights(
         if (d2 >= r2 || r2 <= 1e-4) {
             continue;
         }
+        let a1 = textureLoad(light_data, vec2<i32>(bx + 1, 1), 0);
+        let a3 = textureLoad(light_data, vec2<i32>(bx + 3, 1), 0);
         let two_sided = a3.w < 0.0;
         let intensity = abs(a3.w);
         let l_norm = cross(a1.xyz, a2.xyz);
@@ -1455,13 +1386,15 @@ fn eval_ltc_area_lights(
         let l1 = to_tan * (center + dx - dy - p);
         let l2 = to_tan * (center + dx + dy - p);
         let l3 = to_tan * (center - dx + dy - p);
+        let l_c = to_tan * to_c;
+        let wind = select(-1.0, 1.0, dot(cross(l1 - l0, l3 - l0), l_c) >= 0.0);
 
-        let diff = ltc_eval_quad(l0, l1, l2, l3, ident, true);
-        let spec = ltc_eval_quad(l0, l1, l2, l3, minv, true);
+        let diff = ltc_eval_quad(l0, l1, l2, l3, ident, wind);
+        let spec = ltc_eval_quad(l0, l1, l2, l3, minv, wind);
         let q = d2 / r2;
         let win = 1.0 - q;
         let atten = intensity * win * win;
-        acc += a3.rgb * (albedo * (diff * ao * 1.15) + spec_tint * (spec * 1.35)) * atten;
+        acc += a3.rgb * (albedo * (diff * ao * 0.42) + spec_tint * (spec * 0.65)) * atten;
     }
     return acc;
 }
@@ -1498,16 +1431,15 @@ fn eval_spot_lights_pbr(
     while (bits != 0u) {
         let idx = countTrailingZeros(bits);
         bits &= bits - 1u;
-        let pr = local_lights.spots[idx * 4u];
-        let dc = local_lights.spots[idx * 4u + 1u];
-        let ci = local_lights.spots[idx * 4u + 2u];
-        let iv = local_lights.spots[idx * 4u + 3u];
+        let bx = i32(96u + idx * 4u);
+        let pr = textureLoad(light_data, vec2<i32>(bx, 1), 0);
         let to_p = p - pr.xyz;
         let d2 = dot(to_p, to_p);
         let r2 = pr.w * pr.w;
         if (d2 >= r2 || d2 < 1e-4) {
             continue;
         }
+        let dc = textureLoad(light_data, vec2<i32>(bx + 1, 1), 0);
         let inv_d = inverseSqrt(d2);
         let d = d2 * inv_d;
         let light_to_p = to_p * inv_d;
@@ -1515,6 +1447,8 @@ fn eval_spot_lights_pbr(
         if (along <= dc.w) {
             continue;
         }
+        let ci = textureLoad(light_data, vec2<i32>(bx + 2, 1), 0);
+        let iv = textureLoad(light_data, vec2<i32>(bx + 3, 1), 0);
         let cone = smoothstep(dc.w, max(iv.x, dc.w + 0.01), along);
         let q = d / pr.w;
         let win = 1.0 - q * q;
