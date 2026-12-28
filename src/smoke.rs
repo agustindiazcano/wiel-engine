@@ -9,19 +9,21 @@ use crate::bc7;
 use crate::shaders::{self, wgsl};
 
 pub const MAX_PLUMES: usize = 96;
-/// Frames of a whole sheet, in rows of 8.
-pub const FRAMES: usize = 64;
-const MAGIC: &[u8; 4] = b"WSM1";
-const HEADER: usize = 16;
+/// Most frames of a sheet, in rows of 8.
+pub const FRAMES: usize = 128;
+const ACROSS: usize = 8;
+const MAGIC: &[u8; 4] = b"WSM2";
+const HEADER: usize = 20;
 
-/// A sheet as `tools/smoke-lab` of the game writes it. After `WSM1` come the side of the pictures, the
-/// side of the motion and the mips (`u32`), two `vec4` per frame, the light and the heat in BC7 with
+/// A sheet as `tools/smoke-lab` of the game writes it. After `WSM2` come the width of the pictures, the
+/// width of the motion, the mips and the rows of 8 frames (`u32`), two `vec4` per frame, the light and the heat in BC7 with
 /// their mips, and the motion in two bytes per pixel.
 #[derive(Clone, Copy)]
 pub struct SmokeSheet<'a> {
     size: usize,
     motion: usize,
     mips: usize,
+    rows: usize,
     frames: &'a [u8],
     pictures: [&'a [u8]; 2],
     moves: &'a [u8],
@@ -33,12 +35,13 @@ impl<'a> SmokeSheet<'a> {
             return Err("not a smoke sheet");
         }
         let word = |k: usize| u32::from_le_bytes(data[k * 4..k * 4 + 4].try_into().unwrap()) as usize;
-        let (size, motion, mips) = (word(1), word(2), word(3));
-        if !size.is_power_of_two() || !(256..=8192).contains(&size) || !motion.is_power_of_two() || motion > size || mips == 0 || size >> (mips - 1) < 4 {
+        let (size, motion, mips, rows) = (word(1), word(2), word(3), word(4));
+        if !size.is_power_of_two() || !(256..=8192).contains(&size) || !motion.is_power_of_two() || motion < ACROSS || motion > size || !(1..=9).contains(&mips) || size >> (mips - 1) < 4 * ACROSS || !(1..=FRAMES / ACROSS).contains(&rows) {
             return Err("wrong size of a smoke sheet");
         }
-        let picture: usize = (0..mips).map(|m| bc7::image_bytes(size >> m)).sum();
-        let sizes = [FRAMES * 32, picture, picture, motion * motion * 2];
+        // A cell is at least one block in every mip, so each row takes its share of a square.
+        let picture: usize = (0..mips).map(|m| bc7::image_bytes(size >> m) / ACROSS * rows).sum();
+        let sizes = [ACROSS * rows * 32, picture, picture, motion * motion / ACROSS * rows * 2];
         if data.len() != HEADER + sizes.iter().sum::<usize>() {
             return Err("a smoke sheet is cut short");
         }
@@ -48,7 +51,22 @@ impl<'a> SmokeSheet<'a> {
             rest = tail;
             head
         });
-        Ok(Self { size, motion, mips, frames, pictures: [a, b], moves })
+        Ok(Self { size, motion, mips, rows, frames, pictures: [a, b], moves })
+    }
+}
+
+impl SmokeSheet<'_> {
+    /// Frames that it has.
+    pub fn len(&self) -> usize {
+        self.rows * ACROSS
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
+    fn high(&self, wide: usize) -> usize {
+        wide / ACROSS * self.rows
     }
 }
 
@@ -169,11 +187,13 @@ impl SmokeRenderer {
         let pictures = sheet.pictures.map(|p| picture(device, queue, &sheet, p, compressed, &mut bytes));
         let moves = device.create_texture_with_data(
             queue,
-            &texture("smoke_motion", sheet.motion, 1, wgpu::TextureFormat::Rg8Unorm),
+            &texture("smoke_motion", [sheet.motion, sheet.high(sheet.motion)], 1, wgpu::TextureFormat::Rg8Unorm),
             wgpu::util::TextureDataOrder::LayerMajor,
             sheet.moves,
         );
-        let frames = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("smoke_frames"), contents: sheet.frames, usage: wgpu::BufferUsages::UNIFORM });
+        let mut table = [0u8; FRAMES * 32];
+        table[..sheet.frames.len()].copy_from_slice(sheet.frames);
+        let frames = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("smoke_frames"), contents: &table, usage: wgpu::BufferUsages::UNIFORM });
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("smoke_instances"),
             size: (MAX_PLUMES * std::mem::size_of::<PlumeGpu>()) as u64,
@@ -222,7 +242,7 @@ impl SmokeRenderer {
             ],
         });
         let module = shaders::module(device, "smoke_shader", wgsl!(in dir; "common.wgsl", "smoke.wgsl"));
-        let constants = [("FX".to_string(), 1.0), ("FAR".to_string(), 0.0)].into();
+        let constants = [("FX".to_string(), 1.0), ("FAR".to_string(), 0.0), ("SMOKE_ROWS".to_string(), sheet.rows as f64)].into();
         let options = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("smoke_pipeline"),
@@ -259,10 +279,10 @@ impl SmokeRenderer {
     }
 }
 
-fn texture(label: &'static str, size: usize, mips: usize, format: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {
+fn texture(label: &'static str, [wide, high]: [usize; 2], mips: usize, format: wgpu::TextureFormat) -> wgpu::TextureDescriptor<'static> {
     wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: wide as u32, height: high as u32, depth_or_array_layers: 1 },
         mip_level_count: mips as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -278,18 +298,25 @@ fn picture(device: &wgpu::Device, queue: &wgpu::Queue, sheet: &SmokeSheet<'_>, d
     let order = wgpu::util::TextureDataOrder::LayerMajor;
     if compressed {
         *bytes += data.len() as u64;
-        return device.create_texture_with_data(queue, &texture("smoke_picture", sheet.size, sheet.mips, wgpu::TextureFormat::Bc7RgbaUnorm), order, data);
+        return device.create_texture_with_data(queue, &texture("smoke_picture", [sheet.size, sheet.high(sheet.size)], sheet.mips, wgpu::TextureFormat::Bc7RgbaUnorm), order, data);
     }
     let skip = usize::from(sheet.mips > 1);
-    let mut at = (0..skip).map(|m| bc7::image_bytes(sheet.size >> m)).sum::<usize>();
+    let bytes_of = |m: usize| bc7::image_bytes(sheet.size >> m) / ACROSS * sheet.rows;
+    let mut at = (0..skip).map(bytes_of).sum::<usize>();
     let mut open = Vec::new();
     for m in skip..sheet.mips {
-        let n = bc7::image_bytes(sheet.size >> m);
-        open.extend_from_slice(&bc7::decode(&data[at..at + n], sheet.size >> m));
+        // The decoder takes squares: whatever is short is filled and cut again.
+        let (n, side) = (bytes_of(m), sheet.size >> m);
+        for square in data[at..at + n].chunks(bc7::image_bytes(side)) {
+            let mut whole = square.to_vec();
+            whole.resize(bc7::image_bytes(side), 0);
+            let pixels = bc7::decode(&whole, side);
+            open.extend_from_slice(&pixels[..side * side * 4 * square.len() / whole.len()]);
+        }
         at += n;
     }
     *bytes += open.len() as u64;
-    device.create_texture_with_data(queue, &texture("smoke_picture", sheet.size >> skip, sheet.mips - skip, wgpu::TextureFormat::Rgba8Unorm), order, &open)
+    device.create_texture_with_data(queue, &texture("smoke_picture", [sheet.size >> skip, sheet.high(sheet.size >> skip)], sheet.mips - skip, wgpu::TextureFormat::Rgba8Unorm), order, &open)
 }
 
 #[cfg(test)]
@@ -304,16 +331,20 @@ mod tests {
     #[test]
     fn a_sheet_is_read_whole_or_not_at_all() {
         let mips = 2;
-        let picture = bc7::image_bytes(256) + bc7::image_bytes(128);
-        let mut data = MAGIC.to_vec();
-        for n in [256u32, 64, mips] {
-            data.extend_from_slice(&n.to_le_bytes());
+        for rows in [8usize, 16, 3] {
+            let picture = (bc7::image_bytes(256) + bc7::image_bytes(128)) / 8 * rows;
+            let mut data = MAGIC.to_vec();
+            for n in [256u32, 64, mips, rows as u32] {
+                data.extend_from_slice(&n.to_le_bytes());
+            }
+            data.resize(HEADER + rows * 8 * 32 + picture * 2 + 64 * 8 * rows * 2, 7);
+            let sheet = SmokeSheet::parse(&data).expect("a whole sheet");
+            assert_eq!((sheet.size, sheet.motion, sheet.mips, sheet.len()), (256, 64, 2, rows * 8));
+            assert_eq!((sheet.frames.len(), sheet.pictures[1].len(), sheet.moves.len()), (rows * 8 * 32, picture, 64 * 8 * rows * 2));
+            assert!(SmokeSheet::parse(&data[..data.len() - 1]).is_err());
+            data[16] = 17;
+            assert!(SmokeSheet::parse(&data).is_err(), "more rows than there can be");
         }
-        data.resize(HEADER + FRAMES * 32 + picture * 2 + 64 * 64 * 2, 7);
-        let sheet = SmokeSheet::parse(&data).expect("a whole sheet");
-        assert_eq!((sheet.size, sheet.motion, sheet.mips), (256, 64, 2));
-        assert_eq!((sheet.frames.len(), sheet.pictures[1].len(), sheet.moves.len()), (FRAMES * 32, picture, 64 * 64 * 2));
-        assert!(SmokeSheet::parse(&data[..data.len() - 1]).is_err());
         assert!(SmokeSheet::parse(b"WSM0").is_err());
     }
 
