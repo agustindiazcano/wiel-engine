@@ -1,6 +1,18 @@
-# LASTCONTEXT.md — Último Contexto (Wiel Engine, el motor)
+# LASTCONTEXT.md — Latest Context (Wiel Engine)
 
-> **Última actualización**: 2026-12-24 (ART)
+> **Last updated**: 2026-12-28
+
+## SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)
+- **Per-object velocity vectors (`src/post.rs`, `src/characters.rs`, `src/renderer.rs`, `src/shaders/velocity_*.wgsl`)**:
+  - Added `Quality::object_velocity` (off in `TOASTER`, `PHOTOREAL (CLASSIC)`, and `ULTRA (CLASSIC)`; on in `LOW`..`OVERDRIVE`) and pooled `Rg16Float` screen-space velocity target writing per-object delta UV (`obj_old_uv - cam_old_uv`) with `@invariant` depth match (`LessEqual`, no depth write) so static pixels remain `(0, 0)` and `InstanceRaw` stays 56 B.
+  - Added `Renderer::submit_moving`, `Renderer::submit_character_moving`, and `Renderer::submit_creature_moving`, plus `Rig::velocity_module` validated in `Rig::validate`.
+  - Wired 5-tap nearest-depth dilated velocity lookup and moving-edge variance tightening into SGSR2-TAA (`fs_resolve`) and per-object motion blur (`fs_composite`).
+- **Scalable local lighting (`src/lights.rs`, `src/shaders/lights_tile.wgsl`, `src/shaders/froxel.wgsl`, `src/shaders/common.wgsl`, `src/shaders/fs_photoreal.wgsl`)**:
+  - **16×16 Stochastic Tile-Based Lighting (SRS)**: computes per-tile bitmasks for up to 128 point lights, 24 LTC area lights, and 16 spotlights; exact GGX evaluation up to `Quality::srs_lights` budget and stratified 4-reservoir scalar-register SRS above budget (O(1) cost per pixel). Classic 12-light path preserved for `TOASTER`, `PHOTOREAL (CLASSIC)`, `ULTRA (CLASSIC)`, `FAR`, and WebGL2.
+  - **64×64 LTC Area Lights (`Renderer::push_area_light`)**: lazily generated 64×64×2 `Rgba16Float` GGX LTC LUT with branchless C1-continuous horizon-clamped sphere-proxy form factor (zero local arrays / polygon-clip branches for high iGPU SIMD occupancy).
+  - **Froxel Volumetric Fog & Spotlights (`Renderer::push_spotlight`, `FroxelMode::Off|Low|High`)**: exponential-depth 3D grid (`80×45×32` on `HIGH`, `160×90×64` on `ULTRA`/`OVERDRIVE`) with tile-culled light injection, 6-neighbor variance-clipped temporal reprojection, analytical Beer-Lambert integration, and near-plane guard preventing solid surface/interior washout.
+  - **iGPU L1 data texture optimization**: moved packed light payloads out of a 6.7 KB dynamic-indexed uniform buffer into a 64 B header uniform + `256×2` `Rgba32Float` L1-cached data texture (`@binding(18)`), delivering a 3.0×–7.8× speedup on Intel UHD Graphics 620 Vulkan (`GRAPHICS LAB` 64+ lights: `483.8 -> 82.7 ms` `HIGH`, `752.1 -> 96.8 ms` `ULTRA`; `NEON SQUARE`: `292.9 -> 83.0 ms` `HIGH`, `15.6 ms` classic parity).
+- **Verified**: `cargo check --all-targets` (0 warnings), 81/81 unit tests (including WGSL validation of all shaders and LTC LUT bounds), and `cargo check -p wiel3d --target wasm32-unknown-unknown` (empty `RUSTFLAGS`).
 
 ## Pase 2D nuevo (2026-12-26, versión `v0.1.9`)
 - `src/hud.rs`: rectángulos redondeados, bordes, degradados, brillos y 18 íconos, además del `submit_hud_rect` de siempre. Todo sigue saliendo en 1 draw call.

@@ -18,12 +18,16 @@ use crate::geometry::{GeometryArena, GpuMesh};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
+use crate::lights::{
+    AreaLight, FroxelView, LocalLights, LocalLightsUniform, SpotLight, LIGHT_DATA_TEXELS,
+    MAX_AREA_LIGHTS, MAX_LOCAL_POINT_LIGHTS, MAX_SPOT_LIGHTS, TILE_SIZE,
+};
 use crate::math::Frustum;
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -86,11 +90,19 @@ struct Advanced {
     /// Without sky, water nor sprites, which are the ones of `near`.
     far: ScenePipelines,
     depth: DepthPipelines,
+    velocity: VelocityPipelines,
     sky_image: wgpu::RenderPipeline,
 }
 
 /// Depth of the whole scene, before it is shaded.
 struct DepthPipelines {
+    statics: wgpu::RenderPipeline,
+    /// One per rig.
+    creatures: Vec<wgpu::RenderPipeline>,
+}
+
+/// Per-object velocity delta (`Rg16Float`) pipelines for moving actors.
+struct VelocityPipelines {
     statics: wgpu::RenderPipeline,
     /// One per rig.
     creatures: Vec<wgpu::RenderPipeline>,
@@ -235,6 +247,13 @@ struct CreatureBatch {
     shadow: Vec<CreatureInstance>,
     buffer: wgpu::Buffer,
     capacity: usize,
+    vel_near_curr: Vec<CreatureInstance>,
+    vel_near_prev: Vec<CreatureInstance>,
+    vel_far_curr: [Vec<CreatureInstance>; MAX_LODS],
+    vel_far_prev: [Vec<CreatureInstance>; MAX_LODS],
+    vel_curr_buf: Option<wgpu::Buffer>,
+    vel_prev_buf: Option<wgpu::Buffer>,
+    vel_capacity: usize,
 }
 
 impl CreatureBatch {
@@ -250,6 +269,13 @@ impl CreatureBatch {
             shadow: Vec::with_capacity(cap),
             buffer: create_creature_buffer(device, creature.label, cap),
             capacity: cap,
+            vel_near_curr: Vec::new(),
+            vel_near_prev: Vec::new(),
+            vel_far_curr: std::array::from_fn(|_| Vec::new()),
+            vel_far_prev: std::array::from_fn(|_| Vec::new()),
+            vel_curr_buf: None,
+            vel_prev_buf: None,
+            vel_capacity: 0,
         }
     }
 
@@ -257,6 +283,14 @@ impl CreatureBatch {
         self.near.clear();
         self.far.iter_mut().for_each(Vec::clear);
         self.shadow.clear();
+        self.vel_near_curr.clear();
+        self.vel_near_prev.clear();
+        self.vel_far_curr.iter_mut().for_each(Vec::clear);
+        self.vel_far_prev.iter_mut().for_each(Vec::clear);
+    }
+
+    fn vel_len(&self) -> usize {
+        self.vel_near_curr.len() + self.vel_far_curr.iter().map(Vec::len).sum::<usize>()
     }
 
     fn visible(&self) -> u32 {
@@ -271,6 +305,51 @@ impl CreatureBatch {
         }
         let parts = std::iter::once(&self.near).chain(&self.far).chain(std::iter::once(&self.shadow));
         uploader.write(&self.buffer, len, parts.map(Vec::as_slice));
+        let vlen = self.vel_len();
+        if vlen > 0 {
+            if vlen > self.vel_capacity {
+                self.vel_capacity = vlen.max(64).next_power_of_two();
+                self.vel_curr_buf = Some(create_creature_buffer(uploader.device, "creature_vel_curr", self.vel_capacity));
+                self.vel_prev_buf = Some(create_creature_buffer(uploader.device, "creature_vel_prev", self.vel_capacity));
+            }
+            let curr_parts = std::iter::once(&self.vel_near_curr).chain(&self.vel_far_curr);
+            let prev_parts = std::iter::once(&self.vel_near_prev).chain(&self.vel_far_prev);
+            uploader.write(self.vel_curr_buf.as_ref().unwrap(), vlen, curr_parts.map(Vec::as_slice));
+            uploader.write(self.vel_prev_buf.as_ref().unwrap(), vlen, prev_parts.map(Vec::as_slice));
+        }
+    }
+
+    fn draw_velocity(&self, pass: &mut wgpu::RenderPass<'_>, arena: &GeometryArena, pipeline: &wgpu::RenderPipeline) -> (u32, u32) {
+        let (Some(curr_buf), Some(prev_buf)) = (&self.vel_curr_buf, &self.vel_prev_buf) else {
+            return (0, 0);
+        };
+        if self.vel_len() == 0 {
+            return (0, 0);
+        }
+        let near = &arena.meshes[self.mesh_near];
+        let far = &arena.meshes[self.mesh_far];
+        let mut start = self.vel_near_curr.len() as u32;
+        let levels = self.vel_far_curr.iter().enumerate().map(|(i, bucket)| {
+            let range = start..start + bucket.len() as u32;
+            start = range.end;
+            (far, far.lods[i.min(far.lods.len() - 1)].range.clone(), range)
+        });
+        let detailed = (near, near.lods[0].range.clone(), 0..self.vel_near_curr.len() as u32);
+        let (mut draws, mut tris) = (0, 0);
+        for (mesh, indices, instances) in std::iter::once(detailed).chain(levels) {
+            if instances.is_empty() {
+                continue;
+            }
+            if draws == 0 {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(1, curr_buf.slice(..));
+                pass.set_vertex_buffer(2, prev_buf.slice(..));
+            }
+            tris += indices.len() as u32 / 3 * instances.len() as u32;
+            arena.draw(pass, mesh, indices, instances);
+            draws += 1;
+        }
+        (draws, tris)
     }
 
     /// Returns (draw calls, triangles).
@@ -478,6 +557,11 @@ pub struct Renderer {
 
     // Dynamic instance batching, per mesh and detail level
     pending_instances: Vec<[Vec<InstanceRaw>; BUCKETS]>,
+    /// Moving instances with previous-frame transforms for the per-object velocity pass.
+    pending_velocity: Vec<[Vec<VelocityInstance>; MAX_LODS]>,
+    velocity_batches: Vec<DrawBatch>,
+    velocity_buffer: Option<wgpu::Buffer>,
+    velocity_capacity: usize,
     /// Moving casters, and static ones gathered only in frames that draw them.
     dynamic_casters: Vec<Vec<InstanceRaw>>,
     static_casters: Vec<Vec<InstanceRaw>>,
@@ -523,6 +607,17 @@ pub struct Renderer {
     lights: [[f32; 8]; MAX_POINT_LIGHTS],
     light_dist2: [f32; MAX_POINT_LIGHTS],
     light_len: usize,
+    // Scalable local lighting (SRS 16x16 tiled point lights, LTC area lights, froxel spotlights).
+    local_lights: LocalLights,
+    local_lights_uniform: LocalLightsUniform,
+    light_data_cpu: [[f32; 4]; LIGHT_DATA_TEXELS],
+    ext_lights: Vec<[f32; 8]>,
+    ext_light_dist2: Vec<f32>,
+    area_lights: Vec<AreaLight>,
+    area_light_dist2: Vec<f32>,
+    spot_lights: Vec<SpotLight>,
+    spot_light_dist2: Vec<f32>,
+    froxel_view: Option<FroxelView>,
 }
 
 struct FarShadow {
@@ -564,8 +659,10 @@ impl Renderer {
         };
 
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let can_compute = crate::lights::compute_capable(&adapter);
         let culling = crate::hiz::wanted(&adapter, &limits);
         let (cull_features, limits) = culling.clone().unwrap_or((wgpu::Features::empty(), limits));
+        let limits = crate::lights::merge_limits(&adapter, limits);
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
@@ -770,9 +867,52 @@ impl Renderer {
                 },
                 flat_texture(12, false),
                 flat_texture(13, true),
+                // Scalable local lighting (SRS 16x16 tiles, LTC area LUT, 3D froxel volumetrics).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 16,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 17,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                flat_texture(18, false),
             ],
         });
         let post = Post::new(&device, &queue, hdr_format);
+        let local_lights = LocalLights::new(&device, &queue, can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
             shadow: &shadow_view,
@@ -786,6 +926,11 @@ impl Renderer {
             sky: &post.blank,
             screen_gi: &post.black,
             post: &post,
+            local_lights_buf: &local_lights.buffer,
+            tile_lights: &local_lights.dummy_tiles,
+            ltc_lut: &local_lights.dummy_ltc,
+            froxel_vol: &local_lights.dummy_froxel,
+            light_data: &local_lights.data_view,
         };
         let scene_bind_group = create_scene_group(&device, &scene_bgl, &plain);
 
@@ -1020,6 +1165,10 @@ impl Renderer {
             belt: StagingBelt::new(UPLOAD_CHUNK_SIZE),
             arena,
             pending_instances: meshes.iter().map(|_| std::array::from_fn(|_| Vec::new())).collect(),
+            pending_velocity: meshes.iter().map(|_| std::array::from_fn(|_| Vec::new())).collect(),
+            velocity_batches: Vec::with_capacity(meshes.len()),
+            velocity_buffer: None,
+            velocity_capacity: 0,
             dynamic_casters: vec![Vec::new(); meshes.len()],
             static_casters: vec![Vec::new(); meshes.len()],
             draw_batches: Vec::with_capacity(meshes.len() * MAX_LODS),
@@ -1054,6 +1203,16 @@ impl Renderer {
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
             light_dist2: [0.0; MAX_POINT_LIGHTS],
             light_len: 0,
+            local_lights,
+            local_lights_uniform: bytemuck::Zeroable::zeroed(),
+            light_data_cpu: [[0.0; 4]; LIGHT_DATA_TEXELS],
+            ext_lights: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
+            ext_light_dist2: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
+            area_lights: Vec::with_capacity(MAX_AREA_LIGHTS),
+            area_light_dist2: Vec::with_capacity(MAX_AREA_LIGHTS),
+            spot_lights: Vec::with_capacity(MAX_SPOT_LIGHTS),
+            spot_light_dist2: Vec::with_capacity(MAX_SPOT_LIGHTS),
+            froxel_view: None,
         }
     }
 
@@ -1063,6 +1222,7 @@ impl Renderer {
         self.materials.load(used_materials(meshes));
         self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
+        self.pending_velocity.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
         self.static_casters.resize_with(meshes.len(), Vec::new);
         self.far_casters.resize_with(meshes.len(), Vec::new);
@@ -1108,6 +1268,7 @@ impl Renderer {
         self.far_shadow = None;
         self.far_shadow_key = None;
         self.post.release();
+        self.local_lights.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
         if !self.gpu_culling {
@@ -1164,6 +1325,9 @@ impl Renderer {
         muzzle_intensity: f32,
     ) {
         for bucket in self.pending_instances.iter_mut().flatten() {
+            bucket.clear();
+        }
+        for bucket in self.pending_velocity.iter_mut().flatten() {
             bucket.clear();
         }
         for bucket in self.dynamic_casters.iter_mut().chain(&mut self.static_casters).chain(&mut self.far_casters) {
@@ -1290,6 +1454,12 @@ impl Renderer {
             self.post.forget();
         }
         self.light_len = 0;
+        self.ext_lights.clear();
+        self.ext_light_dist2.clear();
+        self.area_lights.clear();
+        self.area_light_dist2.clear();
+        self.spot_lights.clear();
+        self.spot_light_dist2.clear();
         self.capsule_len = 0;
         self.heat_sources.clear();
     }
@@ -1335,9 +1505,17 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes(),
             geometry: self.arena.bytes(),
-            dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
+            dynamic: self.instance_buffer.size()
+                + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
+                + self.sprite_buffer.size()
+                + self.hud_buffer.size()
+                + self.creatures.iter().map(|c| {
+                    c.buffer.size()
+                        + c.vel_curr_buf.as_ref().map_or(0, wgpu::Buffer::size)
+                        + c.vel_prev_buf.as_ref().map_or(0, wgpu::Buffer::size)
+                }).sum::<u64>(),
         }
     }
 
@@ -1387,6 +1565,11 @@ impl Renderer {
             sky: &post.blank,
             screen_gi: &post.black,
             post,
+            local_lights_buf: &self.local_lights.buffer,
+            tile_lights: &self.local_lights.dummy_tiles,
+            ltc_lut: &self.local_lights.dummy_ltc,
+            froxel_vol: &self.local_lights.dummy_froxel,
+            light_data: &self.local_lights.data_view,
         };
         self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
     }
@@ -1434,12 +1617,21 @@ impl Renderer {
             let modules = scene_modules(&self.device, GraphicsMode::Photoreal, &self.rigs, dir);
             let build = |shading| scene_pipelines(&self.device, GraphicsMode::Photoreal, &self.scene_layout, &modules, &sky, self.hdr_format, shading);
             let depth = |module: &wgpu::ShaderModule, instances| geometry_pipeline(&self.device, &self.scene_layout, module, instances, None, Stage::DepthOnly, Shading::Near);
+            let vel_static_mod = shaders::module(&self.device, "velocity_static", wgsl!(in dir; "common.wgsl", "vs_static.wgsl", "velocity_static.wgsl"));
+            let vel_creatures = self.rigs.iter().map(|r| {
+                let m = shaders::module(&self.device, "velocity_creature", r.velocity_module(dir));
+                create_velocity_pipeline(&self.device, &self.scene_layout, &m, &[Vertex::desc(), CreatureInstance::desc(), CreatureInstance::prev_desc()])
+            }).collect();
             self.fancy = Some(Advanced {
                 near: build(Shading::Near),
                 far: build(Shading::Far),
                 depth: DepthPipelines {
                     statics: depth(&modules.statics, InstanceRaw::desc()),
                     creatures: modules.creatures.iter().map(|m| depth(m, CreatureInstance::desc())).collect(),
+                },
+                velocity: VelocityPipelines {
+                    statics: create_velocity_pipeline(&self.device, &self.scene_layout, &vel_static_mod, &[Vertex::desc(), VelocityInstance::desc()]),
+                    creatures: vel_creatures,
                 },
                 sky_image: create_sky_image_pipeline(&self.device, &self.scene_layout, &sky, self.hdr_format),
             });
@@ -1465,6 +1657,10 @@ impl Renderer {
             self.far_shadow_key = None;
             changed = true;
         }
+        let half_depth_view = self.post.scene_inputs()[1];
+        if self.local_lights.prepare(&self.device, &self.queue, dir, self.post.drawn, q.area_lights, q.volumetric_fog, half_depth_view, &self.shadow_view) {
+            changed = true;
+        }
         if changed || self.fancy_groups.is_none() {
             let [light, depth, a, b, gi] = self.post.scene_inputs();
             // The image that is being written is the other one.
@@ -1482,6 +1678,11 @@ impl Renderer {
                     sky: self.post.sky(),
                     screen_gi: gi,
                     post: &self.post,
+                    local_lights_buf: &self.local_lights.buffer,
+                    tile_lights: self.local_lights.tile_view(),
+                    ltc_lut: self.local_lights.ltc_view(),
+                    froxel_vol: self.local_lights.froxel_view(),
+                    light_data: &self.local_lights.data_view,
                 })
             }));
         }
@@ -1527,6 +1728,27 @@ impl Renderer {
             plain: goggles || space,
         };
         let (jittered, prev, valid) = self.post.begin(&self.queue, &q, &view);
+        self.froxel_view = if self.local_lights.has_froxel() && q.volumetric_fog != crate::quality::FroxelMode::Off {
+            let base_density = if q.height_fog && !space && !goggles { 0.0045 } else { 0.0012 };
+            Some(FroxelView {
+                eye,
+                view_proj,
+                prev_view_proj: prev,
+                light_view_proj,
+                sun_dir: sun.sun_dir,
+                sun_color: sun.sun_color,
+                fog_color: sun.fog_color,
+                fog_density: base_density,
+                flash_pos: self.uniform.flash_pos,
+                flash_dir: self.uniform.flash_dir,
+                time,
+                frame: self.post.turn_count(true) as u32,
+                valid_history: valid,
+                plain: goggles || space,
+            })
+        } else {
+            None
+        };
         let u = &mut self.uniform;
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
@@ -1593,16 +1815,19 @@ impl Renderer {
         }
     }
 
-    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
-    /// the budget is full the light farthest from the camera target is replaced.
+    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; up to 128
+    /// lights are kept for SRS tiled shading in advanced presets, while the 12 closest always feed
+    /// the classic `TOASTER` / `PHOTOREAL (CLASSIC)` path.
     pub fn push_point_light(&mut self, pos: Vec3, radius: f32, color: [f32; 3], intensity: f32) {
-        if intensity <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
+        if intensity <= 0.0 || radius <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
             return;
         }
         let d2 = pos.distance_squared(self.shadow_center);
+        let packed = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
+        // Classic 12-light buffer (strictly preserved for TOASTER, CLASSIC, and FAR shading).
         let slot = if self.light_len < MAX_POINT_LIGHTS {
             self.light_len += 1;
-            self.light_len - 1
+            Some(self.light_len - 1)
         } else {
             let (far, far_d2) = self
                 .light_dist2
@@ -1610,13 +1835,88 @@ impl Renderer {
                 .copied()
                 .enumerate()
                 .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
-            if d2 >= far_d2 {
-                return;
-            }
-            far
+            (d2 < far_d2).then_some(far)
         };
-        self.light_dist2[slot] = d2;
-        self.lights[slot] = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
+        if let Some(slot) = slot {
+            self.light_dist2[slot] = d2;
+            self.lights[slot] = packed;
+        }
+        // Extended 128-light buffer for SRS tiled shading.
+        if self.ext_lights.len() < MAX_LOCAL_POINT_LIGHTS {
+            self.ext_lights.push(packed);
+            self.ext_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .ext_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.ext_light_dist2[far] = d2;
+                self.ext_lights[far] = packed;
+            }
+        }
+    }
+
+    /// Queues a physically based LTC rectangular/tube area light (neon billboards, window strips,
+    /// fluorescent ceiling tubes) for the advanced renderer.
+    pub fn push_area_light(&mut self, light: AreaLight) {
+        if !self.advanced || !self.quality.area_lights || light.intensity <= 0.0 || light.radius <= 0.0 {
+            return;
+        }
+        if !self.frustum.contains_sphere(light.center, light.radius) {
+            return;
+        }
+        let d2 = light.center.distance_squared(self.camera_pos);
+        if self.area_lights.len() < MAX_AREA_LIGHTS {
+            self.area_lights.push(light);
+            self.area_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .area_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.area_light_dist2[far] = d2;
+                self.area_lights[far] = light;
+            }
+        }
+    }
+
+    /// Queues a directional spotlight (headlights, searchlights) shaded on surfaces and injected
+    /// into the 3D froxel volumetric fog volume.
+    pub fn push_spotlight(&mut self, light: SpotLight) {
+        if !self.advanced || light.intensity <= 0.0 || light.range <= 0.0 {
+            return;
+        }
+        let dir = light.dir.normalize_or_zero();
+        if dir.length_squared() < 0.5 {
+            return;
+        }
+        let bound_center = light.pos + dir * (light.range * 0.5);
+        if !self.frustum.contains_sphere(bound_center, light.range * 0.62) {
+            return;
+        }
+        let d2 = light.pos.distance_squared(self.camera_pos);
+        let light = SpotLight { dir, ..light };
+        if self.spot_lights.len() < MAX_SPOT_LIGHTS {
+            self.spot_lights.push(light);
+            self.spot_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .spot_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.spot_light_dist2[far] = d2;
+                self.spot_lights[far] = light;
+            }
+        }
     }
 
     /// Adds the scene pipelines of the shaders in `dir` as a variant for A/B timing.
@@ -1722,6 +2022,25 @@ impl Renderer {
         }
     }
 
+    /// Submits a moving instance together with its previous-frame transform so TAA and motion blur
+    /// receive exact per-object screen-space velocity vectors.
+    pub fn submit_moving(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, prev_model: Mat4, center: Vec3, radius: f32) {
+        let mesh = mesh.into();
+        let lod = self.submit_visible(mesh, instance, center, radius, false);
+        if let Some(lod) = lod {
+            if self.advanced && self.quality.uses_velocity() && !self.arena.meshes[mesh.0].traits.water {
+                let vel = VelocityInstance::from_instance(instance, prev_model);
+                if velocity_differs(&vel) {
+                    self.pending_velocity[mesh.0][lod % MAX_LODS].push(vel);
+                }
+            }
+        }
+        if self.casts_into_shadow_map(mesh, center, radius) && self.shadow_reaches_view(center, radius) {
+            let caster = self.shadow_mesh(mesh);
+            self.dynamic_casters[caster].push(instance);
+        }
+    }
+
     /// Submits an instance that never changes: its shadow is cached.
     pub fn submit_static(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, center: Vec3, radius: f32) {
         let mesh = mesh.into();
@@ -1734,22 +2053,22 @@ impl Renderer {
         self.keep_static_caster(mesh.into(), instance, center, radius);
     }
 
-    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) {
+    fn submit_visible(&mut self, mesh: MeshIndex, instance: InstanceRaw, center: Vec3, radius: f32, rigid: bool) -> Option<usize> {
         if self.dump_request.is_some() {
             self.dump_all.push((mesh.0, instance));
         }
         if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
             self.culled_count += 1;
-            return;
+            return None;
         }
         let d2 = center.distance_squared(self.camera_pos);
         if radius > 0.0 && radius * radius < d2 * self.min_angle * self.min_angle {
             self.culled_count += 1;
-            return;
+            return None;
         }
         if self.occluded(center, radius) {
             self.culled_count += 1;
-            return;
+            return None;
         }
         let mesh_idx = mesh.0;
         let lod = if radius > 0.0 {
@@ -1771,6 +2090,7 @@ impl Renderer {
                 }
             }
         }
+        Some(lod)
     }
 
     /// Whether a moving caster's shadow can be on screen. Static casters skip this test, since
@@ -1822,6 +2142,16 @@ impl Renderer {
     }
 
     pub fn submit_character(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        self.submit_character_inner(id.into().0, bones, None, tint, center, radius);
+    }
+
+    /// Submits a textured character with its previous-frame bone transforms for skeletal velocity vectors.
+    pub fn submit_character_moving(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], prev_bones: &[Mat4; BONES], tint: [f32; 4], center: Vec3, radius: f32) {
+        let prev = (self.advanced && self.quality.uses_velocity()).then_some(prev_bones);
+        self.submit_character_inner(id.into().0, bones, prev, tint, center, radius);
+    }
+
+    fn submit_character_inner(&mut self, id: usize, bones: &[Mat4; BONES], prev_bones: Option<&[Mat4; BONES]>, tint: [f32; 4], center: Vec3, radius: f32) {
         let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
@@ -1831,14 +2161,14 @@ impl Renderer {
         let lod = CHARACTER_LOD_DIST.iter().filter(|&&d| distance > self.by_mode(d)).count();
         let cheap = distance * distance > self.detail2;
         if let Some(c) = self.characters.as_mut().filter(|_| visible || shadow) {
-            c.push(id.into().0, bones, tint, visible.then_some(lod), shadow, false, cheap);
+            c.push(id, bones, prev_bones, tint, visible.then_some(lod), shadow, false, cheap);
         }
     }
 
     /// First-person arms: only the arm triangles, never culled, without a shadow.
     pub fn submit_character_arms(&mut self, id: impl Into<CharacterIndex>, bones: &[Mat4; BONES], tint: [f32; 4]) {
         if let Some(c) = &mut self.characters {
-            c.push(id.into().0, bones, tint, Some(0), false, true, false);
+            c.push(id.into().0, bones, None, tint, Some(0), false, true, false);
         }
     }
 
@@ -1871,6 +2201,28 @@ impl Renderer {
         let mesh = self.creatures[id].mesh_far;
         let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
         push_creature(&mut self.creatures[id], inst, visible, level, shadow);
+    }
+
+    /// Queues a GPU-animated creature together with its previous-frame animation state for velocity vectors.
+    pub fn submit_creature_moving(&mut self, id: impl Into<CreatureIndex>, inst: CreatureInstance, prev_inst: CreatureInstance, center: Vec3, radius: f32) {
+        let id = id.into().0;
+        let mesh = self.creatures[id].mesh_far;
+        let (visible, level, shadow) = self.classify_creature(mesh, inst.pos_scale[3], center, radius);
+        let batch = &mut self.creatures[id];
+        push_creature(batch, inst, visible, level, shadow);
+        if visible && self.advanced && self.quality.uses_velocity() && (inst.pos_scale != prev_inst.pos_scale || inst.anim_params != prev_inst.anim_params) {
+            match level {
+                Some(l) => {
+                    let slot = l % MAX_LODS;
+                    batch.vel_far_curr[slot].push(inst);
+                    batch.vel_far_prev[slot].push(prev_inst);
+                }
+                None => {
+                    batch.vel_near_curr.push(inst);
+                    batch.vel_near_prev.push(prev_inst);
+                }
+            }
+        }
     }
 
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
@@ -1977,6 +2329,26 @@ impl Renderer {
         if total_packed > 0 {
             self.ensure_instance_capacity(total_packed);
         }
+        self.velocity_batches.clear();
+        let mut vel_packed = 0u32;
+        for lod in 0..MAX_LODS {
+            for (mesh_idx, levels) in self.pending_velocity.iter().enumerate() {
+                let len = levels[lod].len() as u32;
+                if len > 0 {
+                    self.velocity_batches.push(DrawBatch { mesh_idx, lod, start: vel_packed, end: vel_packed + len });
+                    vel_packed += len;
+                }
+            }
+        }
+        if vel_packed as usize > self.velocity_capacity {
+            self.velocity_capacity = (vel_packed as usize).max(64).next_power_of_two();
+            self.velocity_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("velocity_instance_buffer"),
+                size: (self.velocity_capacity * std::mem::size_of::<VelocityInstance>()) as wgpu::BufferAddress,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
         let eye = self.camera_pos;
         self.sprites.sort_unstable_by(|a, b| Vec3::from(b.pos).distance_squared(eye).total_cmp(&Vec3::from(a.pos).distance_squared(eye)));
         if !self.hud_vertices.is_empty() {
@@ -1991,6 +2363,53 @@ impl Renderer {
         }
         self.uniform.fx[9][0] = self.capsule_len as f32;
         self.uniform.capsules[..self.capsule_len].copy_from_slice(&self.capsules[..self.capsule_len]);
+        if self.advanced {
+            let q = self.governor.adjust(self.quality);
+            let drawn = self.post.drawn;
+            let tile_cols = drawn.0.div_ceil(TILE_SIZE).max(1);
+            let tile_rows = drawn.1.div_ceil(TILE_SIZE).max(1);
+            let fdims = self.local_lights.froxel_dims();
+            let froxel_on = self.froxel_view.is_some();
+            let u = &mut self.local_lights_uniform;
+            u.counts = [
+                self.ext_lights.len() as u32,
+                self.area_lights.len() as u32,
+                self.spot_lights.len() as u32,
+                q.srs_lights,
+            ];
+            u.params = [0.5, 130.0, self.froxel_view.as_ref().map_or(0.0, |v| v.fog_density), froxel_on as u32 as f32];
+            u.tiles = [tile_cols, tile_rows, fdims.0, fdims.1];
+            u.grid = [
+                fdims.2,
+                self.local_lights.has_tiles() as u32,
+                (q.area_lights && !self.area_lights.is_empty()) as u32,
+                (!self.spot_lights.is_empty()) as u32,
+            ];
+            for (i, l) in self.ext_lights.iter().enumerate() {
+                self.light_data_cpu[i * 2] = [l[0], l[1], l[2], l[3]];
+                self.light_data_cpu[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+            }
+            const ROW1: usize = 256;
+            for (i, a) in self.area_lights.iter().enumerate() {
+                let right = a.right.normalize_or(Vec3::X);
+                let up = a.up.normalize_or(Vec3::Y);
+                let signed_i = if a.two_sided { -a.intensity.abs() } else { a.intensity.abs() };
+                self.light_data_cpu[ROW1 + i * 4] = [a.center.x, a.center.y, a.center.z, a.half_size[0].max(0.02)];
+                self.light_data_cpu[ROW1 + i * 4 + 1] = [right.x, right.y, right.z, a.half_size[1].max(0.02)];
+                self.light_data_cpu[ROW1 + i * 4 + 2] = [up.x, up.y, up.z, a.radius];
+                self.light_data_cpu[ROW1 + i * 4 + 3] = [a.color[0], a.color[1], a.color[2], signed_i];
+            }
+            for (i, s) in self.spot_lights.iter().enumerate() {
+                self.light_data_cpu[ROW1 + 96 + i * 4] = [s.pos.x, s.pos.y, s.pos.z, s.range];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 1] = [s.dir.x, s.dir.y, s.dir.z, s.outer_cos];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
+                self.light_data_cpu[ROW1 + 96 + i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
+            }
+            let has_row1 = !self.area_lights.is_empty() || !self.spot_lights.is_empty();
+            if !self.ext_lights.is_empty() || has_row1 {
+                self.local_lights.upload_data(&self.queue, &self.light_data_cpu, has_row1);
+            }
+        }
         if let Some((dir, meshes)) = self.dump_request.take() {
             match self.dump_scene(&dir, &meshes) {
                 Ok(()) => println!("[console] scene written to {}", dir.display()),
@@ -2022,7 +2441,14 @@ impl Renderer {
             .chain(far_statics.iter().map(|b| &self.far_casters[b.mesh_idx]));
         let mut uploader = Uploader { belt: &mut self.belt, device: &self.device, encoder: &mut encoder };
         uploader.write(&self.instance_buffer, total_packed, buckets.map(Vec::as_slice));
+        if vel_packed > 0 {
+            let vel_buckets = self.velocity_batches.iter().map(|b| self.pending_velocity[b.mesh_idx][b.lod].as_slice());
+            uploader.write(self.velocity_buffer.as_ref().unwrap(), vel_packed as usize, vel_buckets);
+        }
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        if self.advanced {
+            uploader.write(&self.local_lights.buffer, 1, [std::slice::from_ref(&self.local_lights_uniform)]);
+        }
         let far_uniform = SceneUniform { light_view_proj: self.uniform.far_light_view_proj, ..self.uniform };
         let draws_far = self.far_key.is_some() && self.far_key != self.far_shadow_key;
         if let Some(f) = self.far_shadow.as_ref().filter(|_| draws_far) {
@@ -2195,6 +2621,19 @@ impl Renderer {
                 }
             }
             self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
+            if self.local_lights.has_tiles() {
+                self.local_lights.dispatch_tiles(
+                    &self.queue,
+                    &mut encoder,
+                    Mat4::from_cols_array_2d(&self.uniform.view_proj),
+                    self.camera_pos,
+                    self.post.drawn,
+                    self.quality.reads_screen(),
+                );
+            }
+            if let Some(fv) = &self.froxel_view {
+                self.local_lights.dispatch_froxels(&self.queue, &mut encoder, fv, 0.5, 130.0);
+            }
         }
 
         let glow = self.plain.as_ref().and_then(|p| p.bloom.as_ref());
@@ -2410,6 +2849,48 @@ impl Renderer {
         }
 
         if self.advanced {
+            if let (Some(f), Some(vel_view)) = (fancy, self.post.velocity()) {
+                let mut vel_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("velocity_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: vel_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: self.post.depth(),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                let (w, h) = self.post.drawn;
+                vel_pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+                vel_pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                if let Some(c) = self.characters.as_ref().filter(|_| !skips(3)) {
+                    let (calls, tris) = c.draw_velocity(&mut vel_pass);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                self.arena.bind(&mut vel_pass);
+                for batch in self.creatures.iter().filter(|_| !skips(4)) {
+                    let (calls, tris) = batch.draw_velocity(&mut vel_pass, &self.arena, &f.velocity.creatures[batch.rig]);
+                    draw_calls += calls;
+                    triangles += tris;
+                }
+                if let Some(vel_buf) = self.velocity_buffer.as_ref().filter(|_| !self.velocity_batches.is_empty()) {
+                    vel_pass.set_pipeline(&f.velocity.statics);
+                    vel_pass.set_vertex_buffer(1, vel_buf.slice(..));
+                    for batch in &self.velocity_batches {
+                        let mesh = &self.arena.meshes[batch.mesh_idx];
+                        let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
+                        triangles += range.len() as u32 / 3 * (batch.end - batch.start);
+                        self.arena.draw(&mut vel_pass, mesh, range, batch.start..batch.end);
+                        draw_calls += 1;
+                    }
+                }
+            }
             self.post.draw_shafts(&mut encoder, self.gpu_timer.as_ref());
             self.post.draw_resolve(&mut encoder, self.gpu_timer.as_ref());
             let mut pass = self.post.composite(&mut encoder, &color_view, self.gpu_timer.as_ref());
@@ -2915,6 +3396,11 @@ struct SceneInputs<'a> {
     sky: &'a wgpu::TextureView,
     screen_gi: &'a wgpu::TextureView,
     post: &'a Post,
+    local_lights_buf: &'a wgpu::Buffer,
+    tile_lights: &'a wgpu::TextureView,
+    ltc_lut: &'a wgpu::TextureView,
+    froxel_vol: &'a wgpu::TextureView,
+    light_data: &'a wgpu::TextureView,
 }
 
 fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: &SceneInputs<'_>) -> wgpu::BindGroup {
@@ -2938,6 +3424,11 @@ fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: 
             view(11, i.far_shadow),
             view(12, i.shadow),
             view(13, i.screen_gi),
+            wgpu::BindGroupEntry { binding: 14, resource: i.local_lights_buf.as_entire_binding() },
+            view(15, i.tile_lights),
+            view(16, i.ltc_lut),
+            view(17, i.froxel_vol),
+            view(18, i.light_data),
         ],
     })
 }
@@ -3381,6 +3872,59 @@ fn create_hud_pipeline(
     })
 }
 
+fn velocity_differs(v: &VelocityInstance) -> bool {
+    let mut d = 0.0f32;
+    for r in 0..3 {
+        for c in 0..4 {
+            let x = v.curr_rows[r][c] - v.prev_rows[r][c];
+            d += x * x;
+        }
+    }
+    d > 1e-9
+}
+
+fn create_velocity_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    buffers: &[wgpu::VertexBufferLayout<'static>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("velocity_pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_velocity"),
+            buffers,
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_velocity"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: crate::post::VELOCITY_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: false,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 fn create_hud_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("hud_vertex_buffer"),
@@ -3449,8 +3993,10 @@ mod shader_tests {
         let modules = [
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_toaster.wgsl"),
             wgsl!("common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl"),
+            wgsl!("common.wgsl", "vs_static.wgsl", "velocity_static.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"),
             wgsl!("common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"),
+            wgsl!("common.wgsl", "character_vs.wgsl", "velocity_character.wgsl"),
             wgsl!("common.wgsl", "sky.wgsl"),
             wgsl!("common.wgsl", "sprite.wgsl"),
             wgsl!("shadow_restore.wgsl"),

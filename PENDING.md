@@ -4,7 +4,8 @@
 
 - [ ] 🟡 **Pase 2D nuevo, `v0.1.9`** (`src/hud.rs`, `assets/font/`): falta probarlo en el navegador y con GL.
 - [x] **Renderer avanzado, `v0.1.8`** (`quality.rs`, `post.rs`): calidad configurable de PHOTOREAL. Ver `docs/PERFORMANCE_ARCHITECTURE.md`.
-- [ ] 🟡 **Renderer avanzado**: velocidad por objeto para TAA y desenfoque, historia en un formato más chico, y medir en una placa dedicada.
+- [x] **SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)**: per-object velocity vectors (`Rg16Float` / `prev_model` for static, character, and creature batches feeding SGSR2-TAA and motion blur), 16×16 Stochastic Tile-Based Lighting (SRS up to 128 point lights in an L1-cached `256×2` `Rgba32Float` payload texture), 64×64 LUT branchless LTC Area Lights (`Renderer::push_area_light`), and exponential-depth Froxel Volumetric Fog & Spotlights (`80×45×32` / `160×90×64` with 6-neighbor variance clipping, `Renderer::push_spotlight`).
+- [ ] 🟡 **Advanced renderer**: smaller history target format, Phase 3B (world-space SDF GI, Rough SSR, JONSWAP/TMA FFT ocean, octahedral impostors, decals), and dedicated GPU measurements.
 - [ ] 🔴 **Publicar los cuartos tras las ventanas** (rama `feat/window-rooms`) como `v0.1.6`: falta el permiso del autor.
 - [x] Cuartos detrás de los vidrios (`MAT_ROOM`), en TOASTER y PHOTOREAL.
 - [x] Support automatic opaque triangles from visible static geometry in v0.1.5.

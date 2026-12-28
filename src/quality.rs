@@ -71,6 +71,18 @@ pub enum CloudMode {
     VolumetricHigh = 3,
 }
 
+/// 3D exponential-depth froxel volumetric fog & spotlight scattering quality.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum FroxelMode {
+    #[default]
+    Off = 0,
+    /// 80x45x32 exponential froxel grid (iGPU-friendly volumetric spotlights and shafts).
+    Low = 1,
+    /// 160x90x64 exponential froxel grid with 6-neighbor variance clipping.
+    High = 2,
+}
+
 /// `Quality::default()` is the plain PHOTOREAL, without any of this.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Quality {
@@ -89,6 +101,8 @@ pub struct Quality {
     pub sharpen: f32,
     /// Shutter time over the time of a frame: 0 is off and 0.5 is film.
     pub motion_blur: f32,
+    /// Per-object screen-space velocity vectors (`Rg16Float`) for moving units, vehicles, and creatures.
+    pub object_velocity: bool,
 
     /// Side of the shadow map in texels (1024..8192).
     pub shadow_size: u32,
@@ -118,6 +132,12 @@ pub struct Quality {
 
     /// Steps of the light shafts, or 0.
     pub light_shafts: u32,
+    /// 3D froxel volumetric fog & spotlights (`Off`, `Low` 80x45x32, `High` 160x90x64).
+    pub volumetric_fog: FroxelMode,
+    /// Stochastic Tile-Based Lighting (SRS) per-pixel evaluation budget (0 = classic 12-light path).
+    pub srs_lights: u32,
+    /// Physically based Linearly Transformed Cosines (LTC) rectangular/tube area lights.
+    pub area_lights: bool,
     /// Haze that settles near the ground, and distance that takes the color of the sky.
     pub height_fog: bool,
     pub cloud_shadows: bool,
@@ -176,6 +196,7 @@ impl Default for Quality {
             taa: false,
             sharpen: 0.0,
             motion_blur: 0.0,
+            object_velocity: false,
             shadow_size: 1024,
             shadow_filter: 1,
             far_shadows: false,
@@ -189,6 +210,9 @@ impl Default for Quality {
             wet_surfaces: false,
             wet_ripples: false,
             light_shafts: 0,
+            volumetric_fog: FroxelMode::Off,
+            srs_lights: 0,
+            area_lights: false,
             height_fog: false,
             cloud_shadows: false,
             cloud_mode: CloudMode::Fast2D,
@@ -229,6 +253,7 @@ impl Quality {
             taa: true,
             sharpen: 0.35,
             motion_blur: 0.25,
+            object_velocity: false,
             shadow_size: 2048,
             shadow_filter: 2,
             far_shadows: true,
@@ -242,6 +267,9 @@ impl Quality {
             wet_surfaces: true,
             wet_ripples: false,
             light_shafts: 12,
+            volumetric_fog: FroxelMode::Off,
+            srs_lights: 0,
+            area_lights: false,
             height_fog: true,
             cloud_shadows: true,
             physical_sky: false,
@@ -277,10 +305,14 @@ impl Quality {
             aa: AaMode::Taa,
             taa: true,
             sharpen: 0.25,
+            object_velocity: true,
             shadow_filter: 0,
             environment: true,
             wet_surfaces: true,
             wet_ripples: false,
+            srs_lights: 3,
+            area_lights: false,
+            volumetric_fog: FroxelMode::Off,
             height_fog: true,
             cloud_shadows: true,
             physical_sky: true,
@@ -318,6 +350,9 @@ impl Quality {
             capsule_shadows: true,
             reflections: 12,
             light_shafts: 6,
+            srs_lights: 4,
+            area_lights: true,
+            volumetric_fog: FroxelMode::Off,
             bloom_levels: 5,
             parallax: true,
             anisotropy: 4,
@@ -342,6 +377,9 @@ impl Quality {
             reflections: 24,
             wet_ripples: true,
             light_shafts: 12,
+            volumetric_fog: FroxelMode::Low,
+            srs_lights: 4,
+            area_lights: true,
             cloud_mode: CloudMode::VolumetricLow,
             bloom_levels: 6,
             halation: 0.35,
@@ -365,6 +403,9 @@ impl Quality {
             gi_mode: GiMode::SsilvbHigh,
             reflections: 40,
             light_shafts: 20,
+            volumetric_fog: FroxelMode::High,
+            srs_lights: 4,
+            area_lights: true,
             cloud_mode: CloudMode::VolumetricHigh,
             halation: 0.45,
             motion_blur: 0.35,
@@ -387,6 +428,9 @@ impl Quality {
             ao_taps: 32,
             reflections: 64,
             light_shafts: 32,
+            volumetric_fog: FroxelMode::High,
+            srs_lights: 6,
+            area_lights: true,
             halation: 0.55,
             motion_blur: 0.4,
             detail_distance: 1000.0,
@@ -433,6 +477,11 @@ impl Quality {
     /// Whether screen-space indirect lighting (SSGI color bounce) is active.
     pub(crate) fn uses_ssgi(&self) -> bool {
         self.advanced && matches!(self.gi_mode, GiMode::SsilvbHalf | GiMode::SsilvbHigh)
+    }
+
+    /// Whether the per-object velocity pass (`Rg16Float`) is active for TAA or motion blur.
+    pub(crate) fn uses_velocity(&self) -> bool {
+        self.advanced && self.object_velocity && (self.uses_taa() || self.motion_blur > 0.0)
     }
 }
 
@@ -510,6 +559,9 @@ impl Governor {
             if q.light_shafts > 6 {
                 q.light_shafts = (q.light_shafts / 2).max(6);
             }
+            if q.volumetric_fog == FroxelMode::High {
+                q.volumetric_fog = FroxelMode::Low;
+            }
             if q.cloud_mode == CloudMode::VolumetricHigh {
                 q.cloud_mode = CloudMode::VolumetricLow;
             }
@@ -517,6 +569,9 @@ impl Governor {
         if self.trim >= 2 {
             if q.reflections > 8 {
                 q.reflections = (q.reflections / 2).max(8);
+            }
+            if q.srs_lights > 4 {
+                q.srs_lights = 4;
             }
             if q.gi_mode == GiMode::SsilvbHigh {
                 q.gi_mode = GiMode::SsilvbHalf;
