@@ -19,6 +19,7 @@ use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
 use crate::math::Frustum;
+use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
@@ -110,6 +111,14 @@ impl Shading {
             _ => [("FX".to_string(), 1.0), ("FAR".to_string(), (self == Self::Far) as u32 as f64)].into(),
         }
     }
+}
+
+/// Images of TOASTER and of the plain PHOTOREAL.
+struct PlainImages {
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    /// Only in PHOTOREAL: TOASTER draws straight to the screen.
+    bloom: Option<BloomResources>,
 }
 
 struct BloomResources {
@@ -332,11 +341,17 @@ pub struct Options {
     /// Makes materials and the pipelines of PHOTOREAL when they are first used. Starts sooner,
     /// and pauses for a moment on that first use.
     pub lazy: bool,
+    /// Keeps the material textures in BC7, a quarter of the memory, where the GPU reads it. The
+    /// normals stay in RGBA8 for PHOTOREAL without the advanced renderer, to look exactly the same.
+    /// Off in browsers, which would compress them in a single thread.
+    pub compress_textures: bool,
+    /// Folder where the compressed textures are kept: making them takes a few seconds of processor.
+    pub texture_cache: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false }
+        Self { size: (1280, 720), vsync: true, gpu_timing: false, shader_dir: None, lazy: false, compress_textures: cfg!(not(target_arch = "wasm32")), texture_cache: None }
     }
 }
 
@@ -372,7 +387,9 @@ pub struct Renderer {
     size: (u32, u32),
 
     // Depth, shadow & offscreen HDR/bloom resources
-    depth_view: wgpu::TextureView,
+    /// Images of the renderer in use: the plain one or the advanced one, never both.
+    targets: TargetPool,
+    plain: Option<PlainImages>,
     shadow_view: wgpu::TextureView,
     /// Depth of the static casters alone, and the draw that starts `shadow_map` from it every
     /// frame. `None` on GL, where static casters are drawn every frame instead.
@@ -383,7 +400,6 @@ pub struct Renderer {
     /// `Rg11b10Ufloat` where renderable (half the bandwidth), else `Rgba16Float`.
     bloom_bgl: wgpu::BindGroupLayout,
     bloom_sampler: wgpu::Sampler,
-    bloom: BloomResources,
 
     // Shared uniform & bind groups
     uniform: SceneUniform,
@@ -606,11 +622,10 @@ impl Renderer {
         };
         let offscreen = configure_target(surface.as_ref(), &device, &config);
 
-        let depth_view = create_depth_view(&device, width, height);
         let static_shadow = (info.backend != wgpu::Backend::Gl).then(|| create_static_shadow(&device, SHADOW_MAP_SIZE));
         let shadow_view = create_shadow_map(&device, "shadow_map", SHADOW_MAP_SIZE);
-        let mut materials = ProceduralTextures::new(&device, &queue, options.lazy);
-        materials.load(&queue, used_materials(meshes));
+        let mut materials = ProceduralTextures::new(&device, options.lazy, options.compress_textures, options.texture_cache.clone());
+        materials.load(used_materials(meshes));
 
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow_sampler"),
@@ -798,7 +813,6 @@ impl Renderer {
                 },
             ],
         });
-        let bloom = create_bloom_resources(&device, &bloom_bgl, &bloom_sampler, hdr_format, width, height);
 
         // Shaders: every module is `common + vertex stage + fragment stage` (no duplicated WGSL).
         let shader = |label: &str, src| shaders::module(&device, label, src);
@@ -940,14 +954,14 @@ impl Renderer {
             queue,
             config,
             size: (width, height),
-            depth_view,
+            targets: TargetPool::default(),
+            plain: None,
             shadow_view,
             static_shadow,
             shadow_key: (Mat4::IDENTITY, 0),
             static_shadow_key: None,
             bloom_bgl,
             bloom_sampler,
-            bloom,
             uniform: bytemuck::Zeroable::zeroed(),
             quality: Quality::default(),
             memory: crate::memory::MemoryBudget::default(),
@@ -1035,7 +1049,7 @@ impl Renderer {
     /// Replaces the whole list of meshes, for programs that load them while running. Instances
     /// submitted for the current frame are lost, so call it before `begin_frame`.
     pub fn set_meshes(&mut self, meshes: &[OptimizedMesh]) {
-        self.materials.load(&self.queue, used_materials(meshes));
+        self.materials.load(used_materials(meshes));
         self.arena = GeometryArena::new(&self.device, meshes, self.arena.has_base_vertex());
         self.pending_instances.resize_with(meshes.len(), || std::array::from_fn(|_| Vec::new()));
         self.dynamic_casters.resize_with(meshes.len(), Vec::new);
@@ -1058,15 +1072,59 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.offscreen = configure_target(self.surface.as_ref(), &self.device, &self.config);
-        self.depth_view = create_depth_view(&self.device, width, height);
-        self.bloom = create_bloom_resources(
-            &self.device,
-            &self.bloom_bgl,
-            &self.bloom_sampler,
-            self.hdr_format,
-            width,
-            height,
-        );
+        // Those of the advanced renderer change with the next frame.
+        if self.plain.is_some() {
+            self.prepare_plain();
+        }
+    }
+
+    /// Makes the images of TOASTER or of the plain PHOTOREAL, and lets go of every other one.
+    fn prepare_plain(&mut self) {
+        let glows = self.graphics_mode == GraphicsMode::Photoreal;
+        if self.plain.as_ref().is_some_and(|p| p.size == self.size && p.bloom.is_some() == glows) {
+            return;
+        }
+        self.plain = None;
+        self.fancy_groups = None;
+        self.far_shadow = None;
+        self.far_shadow_key = None;
+        self.post.release();
+        let (w, h) = self.size;
+        let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
+        depth.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let quarter = TargetKey::new((w / 4, h / 4), self.hdr_format);
+        // Its bind groups name the three images of the glow in every pass, so none is shared.
+        let image = |label, key| TargetRequest { label, key, life: WHOLE_FRAME };
+        let wanted = [
+            image("main_depth_texture", depth),
+            image("hdr_scene_texture", TargetKey::new((w, h), self.hdr_format)),
+            image("bloom_a_texture", quarter),
+            image("bloom_b_texture", quarter),
+        ];
+        let device = &self.device;
+        let mut views = self.targets.arrange(if glows { &wanted } else { &wanted[..1] }, |t| t.key.create(device, t.label)).into_iter().map(|t| t.create_view(&Default::default()));
+        let depth = views.next().expect("asked for");
+        let bloom = glows.then(|| {
+            let mut next = || views.next().expect("asked for");
+            create_bloom_resources(device, &self.bloom_bgl, &self.bloom_sampler, next(), next(), next())
+        });
+        self.plain = Some(PlainImages { size: self.size, depth, bloom });
+    }
+
+    /// Images that the renderer draws to and that are resident now, without those of the window.
+    pub fn render_targets(&self) -> impl Iterator<Item = TargetInfo> + '_ {
+        let shadow = |label, size| TargetInfo { label, key: TargetKey::new((size, size), SHADOW_FORMAT), images: 1 };
+        let shadows = [
+            Some(shadow("shadow_map", self.shadow_size)),
+            self.static_shadow.as_ref().map(|s| shadow("static_shadow_map", s.size)),
+            self.far_shadow.as_ref().map(|_| shadow("far_shadow_map", FAR_SHADOW_SIZE)),
+        ];
+        self.targets.textures().copied().chain(self.post.sky_target()).chain(shadows.into_iter().flatten())
+    }
+
+    /// Bytes of `render_targets`. The driver may take a little more to align them.
+    pub fn render_target_bytes(&self) -> u64 {
+        self.render_targets().map(|t| t.key.bytes()).sum()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1233,6 +1291,18 @@ impl Renderer {
         self.memory
     }
 
+    /// What the engine keeps on the GPU now. It does not allocate: it can be shown every frame.
+    pub fn memory_use(&self) -> crate::memory::MemoryUse {
+        crate::memory::MemoryUse {
+            materials: self.materials.bytes(),
+            characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
+            models: self.pbr_assets.bytes(),
+            targets: self.render_target_bytes(),
+            geometry: self.arena.bytes(),
+            dynamic: self.instance_buffer.size() + self.sprite_buffer.size() + self.hud_buffer.size() + self.creatures.iter().map(|c| c.buffer.size()).sum::<u64>(),
+        }
+    }
+
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
         self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
@@ -1263,12 +1333,43 @@ impl Renderer {
         if self.advanced { self.post.drawn } else { self.size }
     }
 
+    /// Bind group of the scene without the advanced renderer.
+    fn rebuild_plain_group(&mut self) {
+        let post = &self.post;
+        let plain = SceneInputs {
+            buffer: &self.scene_buffer,
+            shadow: &self.shadow_view,
+            shadow_sampler: &self.shadow_sampler,
+            materials: &self.materials,
+            material_sampler: &self.materials.sampler,
+            screen_light: &post.blank,
+            screen_depth: &post.blank,
+            last_frame: &post.blank,
+            far_shadow: &post.blank_depth,
+            sky: &post.blank,
+            screen_gi: &post.black,
+            post,
+        };
+        self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+    }
+
     /// Makes the images and shaders that the settings need.
     fn prepare_advanced(&mut self) {
         let q = self.quality;
         self.advanced = q.advanced && self.graphics_mode == GraphicsMode::Photoreal && self.variant.is_none();
         let size = if self.advanced { q.shadow_size.clamp(512, self.device.limits().max_texture_dimension_2d) } else { SHADOW_MAP_SIZE };
+        if self.advanced {
+            self.plain = None;
+        } else {
+            self.prepare_plain();
+        }
         let resized = size != self.shadow_size;
+        // Only PHOTOREAL as it always was needs every bit of the normals.
+        let exact_normals = self.graphics_mode == GraphicsMode::Photoreal && !self.advanced;
+        let new_materials = self.materials.prepare(&self.device, &self.queue, exact_normals);
+        if new_materials {
+            self.fancy_groups = None;
+        }
         if resized {
             self.shadow_size = size;
             self.shadow_view = create_shadow_map(&self.device, "shadow_map", size);
@@ -1276,22 +1377,9 @@ impl Renderer {
                 cache.resize(&self.device, size);
             }
             self.static_shadow_key = None;
-            let post = &self.post;
-            let plain = SceneInputs {
-                buffer: &self.scene_buffer,
-                shadow: &self.shadow_view,
-                shadow_sampler: &self.shadow_sampler,
-                materials: &self.materials,
-                material_sampler: &self.materials.sampler,
-                screen_light: &post.blank,
-                screen_depth: &post.blank,
-                last_frame: &post.blank,
-                far_shadow: &post.blank_depth,
-            sky: &post.blank,
-                screen_gi: &post.black,
-                post,
-            };
-            self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+        }
+        if resized || new_materials {
+            self.rebuild_plain_group();
         }
         let wants_timer = self.timing || self.watched || self.advanced && q.target_fps > 0.0;
         if wants_timer != self.gpu_timer.is_some() && self.can_time {
@@ -1321,7 +1409,11 @@ impl Renderer {
                 c.build_advanced(&self.device, dir, &self.scene_bgl, DEPTH_FORMAT, self.hdr_format);
             }
         }
-        let mut changed = self.post.prepare(&self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
+        // What they hold could not be freed while the new images are made.
+        if resized || self.post.is_outdated(&self.device, &q, self.size) {
+            self.fancy_groups = None;
+        }
+        let mut changed = self.post.prepare(&mut self.targets, &self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
         if self.sharp_sampler.0 != q.anisotropy {
             self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
             changed = true;
@@ -1346,7 +1438,7 @@ impl Renderer {
                     screen_depth: depth,
                     last_frame,
                     far_shadow: self.far_shadow.as_ref().map_or(&self.post.blank_depth, |f| &f.view),
-                    sky: &self.post.sky,
+                    sky: self.post.sky(),
                     screen_gi: gi,
                     post: &self.post,
                 })
@@ -1526,8 +1618,18 @@ impl Renderer {
 
     /// Overrides material texture layers with an optional [`crate::textures::TexturePack`],
     /// or restores the default procedural textures when `None`.
-    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'_>>) {
-        self.materials.apply_pack(&self.queue, pack);
+    pub fn set_texture_pack(&mut self, pack: Option<&crate::textures::TexturePack<'static>>) {
+        self.materials.set_pack(pack);
+    }
+
+    /// Changes [`Options::compress_textures`] while running.
+    pub fn set_compress_textures(&mut self, on: bool) {
+        self.materials.set_compressed(&self.device, on);
+    }
+
+    /// GPU memory of the material textures.
+    pub fn material_texture_bytes(&self) -> u64 {
+        self.materials.bytes()
     }
 
     /// Set before begin_frame. Only affects camera visibility, never shadow submissions.
@@ -1828,6 +1930,7 @@ impl Renderer {
         }
 
         self.uniform.light_count[0] = self.light_len as f32;
+        self.uniform.fx[9][1] = self.materials.extra_mips() as f32;
         for (i, l) in self.lights[..self.light_len].iter().enumerate() {
             self.uniform.point_lights[i * 2] = [l[0], l[1], l[2], l[3]];
             self.uniform.point_lights[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
@@ -2021,13 +2124,14 @@ impl Renderer {
             self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
         }
 
+        let glow = self.plain.as_ref().and_then(|p| p.bloom.as_ref());
         // Pass 2: Main forward shaded pass (Toaster -> swapchain directly; Photoreal -> offscreen HDR)
         {
             let (pass_label, target_view, pipes) = match self.graphics_mode {
                 GraphicsMode::Toaster => ("main_pass", &color_view, &self.toaster),
                 GraphicsMode::Photoreal => match fancy {
                     Some(f) => ("advanced_hdr_pass", self.post.hdr(), &f.near),
-                    None => ("photoreal_hdr_pass", &self.bloom.hdr_view, self.photoreal.as_ref().expect("made by begin_frame")),
+                    None => ("photoreal_hdr_pass", &glow.expect("made by begin_frame").hdr_view, self.photoreal.as_ref().expect("made by begin_frame")),
                 },
             };
 
@@ -2051,7 +2155,7 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: if fancy.is_some() { self.post.depth() } else { &self.depth_view },
+                    view: if fancy.is_some() { self.post.depth() } else { &self.plain.as_ref().expect("made by begin_frame").depth },
                     depth_ops: Some(wgpu::Operations {
                         load: if depth_first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) },
                         store: if fancy.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
@@ -2206,29 +2310,30 @@ impl Renderer {
 
         // Optional HDR Bloom post-process pipeline (Photoreal mode only)
         if self.graphics_mode == GraphicsMode::Photoreal && !self.advanced {
+            let glow = glow.expect("made by begin_frame");
             let timer = |p| self.gpu_timer.as_ref().and_then(|t| t.writes(p));
             run_fullscreen_pass(
                 &mut encoder,
                 "bloom_bright_pass",
-                &self.bloom.bloom_a_view,
+                &glow.bloom_a_view,
                 &self.bloom_bright_pipeline,
-                &self.bloom.bright_bg,
+                &glow.bright_bg,
                 timer(3),
             );
             run_fullscreen_pass(
                 &mut encoder,
                 "bloom_blur_h_pass",
-                &self.bloom.bloom_b_view,
+                &glow.bloom_b_view,
                 &self.bloom_blur_h_pipeline,
-                &self.bloom.blur_h_bg,
+                &glow.blur_h_bg,
                 timer(4),
             );
             run_fullscreen_pass(
                 &mut encoder,
                 "bloom_blur_v_pass",
-                &self.bloom.bloom_a_view,
+                &glow.bloom_a_view,
                 &self.bloom_blur_v_pipeline,
-                &self.bloom.blur_v_bg,
+                &glow.blur_v_bg,
                 timer(5),
             );
             let mut composite_pass = run_fullscreen_pass(
@@ -2236,7 +2341,7 @@ impl Renderer {
                 "bloom_composite_pass",
                 &color_view,
                 &self.bloom_composite_pipeline,
-                &self.bloom.composite_bg,
+                &glow.composite_bg,
                 timer(6),
             );
             draw_calls += 4 + self.draw_hud(&mut composite_pass, &self.hud_photoreal_pipeline);
@@ -2554,64 +2659,8 @@ async fn request_adapter_with_fallback(
     panic!("No compatible wgpu adapter found");
 }
 
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("main_depth_texture"),
-        size: wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
 fn create_shadow_map(device: &wgpu::Device, label: &str, size: u32) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: SHADOW_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-fn create_hdr_view(
-    device: &wgpu::Device,
-    label: &str,
-    format: wgpu::TextureFormat,
-    width: u32,
-    height: u32,
-) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    TargetKey::new((size, size), SHADOW_FORMAT).create(device, label).create_view(&Default::default())
 }
 
 fn create_bloom_bind_group(
@@ -2646,19 +2695,10 @@ fn create_bloom_resources(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    format: wgpu::TextureFormat,
-    width: u32,
-    height: u32,
+    hdr_view: wgpu::TextureView,
+    bloom_a_view: wgpu::TextureView,
+    bloom_b_view: wgpu::TextureView,
 ) -> BloomResources {
-    let w = width.max(1);
-    let h = height.max(1);
-    let qw = (w / 4).max(1);
-    let qh = (h / 4).max(1);
-
-    let hdr_view = create_hdr_view(device, "hdr_scene_texture", format, w, h);
-    let bloom_a_view = create_hdr_view(device, "bloom_a_texture", format, qw, qh);
-    let bloom_b_view = create_hdr_view(device, "bloom_b_texture", format, qw, qh);
-
     // Keep unused bloom_tex distinct from each pass's active color attachment to satisfy wgpu hazards.
     let bright_bg = create_bloom_bind_group(
         device,

@@ -44,11 +44,13 @@ src/                         # Librería `wiel_engine`
 │                        #   gltf (importador), optimize (LOD por error y sombra, meshopt)
 ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
+├── bc7.rs              # BC7 compressor of the material textures (modes 4, 5 and 6) and its decoder
 ├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
 ├── characters.rs        # Personajes texturados con skinning (.chr/.tex, BC1/BC3, 3 LODs)
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
 ├── quality.rs           # `Quality`: ajustes del renderer avanzado, presets y resolución dinámica
 ├── post.rs              # Pases de pantalla del renderer avanzado (`post.wgsl`)
+├── targets.rs           # Pool of render targets: images whose passes do not overlap share a texture
 ├── renderer.rs          # Forward Renderer en wgpu (sombras estáticas en caché, main pass, HUD 2D)
 └── shaders/
     ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)

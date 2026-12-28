@@ -628,6 +628,7 @@ struct GpuPbrPrimitive {
     index_count: u32,
     mat_bg: wgpu::BindGroup,
     transparent: bool,
+    texture_bytes: u64,
 }
 
 struct GpuPbrSlot {
@@ -806,6 +807,12 @@ impl PbrAssetRenderer {
         }
     }
 
+    /// Bytes of the meshes and textures of every slot.
+    pub fn bytes(&self) -> u64 {
+        let primitives = self.slots.iter().flatten().flat_map(|s| &s.primitives);
+        primitives.map(|p| p.vbuf.size() + p.ibuf.size() + p.texture_bytes).sum::<u64>() + self.draw_buf.size()
+    }
+
     pub fn set_slot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: usize, asset: Option<&PbrAssetData>) {
         if slot >= self.slots.len() {
             self.slots.resize_with(slot + 1, || None);
@@ -893,6 +900,7 @@ impl PbrAssetRenderer {
                 index_count: prim.indices.len() as u32,
                 mat_bg,
                 transparent: m.transparent,
+                texture_bytes: [&m.base_color_tex, &m.normal_tex, &m.orm_tex].into_iter().flatten().map(|t| t.rgba.len() as u64).sum(),
             });
         }
 
