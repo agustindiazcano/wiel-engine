@@ -15,6 +15,7 @@ use crate::quality::{Governor, Quality};
 use winit::window::Window;
 
 use crate::decals::{Decal, DecalRenderer};
+use crate::smoke::{Plume, SmokeRenderer, SmokeSheet};
 use crate::geometry::{GeometryArena, GpuMesh};
 use crate::gi::{EnvProbe, GiOccluder, GiView, WorldGi, MAX_ENV_PROBES, MAX_GI_OCCLUDERS};
 use crate::impostors::ImpostorBank;
@@ -636,6 +637,7 @@ pub struct Renderer {
     // RAM-cached octahedral impostors, projected decals, and depth-colliding GPU particles.
     impostors: ImpostorBank,
     decals: DecalRenderer,
+    smoke: SmokeRenderer,
     gpu_particles: GpuParticles,
 }
 
@@ -1246,6 +1248,7 @@ impl Renderer {
             ocean,
             impostors,
             decals,
+            smoke: SmokeRenderer::new(),
             gpu_particles,
         }
     }
@@ -1506,6 +1509,7 @@ impl Renderer {
         self.env_probe_dist2.clear();
         self.impostors.clear_frame();
         self.decals.clear();
+        self.smoke.clear();
         self.gpu_particles.clear_frame();
     }
 
@@ -1550,7 +1554,7 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes() + self.ocean.bytes() + self.impostors.bytes() + self.decals.bytes() + self.gpu_particles.bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes() + self.world_gi.bytes() + self.ocean.bytes() + self.impostors.bytes() + self.decals.bytes() + self.smoke.bytes() + self.gpu_particles.bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size()
                 + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1732,6 +1736,9 @@ impl Renderer {
         }
         if q.decals {
             self.decals.prepare(&self.device, &self.scene_layout, self.hdr_format, dir);
+        }
+        if q.smoke_sheets {
+            self.smoke.prepare(&self.device, &self.queue, &self.scene_bgl, self.hdr_format, dir);
         }
         self.gpu_particles.prepare(&self.device, &self.scene_bgl, self.hdr_format, dir, q.gpu_particles, half_depth_view);
         if changed || self.fancy_groups.is_none() {
@@ -2425,6 +2432,23 @@ impl Renderer {
         }
     }
 
+    /// The simulated explosions and fires that `submit_plume` plays.
+    pub fn set_smoke_sheet(&mut self, sheet: SmokeSheet<'static>) {
+        self.smoke.set_sheet(sheet);
+    }
+
+    /// Whether plumes are drawn. If not, the caller makes its smoke out of soft puffs.
+    pub fn draws_plumes(&self) -> bool {
+        self.advanced && self.quality.smoke_sheets && self.smoke.has_sheet()
+    }
+
+    /// Queues a simulated plume. It is mixed with the soft puffs from back to front.
+    pub fn submit_plume(&mut self, plume: Plume) {
+        if self.draws_plumes() && self.frustum.contains_sphere(plume.pos + Vec3::Y * 7.0 * plume.scale, 12.0 * plume.scale) {
+            self.smoke.push(plume);
+        }
+    }
+
     /// Waits until the next frame can start and takes its image, unless it is already held.
     /// Called right after presenting, before input is read and the world moves, so a frame shows
     /// the newest state instead of one that already waited a whole refresh.
@@ -2527,6 +2551,7 @@ impl Renderer {
         }
         let eye = self.camera_pos;
         self.sprites.sort_unstable_by(|a, b| Vec3::from(b.pos).distance_squared(eye).total_cmp(&Vec3::from(a.pos).distance_squared(eye)));
+        self.smoke.sort(eye);
         if !self.hud_vertices.is_empty() {
             self.ensure_hud_capacity(self.hud_vertices.len());
         }
@@ -2605,6 +2630,15 @@ impl Renderer {
                     }
                 }
             }
+            if q.smoke_shadows {
+                for p in self.smoke.plumes().iter().filter(|p| p.color[3] >= 60).take(16 - smoke_count as usize) {
+                    let bx = ROW2 + 32 + smoke_count as usize * 2;
+                    let at = p.pos + Vec3::Y * 4.0 * p.scale;
+                    self.light_data_cpu[bx] = [at.x, at.y, at.z, 4.2 * p.scale];
+                    self.light_data_cpu[bx + 1] = [p.color[0] as f32 / 255.0, p.color[1] as f32 / 255.0, p.color[2] as f32 / 255.0, 0.5 * p.color[3] as f32 / 255.0 * (1.0 - p.erosion).clamp(0.0, 1.0)];
+                    smoke_count += 1;
+                }
+            }
             let fft_ocean_active = q.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0;
             let flags = (q.uses_rough_ssr() as u32)
                 | (((q.world_gi && self.world_gi.is_active()) as u32) << 1)
@@ -2673,6 +2707,7 @@ impl Renderer {
         if self.advanced {
             self.impostors.upload(&self.queue);
             self.decals.upload(&self.queue);
+            self.smoke.upload(&self.queue);
         }
         let character_count = self.characters.as_ref().map_or(0, |c| c.visible());
         let creature_count: u32 = self.creatures.iter().map(CreatureBatch::visible).sum();
@@ -3092,13 +3127,28 @@ impl Renderer {
                 triangles += tris;
             }
 
-            if !self.sprites.is_empty() {
-                main_pass.set_pipeline(&pipes.sprites);
-                main_pass.set_vertex_buffer(0, self.sprite_buffer.slice(..));
-                main_pass.draw(0..4, 0..self.sprites.len() as u32);
-                triangles += 2 * self.sprites.len() as u32;
-                draw_calls += 1;
+            // Soft puffs, with the simulated plumes in their place among them
+            let puffs = self.sprites.len() as u32;
+            let plumes: &[Plume] = if self.advanced && self.smoke.ready() { self.smoke.plumes() } else { &[] };
+            let mut done = 0;
+            for k in 0..=plumes.len() {
+                let until = plumes.get(k).map_or(puffs, |p| {
+                    let d = p.pos.distance_squared(self.camera_pos);
+                    done + self.sprites[done as usize..].partition_point(|s| Vec3::from(s.pos).distance_squared(self.camera_pos) > d) as u32
+                });
+                if until > done {
+                    main_pass.set_pipeline(&pipes.sprites);
+                    main_pass.set_vertex_buffer(0, self.sprite_buffer.slice(..));
+                    main_pass.draw(0..4, done..until);
+                    draw_calls += 1;
+                    done = until;
+                }
+                if k < plumes.len() {
+                    self.smoke.draw(&mut main_pass, k as u32..k as u32 + 1);
+                    draw_calls += 1;
+                }
             }
+            triangles += 2 * (puffs + plumes.len() as u32);
 
             if self.advanced && self.governor.adjust(self.quality).gpu_particles && self.gpu_particles.is_active() {
                 let (pc, pt) = self.gpu_particles.draw(&mut main_pass);

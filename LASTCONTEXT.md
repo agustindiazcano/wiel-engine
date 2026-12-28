@@ -2,6 +2,11 @@
 
 > **Last updated**: 2026-12-28
 
+## Smoke sheets (`v0.1.18`, branch `feat/smoke-sheets`)
+- `src/smoke.rs` and `src/shaders/smoke.wgsl`: explosions and fires simulated beforehand, one quad per plume, lit from six sides, with motion between frames. `Renderer::set_smoke_sheet`, `draws_plumes` and `submit_plume`; `Quality::smoke_sheets`, on from `low()` up. Plumes are sorted among the soft sprites.
+- Without BC7 the pictures are opened on the CPU at half the size.
+- The sheet is made by `tools/smoke-lab` of `wiel-rts`, which also has the measurements. Only tried on the UHD 620.
+
 ## SOTA Graphics Phase 3B (`v0.1.17`, branch `feat/graphics-phase3b`)
 - **World-space GI without RT cores, Rough SSR, and Local Environment Probes (`src/gi.rs`, `src/shaders/gi_world.wgsl`, `src/post.rs`, `src/shaders/post.wgsl`, `src/lights.rs`, `src/shaders/fs_photoreal.wgsl`, `src/quality.rs`)**:
   - **World GI (`Quality::world_gi`)**: 16,384-cell 2-cascade spatial-hash radiance cache (`cs_gi_inject`) + quarter-res 2-ray×4-step SDF sphere tracer (`cs_gi_trace`) against up to 32 `GiOccluder` boxes (auto-populated from large static props + `Renderer::push_gi_occluder`), bilaterally upsampled and merged into `screen_gi` (`@binding(13)` in `occlusion_blur`, zero extra bindings in `scene_bgl`). Outdoor-gated (`sun_color == 0`) so dark underground interiors stay leak-free and unwashed.
