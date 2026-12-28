@@ -5,10 +5,10 @@ override SMOKE_ROWS: f32 = 8.0;
 
 struct SmokeFrame {
     window: vec4<f32>,  // center and half size, in meters from the foot
-    play: vec4<f32>,    // xy = meters of a full step of the motion, zw = reserved
+    play: vec4<f32>,    // xy = meters of a full step of the motion, z = 1 if it was taken from above
 };
 
-@group(1) @binding(0) var<uniform> smoke_frames: array<SmokeFrame, 128>;
+@group(1) @binding(0) var<uniform> smoke_frames: array<SmokeFrame, 192>;
 @group(1) @binding(1) var smoke_light: texture_2d<f32>;  // light from +X, -X and +Y, opacity
 @group(1) @binding(2) var smoke_heat: texture_2d<f32>;   // light from -Y, the eye and behind, heat
 @group(1) @binding(3) var smoke_motion: texture_2d<f32>;
@@ -42,10 +42,13 @@ fn vs_smoke(@builtin(vertex_index) i: u32, p: PlumeIn) -> PlumeOut {
     let m = scene.view_proj;
     let right = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
     let view_up = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
-    // It stands upright, and leans back to the eye only when seen from above
-    let up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), view_up, smoothstep(0.35, 0.9, 1.0 - view_up.y)));
+    // It stands upright, and leans back to the eye only when seen from above. A picture taken from above always faces it
+    let above = smoke_frames[u32(p.play.x)].play.z;
+    let up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), view_up, max(above, smoothstep(0.35, 0.9, 1.0 - view_up.y))));
     let toward = normalize(scene.camera_pos.xyz - p.pos_scale.xyz);
-    let world = p.pos_scale.xyz + (right * (q.x * side) + up * q.y + toward * 0.6) * scale;
+    // From above, what is on the near side of the foot must not sink into the ground
+    let near = 0.6 + above * max(-lo.y, 0.0) * up.y / max(toward.y, 0.3);
+    let world = p.pos_scale.xyz + (right * (q.x * side) + up * q.y + toward * near) * scale;
     let sun = scene.sun_dir.xyz;
     var out: PlumeOut;
     out.clip = m * vec4<f32>(world, 1.0);
@@ -131,8 +134,8 @@ fn fs_smoke(in: PlumeOut) -> @location(0) vec4<f32> {
     // The wind opens holes in old smoke
     let holes = smoothstep(in.play.w * 1.3 - 0.5, in.play.w * 1.3, wide * 0.65 + light.a * 0.35);
     var alpha = light.a * in.color.a * holes;
-    // It thins out where it touches the ground, which is never as flat as the cut
-    alpha *= smoothstep(-0.25, 0.9, in.q.y + (wide - 0.5) * 0.8);
+    // It thins out where it touches the ground, which is never as flat as the cut. From above there is no cut
+    alpha *= max(smoke_frames[fa].play.z, smoothstep(-0.25, 0.9, in.q.y + (wide - 0.5) * 0.8));
     let dist = distance(in.world, scene.camera_pos.xyz);
     if (scene.fx[5].z > 0.0) {
         let behind = textureLoad(screen_depth, vec2<i32>(in.clip.xy * 0.5), 0).r - 1.0 / in.clip.w;
