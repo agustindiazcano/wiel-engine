@@ -98,5 +98,17 @@ fn main() {
         }
         assert_eq!(r.render_target_bytes(), bytes[i], "{} after resizing", presets[i].0);
     }
+    r.set_gpu_culling(true);
+    if r.can_gpu_cull() {
+        for i in (0..presets.len()).chain((0..presets.len()).rev()) {
+            for (w, h) in [(1280, 720), (1919, 1009), (1, 1), (1280, 720)] {
+                r.resize(w, h);
+                show(&mut r, i);
+            }
+        }
+        r.set_gpu_culling(false);
+        show(&mut r, 0);
+        assert_eq!(r.render_target_bytes(), bytes[0], "after culling on the GPU");
+    }
     println!("every switch and resize ends with the same images");
 }
