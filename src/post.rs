@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4Swizzles};
 
 use crate::gpu_timer::GpuTimer;
-use crate::quality::{AaMode, GiMode, Quality};
+use crate::quality::{AaMode, FroxelMode, GiMode, Quality};
 use crate::shaders::{self, wgsl};
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 
@@ -125,7 +125,7 @@ impl Needs {
             light: q.ao_taps > 0 || q.contact_shadows || q.gi_mode != GiMode::Off || q.skylighting,
             gi: q.uses_ssgi(),
             velocity: q.uses_velocity(),
-            shafts: q.light_shafts > 0,
+            shafts: q.light_shafts > 0 && q.volumetric_fog == FroxelMode::Off,
             history: q.keeps_history(),
             joined: q.uses_taa(),
             bloom: q.bloom_levels.min(MAX_BLOOM as u32) as usize,
@@ -684,7 +684,7 @@ impl Post {
             q0: [q.ao_taps as f32, q.contact_shadows as u32 as f32, q.light_shafts as f32, q.motion_blur],
             q1: [q.sharpen, if levels == 0 { 0.0 } else { 0.95 / levels as f32 }, q.vignette, q.grain],
             q2: [q.tonemap as u32 as f32, q.exposure, q.contrast, q.saturation],
-            q3: [taa as u32 as f32, (q.light_shafts > 0 && !v.plain) as u32 as f32, (q.render_scale >= 0.85) as u32 as f32, (q.render_scale > 1.01) as u32 as f32],
+            q3: [taa as u32 as f32, (self.images().needs.shafts && !v.plain) as u32 as f32, (q.render_scale >= 0.85) as u32 as f32, (q.render_scale > 1.01) as u32 as f32],
             q4: [(q.aa == AaMode::Fxaa) as u32 as f32, q.halation, q.color_grade as u32 as f32, q.auto_exposure as u32 as f32],
             q5: [q.gi_mode as u32 as f32, q.skylighting as u32 as f32, (q.heat_haze && !v.plain) as u32 as f32, (!v.plain) as u32 as f32],
             flash_pos: v.flash_pos,
@@ -884,8 +884,10 @@ mod tests {
             let needs = Needs::new(q, screen, scaled(screen, q.render_scale));
             Set::wanted(&needs, wgpu::TextureFormat::Rg11b10Ufloat).list().iter().map(|r| r.key.bytes()).sum()
         };
-        // The first level of the glow goes in an image of the indirect light, and the second in one of the shafts.
-        assert_eq!(sum(&Quality::high()) - bytes(&Quality::high(), screen), (640 * 360 + 320 * 180) * 4);
+        // The first level of the glow goes in an image of the indirect light, and the second in one of the shafts when shafts are active.
+        let high_shafts = Quality { volumetric_fog: FroxelMode::Off, ..Quality::high() };
+        assert_eq!(sum(&high_shafts) - bytes(&high_shafts, screen), (640 * 360 + 320 * 180) * 4);
+        assert_eq!(sum(&Quality::high()) - bytes(&Quality::high(), screen), (640 * 360) * 4);
         assert!(bytes(&Quality::medium(), screen) < bytes(&Quality::high(), screen));
         assert!(bytes(&Quality::low(), screen) < bytes(&Quality::medium(), screen));
     }

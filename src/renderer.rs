@@ -18,6 +18,10 @@ use crate::geometry::{GeometryArena, GpuMesh};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
 use crate::lighting::SceneLook;
+use crate::lights::{
+    AreaLight, FroxelView, LocalLights, LocalLightsUniform, SpotLight, MAX_AREA_LIGHTS,
+    MAX_LOCAL_POINT_LIGHTS, MAX_SPOT_LIGHTS, TILE_SIZE,
+};
 use crate::math::Frustum;
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 use crate::textures::ProceduralTextures;
@@ -603,6 +607,16 @@ pub struct Renderer {
     lights: [[f32; 8]; MAX_POINT_LIGHTS],
     light_dist2: [f32; MAX_POINT_LIGHTS],
     light_len: usize,
+    // Scalable local lighting (SRS 16x16 tiled point lights, LTC area lights, froxel spotlights).
+    local_lights: LocalLights,
+    local_lights_uniform: LocalLightsUniform,
+    ext_lights: Vec<[f32; 8]>,
+    ext_light_dist2: Vec<f32>,
+    area_lights: Vec<AreaLight>,
+    area_light_dist2: Vec<f32>,
+    spot_lights: Vec<SpotLight>,
+    spot_light_dist2: Vec<f32>,
+    froxel_view: Option<FroxelView>,
 }
 
 struct FarShadow {
@@ -644,8 +658,10 @@ impl Renderer {
         };
 
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let can_compute = crate::lights::compute_capable(&adapter);
         let culling = crate::hiz::wanted(&adapter, &limits);
         let (cull_features, limits) = culling.clone().unwrap_or((wgpu::Features::empty(), limits));
+        let limits = crate::lights::merge_limits(&adapter, limits);
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
@@ -850,9 +866,51 @@ impl Renderer {
                 },
                 flat_texture(12, false),
                 flat_texture(13, true),
+                // Scalable local lighting (SRS 16x16 tiles, LTC area LUT, 3D froxel volumetrics).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 14,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 15,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 16,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 17,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let post = Post::new(&device, &queue, hdr_format);
+        let local_lights = LocalLights::new(&device, &queue, can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
             shadow: &shadow_view,
@@ -866,6 +924,10 @@ impl Renderer {
             sky: &post.blank,
             screen_gi: &post.black,
             post: &post,
+            local_lights_buf: &local_lights.buffer,
+            tile_lights: &local_lights.dummy_tiles,
+            ltc_lut: &local_lights.dummy_ltc,
+            froxel_vol: &local_lights.dummy_froxel,
         };
         let scene_bind_group = create_scene_group(&device, &scene_bgl, &plain);
 
@@ -1138,6 +1200,15 @@ impl Renderer {
             lights: [[0.0; 8]; MAX_POINT_LIGHTS],
             light_dist2: [0.0; MAX_POINT_LIGHTS],
             light_len: 0,
+            local_lights,
+            local_lights_uniform: bytemuck::Zeroable::zeroed(),
+            ext_lights: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
+            ext_light_dist2: Vec::with_capacity(MAX_LOCAL_POINT_LIGHTS),
+            area_lights: Vec::with_capacity(MAX_AREA_LIGHTS),
+            area_light_dist2: Vec::with_capacity(MAX_AREA_LIGHTS),
+            spot_lights: Vec::with_capacity(MAX_SPOT_LIGHTS),
+            spot_light_dist2: Vec::with_capacity(MAX_SPOT_LIGHTS),
+            froxel_view: None,
         }
     }
 
@@ -1193,6 +1264,7 @@ impl Renderer {
         self.far_shadow = None;
         self.far_shadow_key = None;
         self.post.release();
+        self.local_lights.release();
         let (w, h) = self.size;
         let mut depth = TargetKey::new((w, h), DEPTH_FORMAT);
         if !self.gpu_culling {
@@ -1378,6 +1450,12 @@ impl Renderer {
             self.post.forget();
         }
         self.light_len = 0;
+        self.ext_lights.clear();
+        self.ext_light_dist2.clear();
+        self.area_lights.clear();
+        self.area_light_dist2.clear();
+        self.spot_lights.clear();
+        self.spot_light_dist2.clear();
         self.capsule_len = 0;
         self.heat_sources.clear();
     }
@@ -1423,7 +1501,7 @@ impl Renderer {
             materials: self.materials.bytes(),
             characters: self.characters.as_ref().map_or(0, |c| c.bytes()),
             models: self.pbr_assets.bytes(),
-            targets: self.render_target_bytes(),
+            targets: self.render_target_bytes() + self.local_lights.bytes(),
             geometry: self.arena.bytes(),
             dynamic: self.instance_buffer.size()
                 + self.velocity_buffer.as_ref().map_or(0, wgpu::Buffer::size)
@@ -1483,6 +1561,10 @@ impl Renderer {
             sky: &post.blank,
             screen_gi: &post.black,
             post,
+            local_lights_buf: &self.local_lights.buffer,
+            tile_lights: &self.local_lights.dummy_tiles,
+            ltc_lut: &self.local_lights.dummy_ltc,
+            froxel_vol: &self.local_lights.dummy_froxel,
         };
         self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
     }
@@ -1570,6 +1652,10 @@ impl Renderer {
             self.far_shadow_key = None;
             changed = true;
         }
+        let half_depth_view = self.post.scene_inputs()[1];
+        if self.local_lights.prepare(&self.device, &self.queue, dir, self.post.drawn, q.area_lights, q.volumetric_fog, half_depth_view, &self.shadow_view) {
+            changed = true;
+        }
         if changed || self.fancy_groups.is_none() {
             let [light, depth, a, b, gi] = self.post.scene_inputs();
             // The image that is being written is the other one.
@@ -1587,6 +1673,10 @@ impl Renderer {
                     sky: self.post.sky(),
                     screen_gi: gi,
                     post: &self.post,
+                    local_lights_buf: &self.local_lights.buffer,
+                    tile_lights: self.local_lights.tile_view(),
+                    ltc_lut: self.local_lights.ltc_view(),
+                    froxel_vol: self.local_lights.froxel_view(),
                 })
             }));
         }
@@ -1632,6 +1722,27 @@ impl Renderer {
             plain: goggles || space,
         };
         let (jittered, prev, valid) = self.post.begin(&self.queue, &q, &view);
+        self.froxel_view = if self.local_lights.has_froxel() && q.volumetric_fog != crate::quality::FroxelMode::Off {
+            let base_density = if q.height_fog && !space && !goggles { 0.0045 } else { 0.0012 };
+            Some(FroxelView {
+                eye,
+                view_proj,
+                prev_view_proj: prev,
+                light_view_proj,
+                sun_dir: sun.sun_dir,
+                sun_color: sun.sun_color,
+                fog_color: sun.fog_color,
+                fog_density: base_density,
+                flash_pos: self.uniform.flash_pos,
+                flash_dir: self.uniform.flash_dir,
+                time,
+                frame: self.post.turn_count(true) as u32,
+                valid_history: valid,
+                plain: goggles || space,
+            })
+        } else {
+            None
+        };
         let u = &mut self.uniform;
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
@@ -1698,16 +1809,19 @@ impl Renderer {
         }
     }
 
-    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; when
-    /// the budget is full the light farthest from the camera target is replaced.
+    /// Queues a dynamic point light for this frame. Lights outside the view are dropped; up to 128
+    /// lights are kept for SRS tiled shading in advanced presets, while the 12 closest always feed
+    /// the classic `TOASTER` / `PHOTOREAL (CLASSIC)` path.
     pub fn push_point_light(&mut self, pos: Vec3, radius: f32, color: [f32; 3], intensity: f32) {
-        if intensity <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
+        if intensity <= 0.0 || radius <= 0.0 || !self.frustum.contains_sphere(pos, radius) {
             return;
         }
         let d2 = pos.distance_squared(self.shadow_center);
+        let packed = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
+        // Classic 12-light buffer (strictly preserved for TOASTER, CLASSIC, and FAR shading).
         let slot = if self.light_len < MAX_POINT_LIGHTS {
             self.light_len += 1;
-            self.light_len - 1
+            Some(self.light_len - 1)
         } else {
             let (far, far_d2) = self
                 .light_dist2
@@ -1715,13 +1829,88 @@ impl Renderer {
                 .copied()
                 .enumerate()
                 .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
-            if d2 >= far_d2 {
-                return;
-            }
-            far
+            (d2 < far_d2).then_some(far)
         };
-        self.light_dist2[slot] = d2;
-        self.lights[slot] = [pos.x, pos.y, pos.z, radius, color[0], color[1], color[2], intensity];
+        if let Some(slot) = slot {
+            self.light_dist2[slot] = d2;
+            self.lights[slot] = packed;
+        }
+        // Extended 128-light buffer for SRS tiled shading.
+        if self.ext_lights.len() < MAX_LOCAL_POINT_LIGHTS {
+            self.ext_lights.push(packed);
+            self.ext_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .ext_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.ext_light_dist2[far] = d2;
+                self.ext_lights[far] = packed;
+            }
+        }
+    }
+
+    /// Queues a physically based LTC rectangular/tube area light (neon billboards, window strips,
+    /// fluorescent ceiling tubes) for the advanced renderer.
+    pub fn push_area_light(&mut self, light: AreaLight) {
+        if !self.advanced || !self.quality.area_lights || light.intensity <= 0.0 || light.radius <= 0.0 {
+            return;
+        }
+        if !self.frustum.contains_sphere(light.center, light.radius) {
+            return;
+        }
+        let d2 = light.center.distance_squared(self.camera_pos);
+        if self.area_lights.len() < MAX_AREA_LIGHTS {
+            self.area_lights.push(light);
+            self.area_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .area_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.area_light_dist2[far] = d2;
+                self.area_lights[far] = light;
+            }
+        }
+    }
+
+    /// Queues a directional spotlight (headlights, searchlights) shaded on surfaces and injected
+    /// into the 3D froxel volumetric fog volume.
+    pub fn push_spotlight(&mut self, light: SpotLight) {
+        if !self.advanced || light.intensity <= 0.0 || light.range <= 0.0 {
+            return;
+        }
+        let dir = light.dir.normalize_or_zero();
+        if dir.length_squared() < 0.5 {
+            return;
+        }
+        let bound_center = light.pos + dir * (light.range * 0.5);
+        if !self.frustum.contains_sphere(bound_center, light.range * 0.62) {
+            return;
+        }
+        let d2 = light.pos.distance_squared(self.camera_pos);
+        let light = SpotLight { dir, ..light };
+        if self.spot_lights.len() < MAX_SPOT_LIGHTS {
+            self.spot_lights.push(light);
+            self.spot_light_dist2.push(d2);
+        } else {
+            let (far, far_d2) = self
+                .spot_light_dist2
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |best, (i, d)| if d > best.1 { (i, d) } else { best });
+            if d2 < far_d2 {
+                self.spot_light_dist2[far] = d2;
+                self.spot_lights[far] = light;
+            }
+        }
     }
 
     /// Adds the scene pipelines of the shaders in `dir` as a variant for A/B timing.
@@ -2168,6 +2357,48 @@ impl Renderer {
         }
         self.uniform.fx[9][0] = self.capsule_len as f32;
         self.uniform.capsules[..self.capsule_len].copy_from_slice(&self.capsules[..self.capsule_len]);
+        {
+            let q = self.governor.adjust(self.quality);
+            let drawn = if self.advanced { self.post.drawn } else { self.size };
+            let tile_cols = drawn.0.div_ceil(TILE_SIZE).max(1);
+            let tile_rows = drawn.1.div_ceil(TILE_SIZE).max(1);
+            let fdims = self.local_lights.froxel_dims();
+            let froxel_on = self.advanced && self.froxel_view.is_some();
+            let u = &mut self.local_lights_uniform;
+            u.counts = [
+                self.ext_lights.len() as u32,
+                self.area_lights.len() as u32,
+                self.spot_lights.len() as u32,
+                if self.advanced { q.srs_lights } else { 0 },
+            ];
+            u.params = [0.5, 130.0, self.froxel_view.as_ref().map_or(0.0, |v| v.fog_density), froxel_on as u32 as f32];
+            u.tiles = [tile_cols, tile_rows, fdims.0, fdims.1];
+            u.grid = [
+                fdims.2,
+                (self.advanced && self.local_lights.has_tiles()) as u32,
+                (self.advanced && q.area_lights && !self.area_lights.is_empty()) as u32,
+                (self.advanced && !self.spot_lights.is_empty()) as u32,
+            ];
+            for (i, l) in self.ext_lights.iter().enumerate() {
+                u.points[i * 2] = [l[0], l[1], l[2], l[3]];
+                u.points[i * 2 + 1] = [l[4], l[5], l[6], l[7]];
+            }
+            for (i, a) in self.area_lights.iter().enumerate() {
+                let right = a.right.normalize_or(Vec3::X);
+                let up = a.up.normalize_or(Vec3::Y);
+                let signed_i = if a.two_sided { -a.intensity.abs() } else { a.intensity.abs() };
+                u.areas[i * 4] = [a.center.x, a.center.y, a.center.z, a.half_size[0].max(0.02)];
+                u.areas[i * 4 + 1] = [right.x, right.y, right.z, a.half_size[1].max(0.02)];
+                u.areas[i * 4 + 2] = [up.x, up.y, up.z, a.radius];
+                u.areas[i * 4 + 3] = [a.color[0], a.color[1], a.color[2], signed_i];
+            }
+            for (i, s) in self.spot_lights.iter().enumerate() {
+                u.spots[i * 4] = [s.pos.x, s.pos.y, s.pos.z, s.range];
+                u.spots[i * 4 + 1] = [s.dir.x, s.dir.y, s.dir.z, s.outer_cos];
+                u.spots[i * 4 + 2] = [s.color[0], s.color[1], s.color[2], s.intensity];
+                u.spots[i * 4 + 3] = [s.inner_cos, s.volumetric, 0.0, 0.0];
+            }
+        }
         if let Some((dir, meshes)) = self.dump_request.take() {
             match self.dump_scene(&dir, &meshes) {
                 Ok(()) => println!("[console] scene written to {}", dir.display()),
@@ -2204,6 +2435,9 @@ impl Renderer {
             uploader.write(self.velocity_buffer.as_ref().unwrap(), vel_packed as usize, vel_buckets);
         }
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        if self.advanced {
+            uploader.write(&self.local_lights.buffer, 1, [std::slice::from_ref(&self.local_lights_uniform)]);
+        }
         let far_uniform = SceneUniform { light_view_proj: self.uniform.far_light_view_proj, ..self.uniform };
         let draws_far = self.far_key.is_some() && self.far_key != self.far_shadow_key;
         if let Some(f) = self.far_shadow.as_ref().filter(|_| draws_far) {
@@ -2376,6 +2610,19 @@ impl Renderer {
                 }
             }
             self.post.draw_screen(&mut encoder, self.gpu_timer.as_ref());
+            if self.local_lights.has_tiles() {
+                self.local_lights.dispatch_tiles(
+                    &self.queue,
+                    &mut encoder,
+                    Mat4::from_cols_array_2d(&self.uniform.view_proj),
+                    self.camera_pos,
+                    self.post.drawn,
+                    self.quality.reads_screen(),
+                );
+            }
+            if let Some(fv) = &self.froxel_view {
+                self.local_lights.dispatch_froxels(&self.queue, &mut encoder, fv, 0.5, 130.0);
+            }
         }
 
         let glow = self.plain.as_ref().and_then(|p| p.bloom.as_ref());
@@ -3138,6 +3385,10 @@ struct SceneInputs<'a> {
     sky: &'a wgpu::TextureView,
     screen_gi: &'a wgpu::TextureView,
     post: &'a Post,
+    local_lights_buf: &'a wgpu::Buffer,
+    tile_lights: &'a wgpu::TextureView,
+    ltc_lut: &'a wgpu::TextureView,
+    froxel_vol: &'a wgpu::TextureView,
 }
 
 fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: &SceneInputs<'_>) -> wgpu::BindGroup {
@@ -3161,6 +3412,10 @@ fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: 
             view(11, i.far_shadow),
             view(12, i.shadow),
             view(13, i.screen_gi),
+            wgpu::BindGroupEntry { binding: 14, resource: i.local_lights_buf.as_entire_binding() },
+            view(15, i.tile_lights),
+            view(16, i.ltc_lut),
+            view(17, i.froxel_vol),
         ],
     })
 }

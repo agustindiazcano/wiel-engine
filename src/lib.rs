@@ -21,6 +21,7 @@ pub mod hud;
 pub mod shaders;
 pub mod input;
 pub mod lighting;
+pub mod lights;
 pub mod math;
 pub mod memory;
 pub mod mesh;

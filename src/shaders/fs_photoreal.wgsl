@@ -443,9 +443,12 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         color = color + eval_ggx_light(n, v, to_frag * -inv_d, radiance, albedo, roughness, f0, n_dot_v);
     }
 
-    // Sirens, neon spill and fires: physically-based inverse-square GGX in advanced presets.
+    // Sirens, neon spill, area panels, spotlights and fires: SRS tiled GGX + LTC in advanced presets.
     if (FX && !FAR) {
-        color = color + eval_point_lights_pbr(in.world_pos.xyz, n, v, albedo, roughness, f0 * multi_scatter, n_dot_v, ao);
+        let f0_ms = f0 * multi_scatter;
+        color = color + eval_srs_point_lights(in.clip_pos.xy, in.world_pos.xyz, n, v, albedo, roughness, f0_ms, n_dot_v, ao);
+        color = color + eval_ltc_area_lights(in.clip_pos.xy, in.world_pos.xyz, n, v, albedo, roughness, f0_ms, n_dot_v, ao);
+        color = color + eval_spot_lights_pbr(in.clip_pos.xy, in.world_pos.xyz, n, v, albedo, roughness, f0_ms, n_dot_v, ao);
     } else {
         let spill = eval_point_lights(in.world_pos.xyz, n) * 2.4;
         color = color + (albedo * ao + f0 * 0.5) * spill;
@@ -459,7 +462,11 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
 
     color = submerge(color, in.world_pos.xyz, max(shadow, step(n_dot_l, 0.001)));
     let haze = air(in.world_pos.xyz, v, in.world_normal.w, fog_col);
-    return vec4<f32>(view_filter(mix(color, haze.rgb, haze.a)), 1.0);
+    var final_col = mix(color, haze.rgb, haze.a);
+    if (FX && !FAR) {
+        final_col = eval_froxel_volumetrics(final_col, in.world_pos.xyz, in.clip_pos.xy);
+    }
+    return vec4<f32>(view_filter(final_col), 1.0);
 }
 
 @fragment
