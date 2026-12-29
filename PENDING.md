@@ -44,3 +44,6 @@
 
 - [x] Standalone neutral diffuse photograph viewer: patch-average relight, exact periodic area normalization, linear mip atlas and one indexed native draw. See tools/neutral-light-bake/TEXTURES.md.
 - [ ] Optional neutral material optics: physically directional normal response, calibrated separate glossy transport and contact refinement; actual hardware profiling before adoption. No shared renderer default changes.
+
+- [x] Standalone neutral finite-area dielectric reflectance: deterministic directional albedo, reciprocal energy complement, exact angular-domain clipping, tested native compute and adaptive order. See tools/neutral-area-optics/README.md.
+- [ ] For any future neutral architectural optical integration, explicitly validate occluded direct transport and separate indirect/specular energy; measure real hardware, filter signed normal distributions and respect geometry/shading horizon decisions. No shared renderer defaults or runtime scene adoption from this witness.
