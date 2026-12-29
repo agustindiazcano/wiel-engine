@@ -179,3 +179,37 @@ impl GeometryArena {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_that_changes_is_drawn_whole_and_the_box_of_the_mesh_holds_it() {
+        let chunk = || Chunk { min: Vec3::ZERO, max: Vec3::ONE, lods: Vec::new() };
+        let mut mesh = GpuMesh {
+            surfaces: Vec::new(),
+            traits: Default::default(),
+            lods: Vec::new(),
+            shadow: 0..0,
+            chunks: vec![chunk(), chunk()],
+            whole: vec![false; 2],
+            radius: 0.0,
+            base_vertex: 0,
+            count: 0,
+            bounds: [Vec3::ZERO, Vec3::ONE],
+            sway: 0.0,
+        };
+        let low = Vec3::new(0.0, -3.0, 0.0);
+        mesh.shape_chunk(1, low, Vec3::ONE, true);
+        assert!(mesh.is_whole(1) && !mesh.is_whole(0));
+        assert_eq!(mesh.chunks[1].min, low);
+        assert_eq!(mesh.bounds, [low, Vec3::ONE]);
+        assert!(mesh.radius >= (Vec3::ONE - low).length() * 0.5);
+        mesh.shape_chunk(1, Vec3::ZERO, Vec3::ONE, false);
+        assert!(!mesh.is_whole(1));
+        // One that does not exist changes nothing
+        mesh.shape_chunk(9, low, low, true);
+        assert!(!mesh.is_whole(9));
+    }
+}
