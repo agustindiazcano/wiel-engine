@@ -1,0 +1,98 @@
+{
+  "meshopt002": {
+    "front": {
+      "iou": 0.9995161875579567,
+      "reference_pixels": 148805,
+      "candidate_pixels": 148759,
+      "omitted_pixels": 59,
+      "excess_pixels": 13,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    },
+    "rear": {
+      "iou": 0.9995543089868214,
+      "reference_pixels": 130133,
+      "candidate_pixels": 130079,
+      "omitted_pixels": 56,
+      "excess_pixels": 2,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 2.23606797749979
+    },
+    "wheel": {
+      "iou": 0.999789357731003,
+      "reference_pixels": 579111,
+      "candidate_pixels": 579129,
+      "omitted_pixels": 52,
+      "excess_pixels": 70,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 2.0
+    }
+  },
+  "meshopt0008": {
+    "front": {
+      "iou": 0.9999126385183492,
+      "reference_pixels": 148805,
+      "candidate_pixels": 148796,
+      "omitted_pixels": 11,
+      "excess_pixels": 2,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    },
+    "rear": {
+      "iou": 0.9998770498101957,
+      "reference_pixels": 130133,
+      "candidate_pixels": 130119,
+      "omitted_pixels": 15,
+      "excess_pixels": 1,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    },
+    "wheel": {
+      "iou": 0.9999775517992233,
+      "reference_pixels": 579111,
+      "candidate_pixels": 579098,
+      "omitted_pixels": 13,
+      "excess_pixels": 0,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    }
+  },
+  "meshopt-gated": {
+    "front": {
+      "iou": 0.9996035265973174,
+      "reference_pixels": 148805,
+      "candidate_pixels": 148760,
+      "omitted_pixels": 52,
+      "excess_pixels": 7,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    },
+    "rear": {
+      "iou": 0.9996465182043125,
+      "reference_pixels": 130133,
+      "candidate_pixels": 130089,
+      "omitted_pixels": 45,
+      "excess_pixels": 1,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    },
+    "wheel": {
+      "iou": 0.9999689178758476,
+      "reference_pixels": 579111,
+      "candidate_pixels": 579093,
+      "omitted_pixels": 18,
+      "excess_pixels": 0,
+      "reference_to_candidate_p95_px": 0.0,
+      "candidate_to_reference_p95_px": 0.0,
+      "bidirectional_max_px": 1.0
+    }
+  }
+}

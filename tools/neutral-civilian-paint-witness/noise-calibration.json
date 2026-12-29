@@ -1,0 +1,32 @@
+{
+  "scope": "Actual scalar shader render on three orthogonal finite samples; pixel-filtered approximate field diagnostics, not analytic bound or measured automotive coating.",
+  "scale_per_m": 350,
+  "detail": 0,
+  "rows": [
+    {
+      "axis": 0,
+      "mean": 0.5007452165264048,
+      "std": 0.12550018393246157,
+      "gradient_rms_per_m": 174.14925303074264,
+      "gradient_max_per_m": 453.9124336718102
+    },
+    {
+      "axis": 1,
+      "mean": 0.5029933678734384,
+      "std": 0.13822460168797931,
+      "gradient_rms_per_m": 155.51298969523086,
+      "gradient_max_per_m": 495.9571777707262
+    },
+    {
+      "axis": 2,
+      "mean": 0.5071775160067764,
+      "std": 0.13768318196522156,
+      "gradient_rms_per_m": 158.28977291217512,
+      "gradient_max_per_m": 472.70338994871906
+    }
+  ],
+  "chosen_distance_m": 2.2399498709325047e-05,
+  "target_rms_height_m": 3e-06,
+  "estimated_rms_tangent_slope": 0.0036479311425298504,
+  "sampled_max_slope": 0.011109192163355874
+}

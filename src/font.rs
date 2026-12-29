@@ -1,176 +1,40 @@
+use crate::hud::glyphs::GLYPHS;
+use crate::hud::Glyph;
 use crate::renderer::Renderer;
 
-/// Embedded 5x7 monochrome bitmap font rendered via the existing 2D HUD pass.
-/// Zero textures, zero font files, zero heap allocations.
-const GLYPH_COLS: f32 = 5.0;
-const GLYPH_ROWS: f32 = 7.0;
-const CHAR_STEP_RATIO: f32 = 1.2; // 5px glyph + 1px spacing
+/// Letters are asked for by the size of a capital: `char_w` is the width of an average one and
+/// `char_h` its height. This turns that width into the units of the atlas, heights of a capital.
+const UNIT: f32 = 1.25;
+/// Extra room between letters, in heights of a capital.
+const TRACK: f32 = 0.03;
 
-/// Returns the 7-row (5-bit wide, MSB left) bitmap for an ASCII character.
-/// Lowercase letters are automatically folded to uppercase.
 #[inline]
-fn glyph(ch: char) -> [u8; 7] {
-    match ch.to_ascii_uppercase() {
-        'A' => [
-            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-        'B' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
-        ],
-        'C' => [
-            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
-        ],
-        'D' => [
-            0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100,
-        ],
-        'E' => [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-        ],
-        'F' => [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
-        ],
-        'G' => [
-            0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110,
-        ],
-        'H' => [
-            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-        'I' => [
-            0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-        'J' => [
-            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
-        ],
-        'K' => [
-            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
-        ],
-        'L' => [
-            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
-        ],
-        'M' => [
-            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
-        ],
-        'N' => [
-            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
-        ],
-        'O' => [
-            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-        'P' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
-        ],
-        'Q' => [
-            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
-        ],
-        'R' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
-        ],
-        'S' => [
-            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
-        ],
-        'T' => [
-            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
-        ],
-        'U' => [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-        'V' => [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
-        ],
-        'W' => [
-            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
-        ],
-        'X' => [
-            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
-        ],
-        'Y' => [
-            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
-        ],
-        'Z' => [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
-        ],
-        '0' => [
-            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
-        ],
-        '1' => [
-            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
-        ],
-        '2' => [
-            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
-        ],
-        '3' => [
-            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
-        ],
-        '4' => [
-            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
-        ],
-        '5' => [
-            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
-        ],
-        '6' => [
-            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
-        ],
-        '7' => [
-            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
-        ],
-        '8' => [
-            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
-        ],
-        '9' => [
-            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
-        ],
-        ' ' => [0; 7],
-        ':' => [
-            0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000,
-        ],
-        '-' => [
-            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
-        ],
-        '(' => [
-            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
-        ],
-        ')' => [
-            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
-        ],
-        '/' => [
-            0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000,
-        ],
-        '.' => [
-            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
-        ],
-        '%' => [
-            0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011,
-        ],
-        '<' => [
-            0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010,
-        ],
-        '>' => [
-            0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000,
-        ],
-        '+' => [
-            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
-        ],
-        '!' => [
-            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
-        ],
-        '&' => [
-            0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101,
-        ],
-        _ => [0; 7],
-    }
+fn glyph(ch: char) -> &'static Glyph {
+    let code = ch.to_ascii_uppercase() as usize;
+    GLYPHS.get(code.wrapping_sub(32)).unwrap_or(&GLYPHS[0])
 }
 
 /// Computes the normalized screen width occupied by `text` for a given glyph width.
 pub fn measure_width(text: &str, char_w: f32) -> f32 {
-    let count = text.chars().count();
-    if count == 0 {
-        return 0.0;
-    }
-    char_w * (count as f32 * CHAR_STEP_RATIO - (CHAR_STEP_RATIO - 1.0))
+    let wide: f32 = text.chars().map(|c| glyph(c).advance + TRACK).sum();
+    (wide - TRACK).max(0.0) * char_w * UNIT
 }
 
-/// Draws `text` starting at normalized top-left coordinates `(x01, y01)` into the 1-draw-call HUD pass.
-/// Horizontally adjacent lit pixels in each glyph row are merged to minimize HUD vertices.
+/// Bytes from the start of `text` that fit in `width`.
+pub fn fit(text: &str, char_w: f32, width: f32) -> usize {
+    let mut left = width / (char_w * UNIT);
+    for (k, c) in text.char_indices() {
+        let wide = glyph(c).advance;
+        if wide > left + 1e-4 {
+            return k;
+        }
+        left -= wide + TRACK;
+    }
+    text.len()
+}
+
+/// Draws `text` starting at normalized top-left coordinates `(x01, y01)` into the 1-draw-call HUD
+/// pass. A faint shadow keeps it readable over the scene.
 pub fn draw_text(
     renderer: &mut Renderer,
     text: &str,
@@ -180,41 +44,18 @@ pub fn draw_text(
     char_h: f32,
     color: [f32; 4],
 ) {
-    let px_w = char_w / GLYPH_COLS;
-    let px_h = char_h / GLYPH_ROWS;
-    let step_x = char_w * CHAR_STEP_RATIO;
-    let mut cursor_x = x01;
-
-    for ch in text.chars() {
-        let rows = glyph(ch);
-        for (row_idx, &bits) in rows.iter().enumerate() {
-            if bits == 0 {
-                continue;
-            }
-            let py = y01 + row_idx as f32 * px_h;
-            let mut col = 0_u32;
-            while col < 5 {
-                let bit = (bits >> (4 - col)) & 1;
-                if bit != 0 {
-                    let start = col;
-                    col += 1;
-                    while col < 5 && ((bits >> (4 - col)) & 1) != 0 {
-                        col += 1;
-                    }
-                    let run_len = (col - start) as f32;
-                    renderer.submit_hud_rect(
-                        cursor_x + start as f32 * px_w,
-                        py,
-                        run_len * px_w,
-                        px_h,
-                        color,
-                    );
-                } else {
-                    col += 1;
-                }
-            }
+    let unit = [char_w * UNIT, char_h];
+    let drop = [unit[0] * 0.05, unit[1] * 0.08];
+    let ink = Renderer::hud_ink(color);
+    let shade = Renderer::hud_ink([0.0, 0.0, 0.0, color[3] * 0.6]);
+    let mut x = x01;
+    for c in text.chars() {
+        let g = glyph(c);
+        if g.cell[2] > 0 {
+            renderer.hud_glyph(g, x + drop[0], y01 + drop[1], unit, shade);
+            renderer.hud_glyph(g, x, y01, unit, ink);
         }
-        cursor_x += step_x;
+        x += (g.advance + TRACK) * unit[0];
     }
 }
 
@@ -252,6 +93,11 @@ impl<const N: usize> StackText<N> {
         // SAFETY: only valid UTF-8 is appended via fmt::Write.
         unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
     }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
 }
 
 impl<const N: usize> std::fmt::Write for StackText<N> {
@@ -263,5 +109,27 @@ impl<const N: usize> std::fmt::Write for StackText<N> {
         self.buf[self.len..self.len + copy_len].copy_from_slice(&bytes[..copy_len]);
         self.len += copy_len;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_fits_is_what_is_measured() {
+        let text = "RESUME GAME (100%)";
+        for k in 0..=text.len() {
+            assert_eq!(fit(text, 0.008, measure_width(&text[..k], 0.008)), k);
+        }
+        assert_eq!(fit(text, 0.008, 1.0), text.len());
+        assert_eq!(measure_width("", 0.008), 0.0);
+    }
+
+    #[test]
+    fn words_take_less_room_than_with_one_width_for_all() {
+        for text in ["RESUME GAME", "OPTIMAL BARE-METAL FORWARD RENDERER", "HP: 100/100   ACTIVE: PISTOL"] {
+            assert!(measure_width(text, 1.0) < text.len() as f32 * 1.2 - 0.2);
+        }
     }
 }

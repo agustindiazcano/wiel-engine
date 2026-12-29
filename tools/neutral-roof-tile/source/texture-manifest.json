@@ -1,0 +1,88 @@
+{
+  "asset": "Roof 09",
+  "author": "Rob Tuytel",
+  "license": "CC0",
+  "official_url": "https://polyhaven.com/a/roof_09",
+  "source_full_width_m": 4.0,
+  "source_repeat_height_m_assumed_square_from_asset_shape": 4.0,
+  "source_dimensions_px": [
+    4096,
+    4096
+  ],
+  "source_sha256": {
+    "diff": "a6171897fe39105d29fcd8478e8e16bd2562f9125e04b62aafcaa0392cf58968",
+    "rough": "766adf51e5952bf008902cc1a16d626f3b9253b6ddc5b54eb6cfc0610432ea77"
+  },
+  "download_urls": {
+    "diff": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roof_09/roof_09_diff_4k.jpg",
+    "rough": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roof_09/roof_09_rough_4k.jpg"
+  },
+  "boxes_xyxy_4096": [
+    [
+      686,
+      328,
+      922,
+      804
+    ],
+    [
+      1080,
+      993,
+      1321,
+      1428
+    ],
+    [
+      1797,
+      1029,
+      2063,
+      1439
+    ],
+    [
+      2243,
+      1664,
+      2447,
+      2135
+    ],
+    [
+      2959,
+      2381,
+      3180,
+      2826
+    ]
+  ],
+  "crop_metric_extents_m": [
+    [
+      0.23046875,
+      0.46484375
+    ],
+    [
+      0.2353515625,
+      0.4248046875
+    ],
+    [
+      0.259765625,
+      0.400390625
+    ],
+    [
+      0.19921875,
+      0.4599609375
+    ],
+    [
+      0.2158203125,
+      0.4345703125
+    ]
+  ],
+  "atlas": [
+    1360,
+    464
+  ],
+  "slot": [
+    272,
+    464
+  ],
+  "inner": [
+    256,
+    448
+  ],
+  "padding": 8,
+  "limits": "Five photo-derived exposed face patches only, no full-roof seam/normal/displacement stacked over geometry. Mapping to nominal .2\u2013.24m curved arc by .41m length approximately preserves scale, not calibrated individual tile reflectance."
+}

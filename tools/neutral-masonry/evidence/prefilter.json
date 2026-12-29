@@ -1,0 +1,32 @@
+{
+  "prefilter4.24": {
+    "triangles": 8192,
+    "height_rmse_mm": 1.0987256243650796,
+    "height_p95_mm": 2.373856418253967,
+    "height_max_mm": 7.062385961993582,
+    "naive_normal_mean_deg": 3.447123893946891,
+    "naive_normal_p95_deg": 8.765619162498137,
+    "corrected_normal_p95_deg": 8.537736462515939e-07,
+    "invalid_hemisphere_fraction": 0.0
+  },
+  "prefilter6.8": {
+    "triangles": 8192,
+    "height_rmse_mm": 1.1806266696138463,
+    "height_p95_mm": 2.5543080652629615,
+    "height_max_mm": 6.790134254256727,
+    "naive_normal_mean_deg": 2.433280942744168,
+    "naive_normal_p95_deg": 6.023829564102173,
+    "corrected_normal_p95_deg": 8.537736462515939e-07,
+    "invalid_hemisphere_fraction": 0.0
+  },
+  "prefilter8.0": {
+    "triangles": 8192,
+    "height_rmse_mm": 1.2301256884354692,
+    "height_p95_mm": 2.6698454928649804,
+    "height_max_mm": 6.819455183682117,
+    "naive_normal_mean_deg": 2.0475413908718636,
+    "naive_normal_p95_deg": 4.976791894053642,
+    "corrected_normal_p95_deg": 8.537736462515939e-07,
+    "invalid_hemisphere_fraction": 0.0
+  }
+}

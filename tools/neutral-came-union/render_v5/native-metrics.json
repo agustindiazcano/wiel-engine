@@ -1,0 +1,238 @@
+{
+  "adaptive": {
+    "closed_max_code": 1,
+    "closed_pixels_above_3": 0,
+    "positive_control_max_code": 196,
+    "positive_control_pixels_above_30": 24971
+  },
+  "chamfer": {
+    "closed_max_code": 1,
+    "closed_pixels_above_3": 0,
+    "positive_control_max_code": 196,
+    "positive_control_pixels_above_30": 25130
+  },
+  "crown2": {
+    "closed_max_code": 1,
+    "closed_pixels_above_3": 0,
+    "positive_control_max_code": 196,
+    "positive_control_pixels_above_30": 25234
+  },
+  "pilot_native": {
+    "baseline": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 145,
+      "new_triangles": 93840,
+      "arm": "baseline",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 34.645627082005376,
+      "samples": 24,
+      "resolution": 540
+    },
+    "dense": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 127576,
+      "new_vertices": 63668,
+      "min_native_face_area_m2": 6.661338147750939e-15,
+      "arm": "dense",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 35.34140715000103,
+      "samples": 24,
+      "resolution": 540
+    },
+    "adaptive": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 56848,
+      "new_vertices": 28304,
+      "min_native_face_area_m2": 1.245947789385582e-11,
+      "arm": "adaptive",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 34.43492641799821,
+      "samples": 24,
+      "resolution": 540
+    },
+    "bevel": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 151144,
+      "native_signed_volume_m3": 9.852512905370474e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 75452,
+      "min_native_face_area_m2": 4.3339101431965135e-14,
+      "arm": "bevel",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 34.558785984998394,
+      "samples": 24,
+      "resolution": 540
+    },
+    "shade": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 56848,
+      "shade_bevel_radius_m": 0.00035,
+      "shade_bevel_scope": "Cycles normal approximation only, geometry identical",
+      "native_signed_volume_m3": 9.852513087017728e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 28304,
+      "min_native_face_area_m2": 1.245947789385582e-11,
+      "arm": "shade",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 36.16729930500151,
+      "samples": 24,
+      "resolution": 540
+    },
+    "chamfer": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 64600,
+      "native_signed_volume_m3": 9.745674841489463e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 32180,
+      "min_native_face_area_m2": 1.245947789385582e-11,
+      "arm": "chamfer",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 36.555926127999555,
+      "samples": 24,
+      "resolution": 540
+    },
+    "crown2": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 87400,
+      "native_signed_volume_m3": 9.350003541062517e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 43580,
+      "min_native_face_area_m2": 1.2366302426514153e-11,
+      "arm": "crown2",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 35.65099110399751,
+      "samples": 24,
+      "resolution": 540
+    }
+  },
+  "source_v4_blend_sha256": "d126f105ae8f2dab6cf3a0aa0843beaac4d4b208eb02bb666e3617b669920687",
+  "scope": "Same immutable V4 source and all nonlead mesh/light states; only decorative metal lead changed. Direct seam diagnostic at one heldout macro camera, black all opaque surfaces and only rear diffuser on. Not all-view sealing guarantee, not photoreal or GPU performance.",
+  "final_native": {
+    "macro": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 87400,
+      "native_signed_volume_m3": 9.350003541062517e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 43580,
+      "min_native_face_area_m2": 1.2366302426514153e-11,
+      "arm": "crown2",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 303.9182398780031,
+      "samples": 80,
+      "resolution": 900,
+      "full_display_code_RMSE": 10.814119542592522
+    },
+    "overview": {
+      "old_objects": 145,
+      "old_triangles": 93840,
+      "new_objects": 1,
+      "new_triangles": 87400,
+      "native_signed_volume_m3": 9.350003541062517e-05,
+      "native_aabb_m": [
+        [
+          -0.16104499995708466,
+          -0.0031500000040978193,
+          0.023955000564455986
+        ],
+        [
+          0.16104499995708466,
+          0.0031500000040978193,
+          0.34604498744010925
+        ]
+      ],
+      "native_edge_incidence_all_2": true,
+      "new_vertices": 43580,
+      "min_native_face_area_m2": 1.2366302426514153e-11,
+      "arm": "crown2",
+      "source_path_name": "Stained-Glass-Art.blend",
+      "nonlead_geometry_and_light_digest": "f2b71de3ca95158ebb9b3a0083876b197a2590cc927263c5941e6b59f12fe204",
+      "render_seconds": 135.63404009799706,
+      "samples": 80,
+      "resolution": 900,
+      "full_display_code_RMSE": 6.466999895958016
+    }
+  }
+}

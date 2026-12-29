@@ -20,6 +20,8 @@ fn material_id(name: &str) -> Option<u8> {
         "rock" => MAT_ROCK,
         "camo" => MAT_CAMO,
         "chitin" => MAT_CHITIN,
+        "snow" => MAT_SNOW,
+        "ice" => MAT_ICE,
         _ => return None,
     })
 }

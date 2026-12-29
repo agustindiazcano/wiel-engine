@@ -4,6 +4,7 @@
 struct CharacterUniform {
     bones: array<mat4x4<f32>, 13>,
     tint: vec4<f32>,
+    prev_bones: array<mat4x4<f32>, 13>,
 };
 
 @group(1) @binding(0)

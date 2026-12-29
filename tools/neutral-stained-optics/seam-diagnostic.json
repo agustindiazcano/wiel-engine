@@ -1,0 +1,11 @@
+{
+  "resolution": [
+    720,
+    720
+  ],
+  "sealed_max_display_code": 1,
+  "sealed_pixels_above_3_codes": 0,
+  "open_positive_control_max_display_code": 196,
+  "open_positive_control_pixels_above_30_codes": 24979,
+  "scope": "Direct rear-light path diagnostic at heldout macro camera. All panes/lead/frame opaque black, front lights/world off, diffuser on; center hidden only for positive control. AgX black dithering can be 1 code. Not all-view bound."
+}

@@ -1,0 +1,153 @@
+{
+  "source_topology": {
+    "triangles": 47214,
+    "duplicates": 0,
+    "degenerate": 0,
+    "boundary_edges": 0,
+    "nonmanifold_edges": 0,
+    "winding_imbalanced_edges": 0,
+    "components": 2,
+    "component_signed_volumes_m3": [
+      0.0016249322451979656,
+      0.005595598933683249
+    ]
+  },
+  "candidates": [
+    {
+      "name": "cancel-balanced-appearance",
+      "triangles": 23604,
+      "retained_vertices": 13091,
+      "geometry_buffer_bytes": 560536,
+      "source_geometry_buffer_bytes": 1095444,
+      "removed_pairs": [
+        {
+          "source_vertex_indices": [
+            1506,
+            23948,
+            23953
+          ],
+          "face_indices": [
+            20591,
+            20592
+          ]
+        }
+      ],
+      "topology": {
+        "triangles": 23604,
+        "duplicates": 0,
+        "degenerate": 0,
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_imbalanced_edges": 0,
+        "components": 2,
+        "component_signed_volumes_m3": [
+          0.0016249322236692467,
+          0.0055937379167877235
+        ]
+      },
+      "scope": "Exact opposite winding pair cancellation only after topology gate; index-only retained source attributes."
+    },
+    {
+      "name": "cancel-balanced-geometry",
+      "triangles": 23604,
+      "retained_vertices": 13110,
+      "geometry_buffer_bytes": 561144,
+      "source_geometry_buffer_bytes": 1095444,
+      "removed_pairs": [
+        {
+          "source_vertex_indices": [
+            10456,
+            23948,
+            23953
+          ],
+          "face_indices": [
+            20686,
+            20687
+          ]
+        }
+      ],
+      "topology": {
+        "triangles": 23604,
+        "duplicates": 0,
+        "degenerate": 0,
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_imbalanced_edges": 0,
+        "components": 2,
+        "component_signed_volumes_m3": [
+          0.0016248920106030627,
+          0.005594153145891533
+        ]
+      },
+      "scope": "Exact opposite winding pair cancellation only after topology gate; index-only retained source attributes."
+    },
+    {
+      "name": "cancel-aggressive-appearance",
+      "triangles": 11800,
+      "retained_vertices": 6819,
+      "geometry_buffer_bytes": 289008,
+      "source_geometry_buffer_bytes": 1095444,
+      "removed_pairs": [
+        {
+          "source_vertex_indices": [
+            1506,
+            23948,
+            23953
+          ],
+          "face_indices": [
+            10134,
+            10135
+          ]
+        }
+      ],
+      "topology": {
+        "triangles": 11800,
+        "duplicates": 0,
+        "degenerate": 0,
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_imbalanced_edges": 0,
+        "components": 2,
+        "component_signed_volumes_m3": [
+          0.0016248876834298628,
+          0.005588303339835549
+        ]
+      },
+      "scope": "Exact opposite winding pair cancellation only after topology gate; index-only retained source attributes."
+    },
+    {
+      "name": "cancel-aggressive-geometry",
+      "triangles": 11800,
+      "retained_vertices": 6824,
+      "geometry_buffer_bytes": 289168,
+      "source_geometry_buffer_bytes": 1095444,
+      "removed_pairs": [
+        {
+          "source_vertex_indices": [
+            10456,
+            23948,
+            23953
+          ],
+          "face_indices": [
+            10183,
+            10184
+          ]
+        }
+      ],
+      "topology": {
+        "triangles": 11800,
+        "duplicates": 0,
+        "degenerate": 0,
+        "boundary_edges": 0,
+        "nonmanifold_edges": 0,
+        "winding_imbalanced_edges": 0,
+        "components": 2,
+        "component_signed_volumes_m3": [
+          0.001591742604764635,
+          0.005588726637093143
+        ]
+      },
+      "scope": "Exact opposite winding pair cancellation only after topology gate; index-only retained source attributes."
+    }
+  ]
+}

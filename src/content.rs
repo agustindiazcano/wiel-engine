@@ -25,10 +25,19 @@ impl Rig {
         shaders::assemble_from(dir, &parts)
     }
 
+    /// Module of the rig for the per-object velocity pass.
+    pub(crate) fn velocity_module(&self, dir: Option<&str>) -> Cow<'static, str> {
+        let parts = [shader_file!("common.wgsl"), (self.file, self.source), shader_file!("velocity_creature.wgsl")];
+        shaders::assemble_from(dir, &parts)
+    }
+
     /// Compiles the rig against the engine shaders without a GPU. Meant for tests.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn validate(&self) -> Result<(), String> {
-        [GraphicsMode::Toaster, GraphicsMode::Photoreal].into_iter().try_for_each(|mode| shaders::validate(&self.module(mode, None)))
+        [GraphicsMode::Toaster, GraphicsMode::Photoreal]
+            .into_iter()
+            .try_for_each(|mode| shaders::validate(&self.module(mode, None)))?;
+        shaders::validate(&self.velocity_module(None))
     }
 }
 

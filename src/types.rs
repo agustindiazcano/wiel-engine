@@ -102,9 +102,29 @@ pub const MAT_GLOW: u8 = MAT_COUNT as u8;
 pub const MAT_WATER: u8 = MAT_GLOW + 1;
 /// Sandy bottom of the clear sea.
 pub const MAT_SEABED: u8 = MAT_WATER + 1;
+/// Opt-in opaque dielectric ceramic glaze; no texture layer. ID 22 is
+/// reserved for the shader-only room material, so this vertex ID is 23.
+pub const MAT_GLAZED_CERAMIC: u8 = 23;
+/// Pane to look through: windows of vehicles and houses. A mesh of it is only glass and has the
+/// trait `water`, so it is blended over everything opaque. Its color tints what is behind, and
+/// both sides are drawn if the mesh has both.
+pub const MAT_GLASS: u8 = 24;
+/// Snow shaped by the wind. Without `Quality::snow_ice` it is `MAT_PLAIN`.
+pub const MAT_SNOW: u8 = 25;
+/// Clear ice with cracks and bubbles inside. Where its color is as light as snow and it looks up,
+/// snow covers it, so a mesh can go from one to the other without a border. Without
+/// `Quality::snow_ice` it is `MAT_PLAIN`.
+pub const MAT_ICE: u8 = 26;
+/// First id of the vertices of a ground that goes from one material to another without a border: see
+/// `Vertex::ground`.
+pub const MAT_GROUND: u8 = 32;
+/// Materials that a ground can mix.
+pub const GROUND_MATERIALS: [u8; 5] = [MAT_TERRAIN, MAT_CONCRETE, MAT_ROCK, MAT_PLAIN, MAT_RESIN];
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
+/// Maximum analytical shadow capsules (nearby soldiers and vehicles) uploaded per frame.
+pub const MAX_CAPSULES: usize = 16;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -162,6 +182,28 @@ impl Vertex {
         }
     }
 
+    /// Part id that turns a flat pane of a static mesh into a window with a room behind it, drawn by
+    /// the shader without geometry. Rooms are 4 m wide and 3 m high; `x` and `y` are where this
+    /// corner of the pane is in its room, from the bottom left as seen from outside, in steps of
+    /// 0.5 and 0.25 m. The pane has to be vertical and every corner needs its own value. With
+    /// `MAT_GLOW` the light of the room is on and its color is that of the pane.
+    pub fn room_part(x: f32, y: f32) -> i8 {
+        let column = (x * 2.0).round().clamp(0.0, 8.0) as i8;
+        let row = (y * 4.0).round().clamp(0.0, 12.0) as i8;
+        -(1 + row * 9 + column)
+    }
+
+    /// Vertex of a ground made of `a` with a `share` from 0 to 1 of `b`, both of `GROUND_MATERIALS`. The shader
+    /// mixes them pixel by pixel, whatever the other corners of the triangle are made of. `color` is
+    /// already the mix of the two colors. Every vertex of such a mesh has to be made here, also where
+    /// there is a single material.
+    pub fn ground(pos: [f32; 3], normal: [f32; 3], color: [f32; 3], a: u8, b: u8, share: f32) -> Self {
+        let slot = |m: u8| GROUND_MATERIALS.iter().position(|&g| g == m).unwrap_or(0) as u8;
+        // Negative, because over 0 the wind would bend it.
+        let part = -(share.clamp(0.0, 1.0) * 127.0).round() as i8;
+        Self::pack_full(pos, normal, color, part, MAT_GROUND + slot(a) * GROUND_MATERIALS.len() as u8 + slot(b))
+    }
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
@@ -216,6 +258,11 @@ impl InstanceRaw {
         glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
     }
 
+    #[inline]
+    pub(crate) fn yaw(&self) -> f32 {
+        self.rows[2][0].atan2(self.rows[0][0])
+    }
+
     /// Largest axis scale (column length) of the model matrix.
     #[inline]
     pub fn max_scale(&self) -> f32 {
@@ -260,6 +307,47 @@ fn f32_to_f16(v: f32) -> u16 {
     sign | half
 }
 
+/// Per-instance current + previous affine transform for the `Rg16Float` velocity pass (96 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct VelocityInstance {
+    pub curr_rows: [[f32; 4]; 3],
+    pub prev_rows: [[f32; 4]; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<VelocityInstance>() == 96);
+
+impl VelocityInstance {
+    pub const ATTRIBS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        3 => Float32x4,
+        4 => Float32x4,
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+    ];
+
+    #[inline]
+    pub fn from_instance(curr: InstanceRaw, prev_model: glam::Mat4) -> Self {
+        Self {
+            curr_rows: curr.rows,
+            prev_rows: [
+                prev_model.row(0).to_array(),
+                prev_model.row(1).to_array(),
+                prev_model.row(2).to_array(),
+            ],
+        }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<VelocityInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBS,
+        }
+    }
+}
+
 /// Compact 32-byte GPU-animated creature instance (vs 6 * 80 = 480 bytes previously — 15x reduction).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -278,11 +366,25 @@ impl CreatureInstance {
         5 => Unorm8x4,
     ];
 
+    pub const PREV_ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        6 => Float32x4,
+        7 => Float32x3,
+        8 => Unorm8x4,
+    ];
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CreatureInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &Self::ATTRIBS,
+        }
+    }
+
+    pub fn prev_desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<CreatureInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::PREV_ATTRIBS,
         }
     }
 }
@@ -339,22 +441,30 @@ pub struct SceneUniform {
     pub point_lights: [[f32; 4]; MAX_POINT_LIGHTS * 2],
     /// `Sea::pack`.
     pub sea: [[f32; 4]; crate::sea::SEA_VECTORS],
+    pub prev_view_proj: [[f32; 4]; 4],
+    pub far_light_view_proj: [[f32; 4]; 4],
+    /// Settings of the advanced renderer: see `common.wgsl`.
+    pub fx: [[f32; 4]; 10],
+    /// Analytical soft shadow capsules: `[center.x, center.y, center.z, radius]`.
+    pub capsules: [[f32; 4]; MAX_CAPSULES],
 }
 
-/// Lightweight 2D HUD vertex (screen NDC -1..1, linear RGBA color). 12 bytes.
+/// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct HudVertex {
     pub pos: [f32; 2],
     pub color: [u8; 4],
+    pub uv: [u16; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<HudVertex>() == 12);
+const _: () = assert!(std::mem::size_of::<HudVertex>() == 16);
 
 impl HudVertex {
-    pub const ATTRIBS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![
+    pub const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
         0 => Float32x2,
         1 => Unorm8x4,
+        2 => Unorm16x2,
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {

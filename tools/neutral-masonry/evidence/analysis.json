@@ -1,0 +1,86 @@
+{
+  "source": "Slumped Mortar Brick, Dimitrios Savva, Poly Haven CC0, 1.77m repeat; actual downloads verified locally",
+  "scale": "Illustrative 12 mm robust normalized displacement; Gaussian sigma 2 pixels periodic",
+  "height_percentile_1_99": [
+    0.403921568627451,
+    0.5568627450980392
+  ],
+  "source_sha256": {
+    "disp.jpg": "2f5a5593ef0616d3457891a10919c98b83247e1e68291612eaaf9abc4b99aa61",
+    "diff.jpg": "8adfc8febcd3cc054f142fccd9b994bbf70ba11a82add29e4cc73e45b279dbdd",
+    "nor_gl.jpg": "64a6d3a64c36caa251e1982347e48ec8938109a2728e7fe9b5756fd38699c11b",
+    "rough.jpg": "ab2b9b2c8b0ae6819b091a187cf3f21a754d13128d016d8ec840b7400dc6ff0c"
+  },
+  "metrics": {
+    "uniform33": {
+      "triangles": 2048,
+      "height_rmse_mm": 1.7465403162526676,
+      "height_p95_mm": 3.819573109006643,
+      "height_max_mm": 10.589337633571583,
+      "naive_normal_mean_deg": 2.671479271603216,
+      "naive_normal_p95_deg": 6.7238597136719624,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    },
+    "adaptive33": {
+      "triangles": 2048,
+      "height_rmse_mm": 1.7179157367964852,
+      "height_p95_mm": 3.7432361973662056,
+      "height_max_mm": 9.99637122354073,
+      "naive_normal_mean_deg": 2.7112207469525043,
+      "naive_normal_p95_deg": 6.480887069086483,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    },
+    "uniform65": {
+      "triangles": 8192,
+      "height_rmse_mm": 1.1525277927328066,
+      "height_p95_mm": 2.5050181871766815,
+      "height_max_mm": 8.616937419151743,
+      "naive_normal_mean_deg": 4.78502076113593,
+      "naive_normal_p95_deg": 12.83514794416677,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    },
+    "adaptive65": {
+      "triangles": 8192,
+      "height_rmse_mm": 1.1183533773244987,
+      "height_p95_mm": 2.413520897350673,
+      "height_max_mm": 8.728386162101753,
+      "naive_normal_mean_deg": 4.946258085702658,
+      "naive_normal_p95_deg": 13.136795660764191,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    },
+    "uniform129": {
+      "triangles": 32768,
+      "height_rmse_mm": 0.5320620472756716,
+      "height_p95_mm": 1.1427841331278994,
+      "height_max_mm": 5.852546381600261,
+      "naive_normal_mean_deg": 6.72130452591308,
+      "naive_normal_p95_deg": 19.09454714850545,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 9.5367431640625e-07
+    },
+    "adaptive129": {
+      "triangles": 32768,
+      "height_rmse_mm": 0.5114284606170103,
+      "height_p95_mm": 1.0935562077712306,
+      "height_max_mm": 5.651088369930004,
+      "naive_normal_mean_deg": 6.785893766036894,
+      "naive_normal_p95_deg": 19.16291863921556,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    },
+    "uniform257": {
+      "triangles": 131072,
+      "height_rmse_mm": 0.1755328998813153,
+      "height_p95_mm": 0.3744268294356752,
+      "height_max_mm": 2.3789207180602965,
+      "naive_normal_mean_deg": 7.698807060941014,
+      "naive_normal_p95_deg": 22.395571269642044,
+      "corrected_normal_p95_deg": 8.537736462515939e-07,
+      "invalid_hemisphere_fraction": 0.0
+    }
+  }
+}

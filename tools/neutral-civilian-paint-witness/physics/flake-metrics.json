@@ -1,0 +1,112 @@
+{
+  "scope": "Illustrative stationary Boolean marked coverage, not a measured BRDF or calibrated paint",
+  "parameters": {
+    "radius_um": 12.5,
+    "coverage": 0.18,
+    "active_probability": 0.1
+  },
+  "rho_mm2_inverse": 404.2809325968087,
+  "active_rho_mm2_inverse": 40.42809325968088,
+  "mean": 0.019649476151482183,
+  "raster_seed": 5731,
+  "periodic_grid": [
+    2048,
+    2048
+  ],
+  "pitch_um": 2.5,
+  "fields": 24,
+  "reference_seconds": 0.7816558539998368,
+  "footprints": [
+    {
+      "width_um": 25.0,
+      "samples": 998784,
+      "expected_mean": 0.019649476151482183,
+      "observed_mean": 0.019634685777905937,
+      "obs_sd": 0.08741283812456198,
+      "expected_sd": 0.08731266750387348,
+      "continuous_sd": 0.08705837394324853,
+      "continuum_refinement": 9.658451372018817e-09,
+      "relative_sd_error": 0.0011472633187394887,
+      "point_naive_sd": 0.01387925582963817,
+      "point_naive_underestimate": 0.15896039173264798
+    },
+    {
+      "width_um": 50.0,
+      "samples": 249696,
+      "expected_mean": 0.019649476151482183,
+      "observed_mean": 0.019634685777905937,
+      "obs_sd": 0.05245273253517569,
+      "expected_sd": 0.052543849043765425,
+      "continuous_sd": 0.0524760041038876,
+      "continuum_refinement": 3.328433506588624e-08,
+      "relative_sd_error": -0.0017341041862738438,
+      "point_naive_sd": 0.006939627914819085,
+      "point_naive_underestimate": 0.13207307879251196
+    },
+    {
+      "width_um": 100.0,
+      "samples": 62424,
+      "expected_mean": 0.019649476151482183,
+      "observed_mean": 0.019634685777905937,
+      "obs_sd": 0.028442985509862306,
+      "expected_sd": 0.028476364827521455,
+      "continuous_sd": 0.028457135996804436,
+      "continuum_refinement": 4.557116928260996e-08,
+      "relative_sd_error": -0.0011721762191672092,
+      "point_naive_sd": 0.0034698139574095427,
+      "point_naive_underestimate": 0.12184890797775157
+    },
+    {
+      "width_um": 200.0,
+      "samples": 15000,
+      "expected_mean": 0.019649476151482183,
+      "observed_mean": 0.019629833333333332,
+      "obs_sd": 0.014708059349962315,
+      "expected_sd": 0.014787682475249905,
+      "continuous_sd": 0.014781733359778382,
+      "continuum_refinement": 5.1606483530974856e-08,
+      "relative_sd_error": -0.005384422164923741,
+      "point_naive_sd": 0.0017349069787047713,
+      "point_naive_underestimate": 0.11732108676315436
+    },
+    {
+      "width_um": 400.0,
+      "samples": 3456,
+      "expected_mean": 0.019649476151482183,
+      "observed_mean": 0.01965746844256366,
+      "obs_sd": 0.007505126904370482,
+      "expected_sd": 0.007531040717489645,
+      "continuous_sd": 0.007528981780006746,
+      "continuum_refinement": 5.458323593110492e-08,
+      "relative_sd_error": -0.0034409338750462926,
+      "point_naive_sd": 0.0008674534893523857,
+      "point_naive_underestimate": 0.115183747093262
+    }
+  ],
+  "camera_examples": [
+    {
+      "physical_width_um": 42,
+      "sd": 0.06045232030039043
+    },
+    {
+      "physical_width_um": 780,
+      "sd": 0.0038955019281181427
+    },
+    {
+      "physical_width_um": 6000,
+      "sd": 0.0005105193815597847
+    }
+  ],
+  "coefficients": [
+    9.4052322758546,
+    -135.38405800364094,
+    466.9408287642199
+  ],
+  "coefficient_refinement_relative_max": 8.725309363910583e-11,
+  "benchmark_seed": 820,
+  "benchmark_count": 256,
+  "relative_error_max": 7.495187337447362e-08,
+  "direct_median_s": 0.005278620003082324,
+  "fast_median_s": 1.9007995433639735e-05,
+  "speed_ratio": 277.7052436439664
+}

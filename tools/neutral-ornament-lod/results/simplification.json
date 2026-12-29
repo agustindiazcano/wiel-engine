@@ -1,0 +1,116 @@
+[
+  {
+    "name": "balanced-appearance",
+    "triangles": 23606,
+    "retained_vertices": 13092,
+    "geometry_buffer_bytes": 560580,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.5,
+    "approx_error_limit": 0.006,
+    "returned_approx_error": 0.0003195595636498183,
+    "weights_normal_uv": [
+      0.12,
+      0.12,
+      0.12,
+      0.22,
+      0.22
+    ],
+    "simplify_s": 0.03825513600168051,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  },
+  {
+    "name": "balanced-geometry",
+    "triangles": 23606,
+    "retained_vertices": 13111,
+    "geometry_buffer_bytes": 561188,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.5,
+    "approx_error_limit": 0.006,
+    "returned_approx_error": 0.0002868205192498863,
+    "weights_normal_uv": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "simplify_s": 0.012001351999060716,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  },
+  {
+    "name": "aggressive-appearance",
+    "triangles": 11802,
+    "retained_vertices": 6820,
+    "geometry_buffer_bytes": 289052,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.25,
+    "approx_error_limit": 0.012,
+    "returned_approx_error": 0.0007064110250212252,
+    "weights_normal_uv": [
+      0.12,
+      0.12,
+      0.12,
+      0.22,
+      0.22
+    ],
+    "simplify_s": 0.021921065999777056,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  },
+  {
+    "name": "aggressive-geometry",
+    "triangles": 11802,
+    "retained_vertices": 6825,
+    "geometry_buffer_bytes": 289212,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.25,
+    "approx_error_limit": 0.012,
+    "returned_approx_error": 0.0006163633079268038,
+    "weights_normal_uv": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "simplify_s": 0.014426524998270907,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  },
+  {
+    "name": "conservative-appearance",
+    "triangles": 33048,
+    "retained_vertices": 18045,
+    "geometry_buffer_bytes": 775728,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.7,
+    "approx_error_limit": 0.0025,
+    "returned_approx_error": 0.00018148930394090712,
+    "weights_normal_uv": [
+      0.12,
+      0.12,
+      0.12,
+      0.22,
+      0.22
+    ],
+    "simplify_s": 0.02028626900209929,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  },
+  {
+    "name": "conservative-geometry",
+    "triangles": 33048,
+    "retained_vertices": 18069,
+    "geometry_buffer_bytes": 776496,
+    "source_geometry_buffer_bytes": 1095444,
+    "target_ratio": 0.7,
+    "approx_error_limit": 0.0025,
+    "returned_approx_error": 0.00015980025636963546,
+    "weights_normal_uv": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "simplify_s": 0.01099193399932119,
+    "scope": "Index-only retained source attributes; meshopt error is not Hausdorff."
+  }
+]

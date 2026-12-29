@@ -120,6 +120,17 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(view_filter(tonemap_aces(lit)), 1.0);
 }
 
+// From far away the tiles of a texture show more than its detail: it fades, and the colors of the vertices stay.
+fn calm(ar: vec4<f32>, lod: f32) -> vec4<f32> {
+    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), smoothstep(1.5, 4.5, lod) * 0.75), ar.a);
+}
+
+fn ground_texel(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, id: u32, scale: f32) -> vec4<f32> {
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, scale);
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * scale, i32(id), round(suv.lod));
+    return calm(ar, suv.lod);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Derivatives need uniform control flow: take them before the emissive return.
@@ -127,6 +138,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dpy = dpdy(in.obj_pos.xyz);
     let fx = in.world_pos.w;
     let fog_t = in.world_normal.w;
+
+    if (in.mat_id == MAT_ROOM) {
+        let to_cam = scene.camera_pos.xyz - in.world_pos.xyz;
+        let dist = length(to_cam);
+        let v = to_cam / max(dist, 1e-4);
+        let n = normalize(in.world_normal.xyz);
+        let room = room_light(in, n, v, dist);
+        let on = in.mat_params.y;
+        let pane = in.tint.rgb * mix(scene.sky_color.rgb * scene.sun_dir.w, vec3<f32>(GLOW_STRENGTH), on);
+        let sky = sky_env(reflect(-v, n)) * (room.mirror * min(scene.sun_dir.w * 1.4, 1.0));
+        let col = mix(room.color, pane, room.flat_pane) + sky + in.tint.rgb * eval_tactical_lights(in.world_pos.xyz, n);
+        return vec4<f32>(view_filter(tonemap_aces(mix(col, scene.fog_color.rgb, fog_t))), 1.0);
+    }
 
     // Emissive fast-path (tracers, muzzle flashes, sparks)
     if (fx > 0.5) {
@@ -139,16 +163,36 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(view_filter(tonemap_aces(seabed_color(in.world_pos.xyz, shadow))), 1.0);
     }
 
-    let mp = in.mat_params;
+    var mp = in.mat_params;
+    if (in.mat_id == MAT_GLAZED_CERAMIC) {
+        return shade(in, vec4<f32>(0.5, 0.5, 0.5, 0.20), mp);
+    }
+    if (in.mat_id == MAT_GROUND) {
+        let g = ground_mix(in.ground, in.world_pos.xz);
+        mp = material_params(g.main);
+        var ar = ground_texel(in, dpx, dpy, g.main, mp.x);
+        // A second texture only along the borders.
+        if (g.share > 0.03) {
+            ar = mix(ar, ground_texel(in, dpx, dpy, g.other, material_params(g.other).x), g.share);
+        }
+        return shade(in, ar, mp);
+    }
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(in.mat_id), round(suv.lod));
+    var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
+    if (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) {
+        ar = calm(ar, suv.lod);
+    }
     return shade(in, ar, mp);
 }
 
-// Water, blended over the finished opaque scene.
+// Water and glass, blended over the finished opaque scene.
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
-    let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow);
+    // Outside the condition: its texture reads need derivatives.
+    var w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
+    if (in.mat_id == MAT_GLASS) {
+        w = glass_surface(in.world_pos.xyz, normalize(in.world_normal.xyz), in.tint.rgb, shadow, in.clip_pos.xy);
+    }
     return vec4<f32>(view_filter(tonemap_aces(w.rgb / max(w.a, 1e-3))) * w.a, w.a);
 }

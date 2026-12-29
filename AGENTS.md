@@ -35,6 +35,7 @@ src/                         # Librería `wiel_engine`
 ├── frame_clock.rs       # Paso de simulación estable (promedia el tiempo de frame)
 ├── audio.rs             # Mezclador de 32 voces y salida de sonido (cpal, solo Windows)
 ├── os.rs                # Prioridad del hilo del loop (Windows)
+├── hiz.rs               # Two-pass occlusion culling on the GPU (`Renderer::set_gpu_culling`, off by default)
 ├── gpu_timer.rs         # Tiempo de GPU por pase (`--gpu-timing`)
 ├── shaders.rs           # Ensamblado de módulos WGSL (`wgsl!`, `--shader-dir`)
 ├── input.rs             # Estado de teclado y mouse
@@ -44,9 +45,13 @@ src/                         # Librería `wiel_engine`
 │                        #   gltf (importador), optimize (LOD por error y sombra, meshopt)
 ├── png.rs               # Encoder PNG sin dependencias (capturas del sandbox)
 ├── scene_dump.rs        # Exporta un cuadro para otros renderizadores (`dumpscene`)
-├── textures.rs          # 18 materiales PBR procedurales 512x512 (capa del array == id de material)
+├── bc7.rs              # BC7 compressor of the material textures (modes 4, 5 and 6) and its decoder
+├── textures.rs          # Materiales PBR procedurales 512x512 (capa del array == id de material, salvo hojas, nieve y hielo)
 ├── characters.rs        # Personajes texturados con skinning (.chr/.tex, BC1/BC3, 3 LODs)
 ├── geometry.rs          # Arena: un vertex buffer y un index buffer para todas las mallas
+├── quality.rs           # `Quality`: ajustes del renderer avanzado, presets y resolución dinámica
+├── post.rs              # Pases de pantalla del renderer avanzado (`post.wgsl`)
+├── targets.rs           # Pool of render targets: images whose passes do not overlap share a texture
 ├── renderer.rs          # Forward Renderer en wgpu (sombras estáticas en caché, main pass, HUD 2D)
 └── shaders/
     ├── common.wgsl      # Uniforms, vértices, tabla de materiales, UV de caja, niebla, ACES (se concatena a todos)
@@ -59,7 +64,8 @@ src/                         # Librería `wiel_engine`
     ├── sky.wgsl         # Cielo procedural al plano lejano (nubes, estrellas, gigante gaseoso)
     ├── shadow_restore.wgsl # Arranca el mapa de sombras desde la caché estática
     ├── bloom.wgsl       # HDR bloom (modo PHOTOREAL)
-    └── hud.wgsl         # Overlays 2D en 1 draw call
+    └── hud.wgsl         # Overlays 2D en 1 draw call: formas y letras desde el atlas de `src/hud.rs`
+assets/font/                 # Atlas de Rajdhani e íconos del HUD (OFL); lo genera tools/font/bake.py, junto con src/hud/glyphs.rs
 examples/hello.rs            # Escena mínima, sin nada del juego
 web/                         # wiel3d: el motor para la web, como paquete de npm
 ├── src/                     # Capa WASM (`Engine`): escena, lotes de instancias, formas y .glb
@@ -83,6 +89,9 @@ docs/                        # Plan de optimización y arquitectura de rendimien
 ## Reglas de Mallas, Materiales y Shaders
 - Frente = +Z, arriba = +Y, derecha anatómica = -X. El color real va horneado en los vértices: los tintes de instancia deben ser casi blancos.
 - `MAT_GLOW` marca vértices autoiluminados: no tiene textura y sale por el camino emisivo. `push_point_light` agrega hasta 12 luces por cuadro.
+- `MAT_ROOM` es un vidrio con un cuarto detrás, sin geometría (mapeo de interiores): lo pide un vértice `MAT_PLAIN` o `MAT_GLOW` con un número de parte negativo, `Vertex::room_part`, que ubica la esquina del cuarto. Con `MAT_GLOW` el cuarto está encendido. Entre 70 y 130 m vuelve a ser un vidrio liso.
+- `MAT_SNOW` y `MAT_ICE` solo tienen relieve, destellos y profundidad con `Quality::snow_ice`; sin eso se ven como `MAT_PLAIN`. En `MAT_ICE` el color del vértice dice dónde hay nieve encima (claro) y dónde hielo a la vista (oscuro). `Renderer::set_snow_cover` pone nieve sobre `MAT_ROCK`.
+- `fs_photoreal.wgsl` llama a `shade` una sola vez: cada llamada de más alarga mucho la primera compilación del driver.
 - `MAT_WATER` es la superficie del agua: se mezcla al final, sobre todo lo opaco. Con `SceneLook::clear_water`, `submerge` tiñe lo que está bajo y = 0 según los metros de agua que lo tapan.
 - Una malla recibe niveles de LOD y de sombra automáticos (`mesh/optimize.rs`). El renderer elige el nivel por error proyectado (`LOD_ERROR_PX`).
 - Lo que nunca se mueve va con `submit_static` (su sombra queda en caché); lo demás con `submit`. Si cambia el mundo estático, llamar a `invalidate_static_shadows`.
@@ -124,3 +133,4 @@ Trabajamos **estrictamente con commits atómicos locales**:
    - `chore: ...` — configuración de build, dependencias, gitignore
 4. **Avances incrementales**: al ejecutar planes multi-paso (como `docs/OPTIMIZATION_PLAN.md`), cada hito o sub-optimización completada y verificada debe quedar registrada en su propio commit atómico.
 5. **No commitear artefactos de build**: `/target` y binarios compilados permanecen ignorados en `.gitignore`.
+6. **Preservar PRs y autoría de colaboradores (nunca clonar/reemplazar PRs ajenos)**: al revisar o integrar trabajo de un PR de un colaborador (ej. `lucasdiazcano`), **modificar y pushear los fixes directamente sobre la rama de su PR y mergear ese mismo PR**, en lugar de crear un PR clonado aparte que copie su código bajo otro autor. Solo si es estrictamente necesario combinar o extraer partes de varios PRs, preservar sus commits mediante `git cherry-pick` (manteniendo el `Author` original) y/o incluir `Co-Authored-By: <Nombre> <email>` — nunca borrar su historial de commits ni su participación como colaborador en `main`.

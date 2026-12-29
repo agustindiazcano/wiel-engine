@@ -1,27 +1,522 @@
 use std::f32::consts::TAU;
+use std::path::{Path, PathBuf};
 
+use crate::bc7;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT;
-/// Full mip chain 512 -> 1 (10 levels). Without mips, minified samples alias into moire/noise.
-const MIP_LEVELS: u32 = 10;
+pub const LAYER_COUNT: usize = MAT_COUNT + 3;
+/// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
+/// Keep in sync with `fs_photoreal.wgsl`.
+pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
+/// `MAT_SNOW` and `MAT_ICE` with `Quality::snow_ice`. Their ids are not those of their layers.
+pub const SNOW_LAYER: u8 = CUTICLE_LAYER + 1;
+pub const ICE_LAYER: u8 = SNOW_LAYER + 1;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 /// Layers are independent, so they are synthesized in parallel (one thread per core).
 ///
-/// - `albedo_roughness_view`: `Rgba8Unorm` D2Array (one layer per `MAT_*`):
+/// - `albedo_roughness_view`: D2Array (one layer per `MAT_*`):
 ///   `rgb` = albedo modulation encoded around `0.5` (`mod = tex.rgb * 2.0`), `a` = roughness.
-/// - `normal_height_view`: `Rgba8Unorm` D2Array:
+/// - `normal_height_view`: D2Array:
 ///   `rg` = tangent-space normal XY (`* 0.5 + 0.5`), `b` = cavity AO, `a` = height for POM.
+///
+/// Both are `Bc7RgbaUnorm` where the GPU reads it and `Rgba8Unorm`, four times larger, elsewhere.
+/// The normals are not BC5 because it only has two channels, and the cavity and the height are read too.
+/// Four channels that do not follow each other lose some relief in BC7, so [`Self::prepare`] can keep
+/// that array exact.
 pub struct ProceduralTextures {
     pub albedo_roughness_view: wgpu::TextureView,
     pub normal_height_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     albedo_roughness: wgpu::Texture,
     normal_height: wgpu::Texture,
-    /// Layers that already have their pixels.
-    loaded: [bool; LAYER_COUNT],
+    /// Side of a layer: `TEX_SIZE`, or more with a larger [`TexturePack`].
+    size: usize,
+    /// Format of each array, albedo and normals: BC7 or RGBA8.
+    compressed: [bool; 2],
+    /// Whether BC7 can be used at all.
+    can_compress: bool,
+    /// Layers that a scene uses, and which of them are already in each array.
+    wanted: [bool; LAYER_COUNT],
+    made: [[bool; LAYER_COUNT]; 2],
+    pack: Option<TexturePack<'static>>,
+    /// Folder that keeps the layers from one start to the next, when BC7 is used.
+    cache: Option<PathBuf>,
+}
+
+const WTX_HEADER: usize = 16;
+const WTX_FLAG_BC3: u32 = 1;
+const WTX_FLAG_BC7: u32 = 2;
+/// `WTX2` hybrid pack: BC7 albedo+roughness, BC5 (RGTC2) 2-channel tangent normals with full mips.
+const WTX_FLAG_BC7_BC5: u32 = 4;
+/// Largest side of a layer: what every GPU accepts.
+const MAX_TEX_SIZE: usize = 2048;
+
+/// How the pixels of a pack are stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stored {
+    Rgba8,
+    Bc3,
+    /// Both arrays in BC7 with their own mips.
+    Bc7,
+    /// Albedo+roughness in BC7, tangent normals in BC5 (RGTC2) with their own mips.
+    Bc7Bc5,
+}
+
+/// Optional PBR texture pack that overrides layers of [`ProceduralTextures`].
+/// Parsing validates headers and offsets without decoding pixels; that happens
+/// on the next frame after [`crate::renderer::Renderer::set_texture_pack`].
+///
+/// - `WTX1`: 512 pixels, `RGBA8` or BC3, without mips.
+/// - `WTX2`: 512, 1024 or 2048 pixels, in BC7 blocks of modes 4, 5 and 6, with every mip down to 1.
+///   They go to the GPU as they are.
+///
+/// Both start with 16 bytes: magic, side (`u16`), layers (`u16`), flags (`u32`: 1 = BC3, 2 = BC7) and zero.
+/// Then, for each layer, its id in 4 bytes, the albedo + roughness slice and the normal + height one.
+#[derive(Clone, Debug)]
+pub struct TexturePack<'a> {
+    data: &'a [u8],
+    stored: Stored,
+    size: usize,
+    slice_bytes: usize,
+    /// `(layer_id, ar_offset, nh_offset)`
+    layers: Vec<(usize, usize, usize)>,
+}
+
+impl<'a> TexturePack<'a> {
+    /// Parses and validates a `WTX1` or `WTX2` texture pack without allocating pixel buffers.
+    pub fn parse(data: &'a [u8]) -> Result<Self, &'static str> {
+        if data.len() < WTX_HEADER {
+            return Err("texture pack without a header");
+        }
+        let size = u16::from_le_bytes([data[4], data[5]]) as usize;
+        let count = u16::from_le_bytes([data[6], data[7]]) as usize;
+        let flags = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
+        let stored = match (&data[0..4], flags) {
+            (b"WTX1", 0) => Stored::Rgba8,
+            (b"WTX1", WTX_FLAG_BC3) => Stored::Bc3,
+            (b"WTX2", WTX_FLAG_BC7) => Stored::Bc7,
+            (b"WTX2", WTX_FLAG_BC7_BC5) => Stored::Bc7Bc5,
+            (b"WTX1" | b"WTX2", _) => return Err("unsupported texture pack flags"),
+            _ => return Err("not a texture pack"),
+        };
+        let is_wtx2 = matches!(stored, Stored::Bc7 | Stored::Bc7Bc5);
+        let fits = if is_wtx2 { size.is_power_of_two() && (TEX_SIZE..=MAX_TEX_SIZE).contains(&size) } else { size == TEX_SIZE };
+        if !fits {
+            return Err("unsupported texture pack size");
+        }
+        let slice_bytes = match stored {
+            Stored::Rgba8 => size * size * 4,
+            Stored::Bc3 => size * size,
+            Stored::Bc7 | Stored::Bc7Bc5 => mip_sizes(size).map(bc7::image_bytes).sum(),
+        };
+        let entry_bytes = 4 + slice_bytes * 2;
+        if data.len() < WTX_HEADER + count * entry_bytes {
+            return Err("truncated texture pack");
+        }
+        let mut layers = Vec::with_capacity(count);
+        let mut off = WTX_HEADER;
+        for _ in 0..count {
+            let layer_id = data[off] as usize;
+            if layer_id >= LAYER_COUNT {
+                return Err("texture pack layer id out of range");
+            }
+            let ar_off = off + 4;
+            let nh_off = ar_off + slice_bytes;
+            off += entry_bytes;
+            if stored == Stored::Bc7 && !data[ar_off..off].chunks_exact(16).all(bc7::readable) {
+                return Err("texture pack with BC7 modes other than 4, 5 and 6");
+            }
+            if stored == Stored::Bc7Bc5 && !data[ar_off..nh_off].chunks_exact(16).all(bc7::readable) {
+                return Err("texture pack albedo with BC7 modes other than 4, 5 and 6");
+            }
+            layers.push((layer_id, ar_off, nh_off));
+        }
+        Ok(Self { data, stored, size, slice_bytes, layers })
+    }
+
+    /// Encodes a `WTX2` BC7 texture pack (512, 1024, or 2048 px per layer) with full mipmaps.
+    pub fn pack_wtx2(size: usize, layers: &[(u8, &[u8], &[u8])]) -> Result<Vec<u8>, &'static str> {
+        if !size.is_power_of_two() || !(TEX_SIZE..=MAX_TEX_SIZE).contains(&size) {
+            return Err("unsupported texture pack size");
+        }
+        let raw_bytes = size * size * 4;
+        let slice_bytes: usize = mip_sizes(size).map(bc7::image_bytes).sum();
+        let mut out = Vec::with_capacity(WTX_HEADER + layers.len() * (4 + slice_bytes * 2));
+        out.extend_from_slice(b"WTX2");
+        out.extend_from_slice(&(size as u16).to_le_bytes());
+        out.extend_from_slice(&(layers.len() as u16).to_le_bytes());
+        out.extend_from_slice(&WTX_FLAG_BC7.to_le_bytes());
+        out.extend_from_slice(&[0u8; 4]);
+        for &(id, ar, nh) in layers {
+            if id as usize >= LAYER_COUNT || ar.len() != raw_bytes || nh.len() != raw_bytes {
+                return Err("invalid WTX2 layer dimensions or id");
+            }
+            out.extend_from_slice(&[id, 0, 0, 0]);
+            for src in [ar, nh] {
+                for (mip, s) in mip_chain(src.to_vec(), size).into_iter().zip(mip_sizes(size)) {
+                    out.extend_from_slice(&bc7::encode(&mip, s));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// Side of its layers in pixels.
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
+    /// Every mip of the slices of `layer`, ready for the GPU.
+    fn mips(&self, layer: usize, want: Want) -> Option<[Mips; 2]> {
+        let &(_, ar, nh) = self.layers.iter().rev().find(|l| l.0 == layer)?;
+        let slice = |at: usize, want: Option<bool>, is_bc5_normal: bool| {
+            let Some(compressed) = want else { return Mips::new() };
+            let src = &self.data[at..at + self.slice_bytes];
+            match self.stored {
+                Stored::Rgba8 => finish(mip_chain(src.to_vec(), self.size), self.size, compressed),
+                Stored::Bc3 => finish(mip_chain(decode_bc3(src, self.size, self.size), self.size), self.size, compressed),
+                Stored::Bc7 | Stored::Bc7Bc5 => {
+                    let mut rest = src;
+                    mip_sizes(self.size)
+                        .map(|size| {
+                            let (mip, after) = rest.split_at(bc7::image_bytes(size));
+                            rest = after;
+                            if is_bc5_normal {
+                                let rgba = decode_bc5(mip, size, size);
+                                if compressed { bc7::encode(&rgba, size) } else { rgba }
+                            } else if compressed {
+                                mip.to_vec()
+                            } else {
+                                bc7::decode(mip, size)
+                            }
+                        })
+                        .collect()
+                }
+            }
+        };
+        let bc5_nh = self.stored == Stored::Bc7Bc5;
+        Some([slice(ar, want[0], false), slice(nh, want[1], bc5_nh)])
+    }
+}
+
+/// For albedo and normals: `None` if that slice is not needed, or whether to compress it.
+type Want = [Option<bool>; 2];
+
+/// The bytes of each mip, from the largest.
+type Mips = Vec<Vec<u8>>;
+
+fn mip_sizes(size: usize) -> impl Iterator<Item = usize> {
+    (0..=size.ilog2()).map(move |m| size >> m)
+}
+
+/// Decodes a BC5 (RGTC2) 2-channel normal texture into 4-channel `(nx, ny, cavity=255, height=128)`.
+fn decode_bc5(src: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    let bw = w.div_ceil(4);
+    let bh = h.div_ceil(4);
+    let decode_chan = |b: &[u8]| -> [u8; 16] {
+        let (a0, a1) = (b[0] as u32, b[1] as u32);
+        let mut pal = [0u8; 8];
+        pal[0] = a0 as u8;
+        pal[1] = a1 as u8;
+        if a0 > a1 {
+            for k in 1..7 {
+                pal[k + 1] = (((7 - k as u32) * a0 + k as u32 * a1 + 3) / 7) as u8;
+            }
+        } else {
+            for k in 1..5 {
+                pal[k + 1] = (((5 - k as u32) * a0 + k as u32 * a1 + 2) / 5) as u8;
+            }
+            pal[6] = 0;
+            pal[7] = 255;
+        }
+        let bits = u64::from_le_bytes([b[2], b[3], b[4], b[5], b[6], b[7], 0, 0]);
+        std::array::from_fn(|i| pal[((bits >> (i * 3)) & 7) as usize])
+    };
+    for by in 0..bh {
+        for bx in 0..bw {
+            let off = (by * bw + bx) * 16;
+            let r = decode_chan(&src[off..off + 8]);
+            let g = decode_chan(&src[off + 8..off + 16]);
+            for py in 0..4 {
+                let y = by * 4 + py;
+                if y >= h { continue; }
+                for px in 0..4 {
+                    let x = bx * 4 + px;
+                    if x >= w { continue; }
+                    let dst = (y * w + x) * 4;
+                    out[dst] = r[py * 4 + px];
+                    out[dst + 1] = g[py * 4 + px];
+                    out[dst + 2] = 255;
+                    out[dst + 3] = 128;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Level 0 of an RGBA8 image and its box-filtered mips. Without them, minified samples alias into noise.
+fn mip_chain(level0: Vec<u8>, size: usize) -> Mips {
+    let mut chain = vec![level0];
+    for size in mip_sizes(size).take_while(|&s| s > 1) {
+        let data = &chain[chain.len() - 1];
+        let half = size / 2;
+        let mut next = vec![0u8; half * half * 4];
+        for y in 0..half {
+            for x in 0..half {
+                for c in 0..4 {
+                    let at = |xx: usize, yy: usize| data[(yy * size + xx) * 4 + c] as u32;
+                    let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                    next[(y * half + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        chain.push(next);
+    }
+    chain
+}
+
+/// Twice the side, for the layers that a larger pack does not have. The image repeats.
+fn enlarge(data: &[u8], size: usize) -> Vec<u8> {
+    let big = size * 2;
+    let mut out = vec![0u8; big * big * 4];
+    // Each new pixel is a quarter of the way to the neighbor on its side.
+    let near = |v: usize| (v / 2, (if v % 2 == 0 { v / 2 + size - 1 } else { v / 2 + 1 }) % size);
+    for y in 0..big {
+        let (y0, y1) = near(y);
+        for x in 0..big {
+            let (x0, x1) = near(x);
+            for c in 0..4 {
+                let at = |xx: usize, yy: usize| data[(yy * size + xx) * 4 + c] as u32;
+                let sum = 9 * at(x0, y0) + 3 * at(x1, y0) + 3 * at(x0, y1) + at(x1, y1);
+                out[(y * big + x) * 4 + c] = ((sum + 8) / 16) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Compresses the mips if the texture is compressed. `size` is the side of the first one.
+fn finish(chain: Mips, size: usize, compressed: bool) -> Mips {
+    if !compressed {
+        return chain;
+    }
+    chain.into_iter().zip(mip_sizes(size)).map(|(mip, size)| bc7::encode(&mip, size)).collect()
+}
+
+/// Every mip of the slices of a layer made by code, for a texture of `size`.
+fn procedural_mips(layer: usize, size: usize, want: Want) -> [Mips; 2] {
+    let bytes = TEX_SIZE * TEX_SIZE * 4;
+    let (mut ar, mut nh) = (vec![0u8; bytes], vec![0u8; bytes]);
+    build_layer(layer as u8, &mut ar, &mut nh);
+    let slice = |level0, want: Option<bool>| {
+        let Some(compressed) = want else { return Mips::new() };
+        let mut chain = mip_chain(level0, TEX_SIZE);
+        let mut side = TEX_SIZE;
+        while side < size {
+            chain.insert(0, enlarge(&chain[0], side));
+            side *= 2;
+        }
+        finish(chain, size, compressed)
+    };
+    [slice(ar, want[0]), slice(nh, want[1])]
+}
+
+/// Changes with the code that makes the layers, so that old ones are never used.
+#[allow(long_running_const_eval)]
+const BAKE_KEY: u64 = {
+    let sources = [include_str!("textures.rs").as_bytes(), include_str!("bc7.rs").as_bytes(), include_str!("types.rs").as_bytes()];
+    fnv(fnv(fnv(0xcbf2_9ce4_8422_2325, sources[0]), sources[1]), sources[2])
+};
+
+const fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
+    let mut i = 0;
+    while i < bytes.len() {
+        hash = (hash ^ bytes[i] as u64).wrapping_mul(0x100_0000_01b3);
+        i += 1;
+    }
+    hash
+}
+
+/// Bytes of a mip of `size` in a texture.
+fn mip_bytes(size: usize, compressed: bool) -> usize {
+    if compressed { bc7::image_bytes(size) } else { size * size * 4 }
+}
+
+fn slice_bytes(size: usize, compressed: bool) -> usize {
+    mip_sizes(size).map(|s| mip_bytes(s, compressed)).sum()
+}
+
+/// What tells apart the files of the cache.
+#[derive(Clone, Copy)]
+struct BakeId {
+    /// 0 for the albedo and 1 for the normals.
+    array: usize,
+    compressed: bool,
+    packed: bool,
+    key: u64,
+}
+
+impl BakeId {
+    fn path(self, folder: &Path) -> PathBuf {
+        let of = if self.packed { "pack" } else { "material" };
+        folder.join(format!("{of}_{}.{}", ["albedo", "normal"][self.array], if self.compressed { "bc7" } else { "rgba" }))
+    }
+}
+
+/// The layers of one array: a key of 8 bytes and every mip of every layer.
+struct Baked {
+    data: Vec<u8>,
+    compressed: bool,
+}
+
+impl Baked {
+    fn read(folder: &Path, id: BakeId) -> Option<Self> {
+        let data = std::fs::read(id.path(folder)).ok()?;
+        let whole = data.len() == 8 + slice_bytes(TEX_SIZE, id.compressed) * LAYER_COUNT;
+        (whole && data[..8] == id.key.to_le_bytes()).then_some(Self { data, compressed: id.compressed })
+    }
+
+    fn write(folder: &Path, id: BakeId, layers: &[Mips]) -> std::io::Result<()> {
+        use std::io::Write;
+        std::fs::create_dir_all(folder)?;
+        // Another copy of the game may be reading it.
+        let path = id.path(folder);
+        let part = path.with_extension(format!("{}.tmp", std::process::id()));
+        let save = || {
+            let mut file = std::fs::File::create(&part)?;
+            file.write_all(&id.key.to_le_bytes())?;
+            layers.iter().flatten().try_for_each(|mip| file.write_all(mip))?;
+            drop(file);
+            std::fs::rename(&part, &path)
+        };
+        save().inspect_err(|_| drop(std::fs::remove_file(&part)))
+    }
+
+    fn mips(&self, layer: usize) -> Mips {
+        let mut rest = &self.data[8 + layer * slice_bytes(TEX_SIZE, self.compressed)..];
+        mip_sizes(TEX_SIZE)
+            .map(|size| {
+                let (mip, after) = rest.split_at(mip_bytes(size, self.compressed));
+                rest = after;
+                mip.to_vec()
+            })
+            .collect()
+    }
+}
+
+/// Builds in every core and hands each result over as soon as it is ready, so that only a few
+/// of them are in memory at the same time.
+fn build_and_use<T: Send>(count: usize, build: impl Fn(usize) -> T + Sync, mut take: impl FnMut(usize, T)) {
+    // Browsers have no threads to give.
+    if cfg!(target_arch = "wasm32") {
+        return (0..count).for_each(|k| take(k, build(k)));
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16).min(count);
+    std::thread::scope(|scope| {
+        let (sender, ready) = std::sync::mpsc::sync_channel(1);
+        for _ in 0..workers {
+            let (sender, next, build) = (sender.clone(), &next, &build);
+            scope.spawn(move || loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if k >= count || sender.send((k, build(k))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(sender);
+        for (k, made) in ready {
+            take(k, made);
+        }
+    });
+}
+
+/// Decodes DXT5/BC3 4x4 blocks into tightly packed RGBA8 pixels.
+fn decode_bc3(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0u8; width * height * 4];
+    let bw = width / 4;
+    let bh = height / 4;
+    let rgb565 = |c: u16| -> [u32; 3] {
+        let r = ((c >> 11) & 31) as u32;
+        let g = ((c >> 5) & 63) as u32;
+        let b = (c & 31) as u32;
+        [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]
+    };
+    for by in 0..bh {
+        for bx in 0..bw {
+            let b = &src[(by * bw + bx) * 16..][..16];
+            let (a0, a1) = (b[0] as u32, b[1] as u32);
+            let apal: [u8; 8] = if a0 > a1 {
+                [
+                    a0 as u8,
+                    a1 as u8,
+                    ((6 * a0 + a1 + 3) / 7) as u8,
+                    ((5 * a0 + 2 * a1 + 3) / 7) as u8,
+                    ((4 * a0 + 3 * a1 + 3) / 7) as u8,
+                    ((3 * a0 + 4 * a1 + 3) / 7) as u8,
+                    ((2 * a0 + 5 * a1 + 3) / 7) as u8,
+                    ((a0 + 6 * a1 + 3) / 7) as u8,
+                ]
+            } else {
+                [
+                    a0 as u8,
+                    a1 as u8,
+                    ((4 * a0 + a1 + 2) / 5) as u8,
+                    ((3 * a0 + 2 * a1 + 2) / 5) as u8,
+                    ((2 * a0 + 3 * a1 + 2) / 5) as u8,
+                    ((a0 + 4 * a1 + 2) / 5) as u8,
+                    0,
+                    255,
+                ]
+            };
+            let mut a_bits = 0u64;
+            for i in 0..6 {
+                a_bits |= (b[2 + i] as u64) << (i * 8);
+            }
+            let c0 = u16::from_le_bytes([b[8], b[9]]);
+            let c1 = u16::from_le_bytes([b[10], b[11]]);
+            let p0 = rgb565(c0);
+            let p1 = rgb565(c1);
+            let cpal: [[u8; 3]; 4] = if c0 > c1 {
+                [
+                    [p0[0] as u8, p0[1] as u8, p0[2] as u8],
+                    [p1[0] as u8, p1[1] as u8, p1[2] as u8],
+                    [((2 * p0[0] + p1[0] + 1) / 3) as u8, ((2 * p0[1] + p1[1] + 1) / 3) as u8, ((2 * p0[2] + p1[2] + 1) / 3) as u8],
+                    [((p0[0] + 2 * p1[0] + 1) / 3) as u8, ((p0[1] + 2 * p1[1] + 1) / 3) as u8, ((p0[2] + 2 * p1[2] + 1) / 3) as u8],
+                ]
+            } else {
+                [
+                    [p0[0] as u8, p0[1] as u8, p0[2] as u8],
+                    [p1[0] as u8, p1[1] as u8, p1[2] as u8],
+                    [((p0[0] + p1[0]) / 2) as u8, ((p0[1] + p1[1]) / 2) as u8, ((p0[2] + p1[2]) / 2) as u8],
+                    [0, 0, 0],
+                ]
+            };
+            let c_bits = u32::from_le_bytes([b[12], b[13], b[14], b[15]]);
+            for py in 0..4 {
+                let row = (by * 4 + py) * width + bx * 4;
+                for px in 0..4 {
+                    let i = py * 4 + px;
+                    let rgb = cpal[((c_bits >> (i * 2)) & 3) as usize];
+                    let a = apal[((a_bits >> (i * 3)) & 7) as usize];
+                    let o = (row + px) * 4;
+                    out[o] = rgb[0];
+                    out[o + 1] = rgb[1];
+                    out[o + 2] = rgb[2];
+                    out[o + 3] = a;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One synthesized texel.
@@ -46,6 +541,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_PAINT => (paint, 2.2),
         MAT_CONCRETE => (concrete, 4.0),
         MAT_FOLIAGE => (foliage, 1.4),
+        CUTICLE_LAYER => (cuticle, 1.12),
         MAT_RESIN => (resin, 7.0),
         MAT_SKIN => (skin, 0.9),
         MAT_GUNMETAL => (gunmetal, 0.16),
@@ -56,19 +552,28 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_MOLDED => (molded, 0.22),
         MAT_ANODIZED => (anodized, 0.10),
         MAT_RIPPLE => (ripple, 3.2),
+        SNOW_LAYER => (snow, 5.0),
+        ICE_LAYER => (ice, 1.2),
         _ => (chitin, 3.0),
     }
 }
 
 /// Both slices of one layer, one after the other. `None` for materials without a texture.
 pub fn layer_pixels(layer: u8) -> Option<Vec<u8>> {
+    ((layer as usize) < MAT_COUNT).then(|| both_slices(layer))
+}
+
+/// The same for the leaves of PHOTOREAL, which have no material id.
+pub fn cuticle_pixels() -> Vec<u8> {
+    both_slices(CUTICLE_LAYER)
+}
+
+fn both_slices(layer: u8) -> Vec<u8> {
     let bytes = TEX_SIZE * TEX_SIZE * 4;
-    ((layer as usize) < LAYER_COUNT).then(|| {
-        let mut out = vec![0u8; bytes * 2];
-        let (ar, nh) = out.split_at_mut(bytes);
-        build_layer(layer, ar, nh);
-        out
-    })
+    let mut out = vec![0u8; bytes * 2];
+    let (ar, nh) = out.split_at_mut(bytes);
+    build_layer(layer, ar, nh);
+    out
 }
 
 /// Writes one layer (level 0) into its `albedo_roughness` and `normal_height` slices.
@@ -134,88 +639,196 @@ pub fn albedo_roughness_level0() -> Vec<u8> {
     out
 }
 
+/// Repeating sampler of the materials.
+pub(crate) fn material_sampler(device: &wgpu::Device, anisotropy: u16) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("procedural_material_sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        anisotropy_clamp: anisotropy.clamp(1, 16),
+        ..Default::default()
+    })
+}
+
 impl ProceduralTextures {
-    /// Every layer when `lazy` is false. Otherwise none: `load` makes the ones a scene uses.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, lazy: bool) -> Self {
-        let mut made = Self::empty(device);
-        if !lazy {
-            made.load(queue, 0..LAYER_COUNT);
-        }
-        made
-    }
-
-    /// Synthesizes the missing `layers` and sends them to the GPU.
-    pub fn load(&mut self, queue: &wgpu::Queue, layers: impl Iterator<Item = usize>) {
-        let missing: Vec<usize> = layers.filter(|&l| l < LAYER_COUNT && !std::mem::replace(&mut self.loaded[l], true)).collect();
-        let bytes = TEX_SIZE * TEX_SIZE * 4;
-        let made = crate::mesh::build_parallel(missing.len(), |k| {
-            let (mut ar, mut nh) = (vec![0u8; bytes], vec![0u8; bytes]);
-            build_layer(missing[k] as u8, &mut ar, &mut nh);
-            (ar, nh)
-        });
-        for (&layer, (ar, nh)) in missing.iter().zip(made) {
-            upload_with_mips(queue, &self.albedo_roughness, layer, ar);
-            upload_with_mips(queue, &self.normal_height, layer, nh);
-        }
-    }
-
-    fn empty(device: &wgpu::Device) -> Self {
-        let extent = wgpu::Extent3d {
-            width: TEX_SIZE as u32,
-            height: TEX_SIZE as u32,
-            depth_or_array_layers: LAYER_COUNT as u32,
-        };
-
-        let albedo_rough_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("procedural_albedo_roughness_array"),
-            size: extent,
-            mip_level_count: MIP_LEVELS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-
-        let normal_height_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("procedural_normal_height_array"),
-            size: extent,
-            mip_level_count: MIP_LEVELS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-
-        let view_desc = wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            array_layer_count: Some(LAYER_COUNT as u32),
-            ..Default::default()
-        };
-
-        let albedo_roughness_view = albedo_rough_tex.create_view(&view_desc);
-        let normal_height_view = normal_height_tex.create_view(&view_desc);
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("procedural_material_sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-
+    /// Wants every layer when `lazy` is false. Otherwise none: `load` asks for the ones a scene uses.
+    /// They are made by [`Self::prepare`]. `compress` asks for BC7, which is used if the device can read it,
+    /// and `cache` is the folder to keep it in: compressing takes longer than making the layers.
+    /// The exact normals are kept there too, so that changing the mode does not stop the game.
+    pub fn new(device: &wgpu::Device, lazy: bool, compress: bool, cache: Option<PathBuf>) -> Self {
+        let can_compress = compress && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let compressed = [can_compress; 2];
+        let [(albedo_roughness, albedo_roughness_view), (normal_height, normal_height_view)] = [0, 1].map(|k| array(device, k, TEX_SIZE, compressed[k]));
         Self {
             albedo_roughness_view,
             normal_height_view,
-            sampler,
-            albedo_roughness: albedo_rough_tex,
-            normal_height: normal_height_tex,
-            loaded: [false; LAYER_COUNT],
+            sampler: material_sampler(device, 1),
+            albedo_roughness,
+            normal_height,
+            size: TEX_SIZE,
+            compressed,
+            can_compress,
+            wanted: [!lazy; LAYER_COUNT],
+            made: [[false; LAYER_COUNT]; 2],
+            pack: None,
+            cache,
         }
+    }
+
+    /// Chooses BC7 or RGBA8 from the next [`Self::prepare`] on.
+    pub fn set_compressed(&mut self, device: &wgpu::Device, on: bool) {
+        self.can_compress = on && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+    }
+
+    /// Asks for more `layers`.
+    pub fn load(&mut self, layers: impl Iterator<Item = usize>) {
+        for layer in layers.filter(|&l| l < LAYER_COUNT) {
+            self.wanted[layer] = true;
+        }
+    }
+
+    /// Replaces some layers from the next [`Self::prepare`] on, or none of them.
+    pub fn set_pack(&mut self, pack: Option<&TexturePack<'static>>) {
+        if pack.is_none() && self.pack.is_none() {
+            return;
+        }
+        for &(layer, ..) in pack.iter().flat_map(|p| &p.layers) {
+            self.wanted[layer] = true;
+        }
+        // Whole arrays, which is what the cache keeps.
+        self.made = [[false; LAYER_COUNT]; 2];
+        self.pack = pack.cloned();
+    }
+
+    /// Makes what is missing and sends it to the GPU. `exact_normals` keeps the normals in RGBA8.
+    /// `true` if a view is new, because the size or the format of an array changed.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, exact_normals: bool) -> bool {
+        let size = self.pack.as_ref().map_or(TEX_SIZE, |p| p.size);
+        let compressed = [self.can_compress, self.can_compress && !exact_normals];
+        let resized = size != self.size;
+        let stale = [0, 1].map(|k| resized || compressed[k] != self.compressed[k]);
+        (self.size, self.compressed) = (size, compressed);
+        for k in (0..2).filter(|&k| stale[k]) {
+            let (texture, view) = array(device, k, size, compressed[k]);
+            if k == 0 {
+                (self.albedo_roughness, self.albedo_roughness_view) = (texture, view);
+            } else {
+                (self.normal_height, self.normal_height_view) = (texture, view);
+            }
+            self.made[k] = [false; LAYER_COUNT];
+        }
+        let missing: Vec<(usize, Want)> = (0..LAYER_COUNT)
+            .filter(|&l| self.wanted[l])
+            .map(|l| (l, [0, 1].map(|k| (!self.made[k][l]).then_some(compressed[k]))))
+            .filter(|(_, want)| want.iter().any(Option::is_some))
+            .collect();
+        if !missing.is_empty() {
+            self.fill(queue, &missing);
+            for &(layer, _) in &missing {
+                self.made[0][layer] = true;
+                self.made[1][layer] = true;
+            }
+        }
+        stale[0] || stale[1]
+    }
+
+    fn fill(&self, queue: &wgpu::Queue, missing: &[(usize, Want)]) {
+        let (size, pack) = (self.size, self.pack.as_ref());
+        // A pack that is already in BC7 has nothing to keep.
+        let cache = self.cache.as_deref().filter(|_| self.can_compress && size == TEX_SIZE && pack.is_none_or(|p| p.stored != Stored::Bc7));
+        let key = pack.filter(|_| cache.is_some()).map_or(BAKE_KEY, |p| fnv(BAKE_KEY, p.data));
+        let id = |array: usize| BakeId { array, compressed: self.compressed[array], packed: pack.is_some(), key };
+        let asked = |array: usize| missing.iter().any(|(_, want)| want[array].is_some());
+        let baked = [0, 1].map(|array| cache.filter(|_| asked(array)).and_then(|folder| Baked::read(folder, id(array))));
+        let build = |k: usize| {
+            let (layer, mut want) = missing[k];
+            let ready = [0, 1].map(|array| baked[array].as_ref().filter(|_| want[array].is_some()).map(|b| b.mips(layer)));
+            for array in 0..2 {
+                want[array] = want[array].filter(|_| ready[array].is_none());
+            }
+            let mut slices = if want == [None; 2] {
+                [Mips::new(), Mips::new()]
+            } else {
+                pack.and_then(|p| p.mips(layer, want)).unwrap_or_else(|| procedural_mips(layer, size, want))
+            };
+            for (slice, ready) in slices.iter_mut().zip(ready) {
+                if let Some(ready) = ready {
+                    *slice = ready;
+                }
+            }
+            slices
+        };
+        let whole = missing.len() == LAYER_COUNT;
+        let keep = [0, 1].map(|array| cache.filter(|_| whole && baked[array].is_none() && missing.iter().all(|(_, want)| want[array].is_some())));
+        let mut kept = keep.map(|folder| vec![Mips::new(); if folder.is_some() { LAYER_COUNT } else { 0 }]);
+        build_and_use(missing.len(), build, |k, slices| {
+            let layer = missing[k].0;
+            for (array, mips) in slices.into_iter().enumerate() {
+                upload(queue, [&self.albedo_roughness, &self.normal_height][array], layer, &mips, size, self.compressed[array]);
+                if let Some(slot) = kept[array].get_mut(layer) {
+                    *slot = mips;
+                }
+            }
+            // Sends it now: the copies that wait for the next frame would keep every layer in memory.
+            queue.submit([]);
+        });
+        for array in 0..2 {
+            if let Some(Err(error)) = keep[array].map(|folder| Baked::write(folder, id(array), &kept[array])) {
+                println!("[renderer] textures not kept for the next start: {error}");
+            }
+        }
+    }
+
+    /// GPU memory of both arrays.
+    pub fn bytes(&self) -> u64 {
+        self.compressed.map(|c| (slice_bytes(self.size, c) * LAYER_COUNT) as u64).iter().sum()
+    }
+
+    /// Mips over those of a layer of `TEX_SIZE`: 0, 1 or 2. The shaders add them to their level.
+    pub(crate) fn extra_mips(&self) -> u32 {
+        (self.size / TEX_SIZE).ilog2()
+    }
+}
+
+/// An empty array: 0 for the albedo and 1 for the normals.
+fn array(device: &wgpu::Device, which: usize, size: usize, compressed: bool) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(["material_albedo_roughness_array", "material_normal_height_array"][which]),
+        size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: LAYER_COUNT as u32 },
+        mip_level_count: size.ilog2() + 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if compressed { wgpu::TextureFormat::Bc7RgbaUnorm } else { wgpu::TextureFormat::Rgba8Unorm },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        array_layer_count: Some(LAYER_COUNT as u32),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: usize, mips: &Mips, size: usize, compressed: bool) {
+    for (level, (data, size)) in mips.iter().zip(mip_sizes(size)).enumerate() {
+        // Whole blocks, also for the mips smaller than one.
+        let (side, bytes_per_row, rows) = if compressed { (size.next_multiple_of(4), size.div_ceil(4) * 16, size.div_ceil(4)) } else { (size, size * 4, size) };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row as u32), rows_per_image: Some(rows as u32) },
+            wgpu::Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: 1 },
+        );
     }
 }
 
@@ -540,6 +1153,27 @@ fn foliage(u: f32, v: f32) -> Texel {
     Texel { h, rgb, rough: 0.70 + (1.0 - leaf) * 0.22 }
 }
 
+/// 19 (PHOTOREAL only): leaf tissue: shallow cuticle relief and lower-frequency
+/// pigment distribution. The geometry provides the leaf silhouettes, so
+/// do not paint a second needle/cluster pattern onto the leaf surface.
+/// Tile coordinates are object-space projections, not botanical leaf UVs;
+/// these are fine tissue-scale variations, not a model of actual venation.
+fn cuticle(u: f32, v: f32) -> Texel {
+    let tissue = tile_fbm(u, v, 4, 4, 541);
+    let wax = tile_noise(u, v, 32, 547);
+    let (f1, f2, _) = worley(u, v, 24, 521);
+    let cell = 1.0-smoothstep(0.015,0.17,f2-f1);
+    let pigment = (tissue-0.5)*0.43 + (wax-0.5)*0.12 + cell*0.050;
+    // Keep mean modulation near prior baked foliage layer; retain
+    // authored geometry tint. Small color differences from tissue scale.
+    let tone = 0.94+pigment;
+    let rgb = [tone*0.95, tone, tone*0.81];
+    let h = 0.52+(wax-0.5)*0.14+(tissue-0.5)*0.16+cell*0.055;
+    // Rougher than a wet plastic surface, but not uniformly matte.
+    let rough = 0.48+0.18*tissue+0.055*cell;
+    Texel {h,rgb,rough}
+}
+
 /// 8: resin: parallel cable ribs warped by flow, vertebral beads and drool-wet hollows.
 fn resin(u: f32, v: f32) -> Texel {
     let warp = tile_fbm(u, v, 4, 3, 547);
@@ -657,44 +1291,75 @@ fn chitin(u: f32, v: f32) -> Texel {
     Texel { h, rgb: [tone, tone * 1.01, tone * 1.04], rough: 0.20 + slime * 0.16 + (1.0 - plate) * 0.18 }
 }
 
-/// Uploads level 0 and a CPU box-filtered mip chain for every array layer (startup only).
-fn upload_with_mips(queue: &wgpu::Queue, tex: &wgpu::Texture, layer: usize, level0: Vec<u8>) {
-    let mut size = TEX_SIZE;
-    let mut data = level0;
-    for mip in 0..MIP_LEVELS {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: tex,
-                mip_level: mip,
-                origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((size * 4) as u32), rows_per_image: Some(size as u32) },
-            wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
-        );
-        if size == 1 {
-            break;
-        }
-        let half = size / 2;
-        let mut next = vec![0u8; half * half * 4];
-        for y in 0..half {
-            for x in 0..half {
-                for c in 0..4 {
-                    let at = |xx: usize, yy: usize| data[(yy * size + xx) * 4 + c] as u32;
-                    let sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
-                    next[(y * half + x) * 4 + c] = ((sum + 2) / 4) as u8;
-                }
-            }
-        }
-        data = next;
-        size = half;
-    }
+/// Snow that the wind has cut: long tongues along U with a steep side, and grain. Only its relief is
+/// read, at several sizes at once.
+fn snow(u: f32, v: f32) -> Texel {
+    let warp = tile_fbm(u, v, 4, 3, 811) - 0.5;
+    let long = tile_fbm(u, wrap01(v * 3.0 + warp * 0.55), 4, 4, 821);
+    // Crusts one over the other, each with its edge.
+    let steps = long * 6.0;
+    let crust = (steps.floor() + smoothstep(0.45, 1.0, steps.fract())) / 6.0;
+    let drift = tile_fbm(wrap01(u + warp * 0.2), v, 4, 3, 823);
+    let grain = tile_fbm(u, v, 64, 3, 827);
+    let h = 0.5 + (lerp(long, crust, 0.55) - 0.5) * 0.85 + (drift - 0.5) * 0.45 + (grain - 0.5) * 0.10;
+    Texel { h, rgb: [1.0; 3], rough: 0.85 }
+}
+
+/// What there is inside the ice, one thing per channel: cracks, bubbles and frost.
+fn ice(u: f32, v: f32) -> Texel {
+    let bend = |seed: u32| (tile_fbm(u, v, 8, 4, seed) - 0.5) * 0.16;
+    let (wu, wv) = (wrap01(u + bend(839)), wrap01(v + bend(853)));
+    let (a1, a2, _) = worley(wu, wv, 4, 857);
+    let (b1, b2, _) = worley(wu, wv, 11, 859);
+    let whole = 1.0 - smoothstep(0.006, 0.045, a2 - a1);
+    // The small ones only in some places.
+    let small = (1.0 - smoothstep(0.01, 0.07, b2 - b1)) * smoothstep(0.48, 0.62, tile_fbm(u, v, 4, 3, 863));
+    let haze = (1.0 - smoothstep(0.0, 0.30, a2 - a1)) * 0.16;
+    let (d, _, id) = worley(u, v, 40, 877);
+    let bubble = (1.0 - smoothstep(0.10, 0.12 + 0.26 * id, d)) * smoothstep(0.50, 0.66, tile_fbm(u, v, 4, 3, 881));
+    let frost = smoothstep(0.42, 0.72, tile_fbm(u, v, 4, 6, 883));
+    let rgb = [whole.max(small * 0.6).max(haze) * 2.0, bubble * 2.0, frost * 2.0];
+    Texel { h: 0.5 + (tile_fbm(u, v, 8, 3, 887) - 0.5) * 0.5, rgb, rough: 0.1 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foliage_cuticle_is_low_relief_and_preserves_baked_tint() {
+        let count = TEX_SIZE*TEX_SIZE;
+        let data = cuticle_pixels();
+        assert_eq!(data.len(), count*8);
+        let (albedo, normal) = data.split_at(count*4);
+        let sums = albedo.chunks_exact(4).fold([0.0f64;4], |mut acc,p| {
+            for i in 0..4 { acc[i] += p[i] as f64 / 255.; }
+            acc
+        });
+        let mean = sums.map(|v|v/count as f64);
+        assert!((0.40..0.46).contains(&mean[0]));
+        assert!((0.42..0.49).contains(&mean[1]));
+        assert!((0.33..0.41).contains(&mean[2]));
+        // Realistic shallow cuticle: no gravel-scale cavities or tilted
+        // microsurface normals dominating the silhouette.
+        let mut energy = 0.0;
+        let mut ao = 0.0;
+        for p in normal.chunks_exact(4) {
+            let nx = p[0] as f64 / 255. * 2. - 1.;
+            let ny = p[1] as f64 / 255. * 2. - 1.;
+            energy += nx*nx + ny*ny;
+            ao += p[2] as f64 / 255.;
+        }
+        assert!(energy/(count as f64) < 0.08);
+        assert!(ao/count as f64 > 0.94);
+        assert!(mean[3] > 0.52 && mean[3] < 0.67);
+        for i in 0..128 {
+            let u=i as f32/128.;
+            let a=cuticle(u,0.);let b=cuticle(u,1.);
+            assert!((a.h-b.h).abs()<1e-5);
+            assert!((a.rgb[1]-b.rgb[1]).abs()<1e-5);
+        }
+    }
 
     /// The tables give the same waves as adding them up one by one.
     #[test]
@@ -716,5 +1381,150 @@ mod tests {
             let (u, v) = ((k * 37 % TEX_SIZE) as f32 / TEX_SIZE as f32, (k * 101 % TEX_SIZE) as f32 / TEX_SIZE as f32);
             assert!((ripple(u, v).h - direct(u, v)).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn bc3_decode_roundtrips_solid_block() {
+        // Solid block: a0 = a1 = 200, c0 = c1 = RGB565(255, 128, 0) -> (31<<11)|(32<<5)|0 = 0xFC00
+        let mut block = [0u8; 16];
+        block[0] = 200;
+        block[1] = 200;
+        let c: u16 = (31 << 11) | (32 << 5);
+        block[8..10].copy_from_slice(&c.to_le_bytes());
+        block[10..12].copy_from_slice(&c.to_le_bytes());
+        let px = decode_bc3(&block, 4, 4);
+        assert_eq!(px.len(), 64);
+        for p in px.chunks_exact(4) {
+            assert_eq!(p[0], 255);
+            assert!((p[1] as i32 - 130).abs() <= 2);
+            assert_eq!(p[2], 0);
+            assert_eq!(p[3], 200);
+        }
+    }
+
+    /// Root mean square difference of each channel after compressing, in steps of 1/255.
+    fn loss(rgba: &[u8], size: usize) -> [f64; 4] {
+        let back = bc7::decode(&bc7::encode(rgba, size), size);
+        let mut sum = [0.0; 4];
+        for (i, (&a, b)) in rgba.iter().zip(back).enumerate() {
+            sum[i % 4] += (a as f64 - b as f64).powi(2);
+        }
+        sum.map(|s| (s / (size * size) as f64).sqrt())
+    }
+
+    /// The albedo cannot be told apart in BC7. The normals lose relief where their channels are noise
+    /// (skin, leaves), which is why PHOTOREAL without the advanced renderer keeps them exact.
+    #[test]
+    fn compressed_layers_stay_close() {
+        let bytes = TEX_SIZE * TEX_SIZE * 4;
+        let made = crate::mesh::build_parallel(LAYER_COUNT, |layer| {
+            let slices = both_slices(layer as u8);
+            [loss(&slices[..bytes], TEX_SIZE), loss(&slices[bytes..], TEX_SIZE)]
+        });
+        for (layer, slices) in made.iter().enumerate() {
+            for (name, rms) in ["albedo", "normal"].iter().zip(slices) {
+                let mean = rms.iter().map(|r| r * r).sum::<f64>() / 4.0;
+                let db = 10.0 * (255.0f64.powi(2) / mean.max(1e-9)).log10();
+                println!("layer {layer:2} {name} {db:5.1} dB, by channel {rms:.2?}");
+                let least = if *name == "albedo" { 40.0 } else { 24.0 };
+                assert!(db > least, "layer {layer} {name}: {db:.1} dB");
+            }
+        }
+    }
+
+    /// A pack of one layer whose mips are flat.
+    fn small_pack(size: usize) -> Vec<u8> {
+        let mut data = b"WTX2".to_vec();
+        data.extend((size as u16).to_le_bytes());
+        data.extend(1u16.to_le_bytes());
+        data.extend(WTX_FLAG_BC7.to_le_bytes());
+        data.extend([0; 4]);
+        data.extend([MAT_ROCK, 0, 0, 0]);
+        for color in [[130u8, 120, 110, 200], [128, 128, 255, 90]] {
+            for s in mip_sizes(size) {
+                data.extend(bc7::encode(&color.repeat(s * s), s));
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn baked_layers_come_back_unless_the_code_changed() {
+        let folder = std::env::temp_dir().join(format!("wiel_baked_{}", std::process::id()));
+        for compressed in [true, false] {
+            let id = BakeId { array: 0, compressed, packed: false, key: 7 };
+            let layers: Vec<Mips> = (0..LAYER_COUNT).map(|l| mip_sizes(TEX_SIZE).map(|s| vec![l as u8; mip_bytes(s, compressed)]).collect()).collect();
+            assert!(Baked::read(&folder, id).is_none(), "nothing yet");
+            Baked::write(&folder, id, &layers).expect("written");
+            let baked = Baked::read(&folder, id).expect("there");
+            assert!(baked.mips(0) == layers[0] && baked.mips(LAYER_COUNT - 1) == layers[LAYER_COUNT - 1]);
+            assert!(Baked::read(&folder, BakeId { key: 8, ..id }).is_none(), "from other code");
+            assert!(Baked::read(&folder, BakeId { array: 1, ..id }).is_none(), "the other array");
+            assert!(Baked::read(&folder, BakeId { packed: true, ..id }).is_none(), "that of a pack");
+        }
+        std::fs::remove_dir_all(&folder).expect("removed");
+    }
+
+    #[test]
+    fn wtx2_packs_bring_their_own_mips() {
+        for size in [512, 1024] {
+            let data = small_pack(size);
+            let pack = TexturePack::parse(&data).expect("valid");
+            assert_eq!((pack.size(), pack.layer_count()), (size, 1));
+            assert!(pack.mips(MAT_WOOD as usize, [Some(true); 2]).is_none());
+            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(true); 2]).expect("in the pack");
+            assert_eq!(ar.len(), size.ilog2() as usize + 1);
+            assert_eq!(ar.concat(), data[20..20 + pack.slice_bytes], "they reach the GPU as they are");
+            assert_eq!(nh[nh.len() - 1].len(), 16);
+            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(false), None]).expect("in the pack");
+            assert!(nh.is_empty(), "nobody asked for it");
+            for (mip, s) in ar.iter().zip(mip_sizes(size)) {
+                assert_eq!(mip.len(), s * s * 4);
+                assert!(mip.chunks_exact(4).all(|p| p.iter().zip([130, 120, 110, 200]).all(|(&a, b)| (a as i32 - b).abs() <= 1)));
+            }
+        }
+    }
+
+    #[test]
+    fn broken_packs_are_refused() {
+        let good = small_pack(512);
+        let broken = |at: usize, value: u8| {
+            let mut data = good.clone();
+            data[at] = value;
+            TexturePack::parse(&data).map(|_| ())
+        };
+        assert!(TexturePack::parse(&good).is_ok());
+        assert!(TexturePack::parse(&good[..good.len() - 1]).is_err(), "short");
+        assert!(TexturePack::parse(&good[..10]).is_err(), "no header");
+        assert!(broken(0, b'X').is_err(), "magic");
+        assert!(broken(3, b'1').is_err(), "BC7 in a WTX1");
+        assert!(broken(8, 1).is_err(), "BC3 in a WTX2");
+        assert!(broken(5, 1).is_err(), "256 pixels");
+        assert!(broken(5, 16).is_err(), "4096 pixels");
+        assert!(broken(16, LAYER_COUNT as u8).is_err(), "layer");
+        assert!(broken(20, 1).is_err(), "mode 0");
+    }
+
+    #[test]
+    fn pack_wtx2_and_bc5_decode_roundtrip() {
+        let ar = [120u8, 135, 110, 190].repeat(TEX_SIZE * TEX_SIZE);
+        let nh = [128u8, 128, 240, 100].repeat(TEX_SIZE * TEX_SIZE);
+        let packed = TexturePack::pack_wtx2(TEX_SIZE, &[(MAT_STONE, &ar, &nh)]).expect("packed");
+        let parsed = TexturePack::parse(&packed).expect("parsed");
+        assert_eq!((parsed.size(), parsed.layer_count()), (TEX_SIZE, 1));
+        let mut block = [0u8; 16];
+        block[0] = 140; block[1] = 140;
+        block[8] = 116; block[9] = 116;
+        let dec = decode_bc5(&block, 4, 4);
+        assert!(dec.chunks_exact(4).all(|p| p == [140, 116, 255, 128]));
+    }
+
+    #[test]
+    fn a_larger_layer_is_the_same_image() {
+        let slices = both_slices(MAT_ROCK);
+        let small = &slices[..TEX_SIZE * TEX_SIZE * 4];
+        let back = &mip_chain(enlarge(small, TEX_SIZE), TEX_SIZE * 2)[1];
+        let mean = |d: &[u8]| d.iter().map(|&v| v as f64).sum::<f64>() / d.len() as f64;
+        assert!((mean(small) - mean(back)).abs() < 0.5);
     }
 }

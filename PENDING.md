@@ -2,6 +2,16 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [ ] 🟡 **Probar los suelos mezclados de `v0.1.23` en la web y con GL**, y medir el costo de sus bordes en un mapa muy pintado.
+- [ ] 🟡 **Pase 2D nuevo, `v0.1.9`** (`src/hud.rs`, `assets/font/`): falta probarlo en el navegador y con GL.
+- [x] **Renderer avanzado, `v0.1.8`** (`quality.rs`, `post.rs`): calidad configurable de PHOTOREAL. Ver `docs/PERFORMANCE_ARCHITECTURE.md`.
+- [x] **SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)**: per-object velocity vectors (`Rg16Float` / `prev_model` for static, character, and creature batches feeding SGSR2-TAA and motion blur), 16×16 Stochastic Tile-Based Lighting (SRS up to 128 point lights in an L1-cached `256×2` `Rgba32Float` payload texture), 64×64 LUT branchless LTC Area Lights (`Renderer::push_area_light`), and exponential-depth Froxel Volumetric Fog & Spotlights (`80×45×32` / `160×90×64` with 6-neighbor variance clipping, `Renderer::push_spotlight`).
+- [x] **Snow and ice (`v0.1.19`, branch `feat/snow-ice`)**: `MAT_SNOW`, `MAT_ICE` and snow on the rocks (`Renderer::set_snow_cover`).
+- [x] **Smoke sheets (`v0.1.18`, branch `feat/smoke-sheets`)**: simulated explosions and fires instead of soft puffs (`Renderer::submit_plume`).
+- [x] **SOTA Graphics Phase 3B (`v0.1.17`, branch `feat/graphics-phase3b`)**: compute World GI without RT hardware (16,384-cell 2-cascade spatial-hash radiance cache + quarter-res SDF sphere tracer, outdoor-gated for leak-free interiors), 5-mip Rough SSR with virtual reflection motion vectors, staggered local environment probes (`EnvProbe`), 3-cascade `64×64` GPU JONSWAP/TMA FFT ocean with Jacobian folding whitecaps + smoothed depth-buffer shoreline foam + Snell-dispersed RGB underwater caustics, POM self-shadowing, translucent smoke shadows, grass actor collision + wind in `vs_shadow`, RAM-cached Octahedral Impostors (`Renderer::register_impostor`), projected screen-space decals (`Renderer::push_decal`), compute GPU particles with screen-space depth collision (`Renderer::push_particle_burst`), and `WTX2` BC7/BC5 1K–2K loader/packer (`WTX_FLAG_BC7_BC5`).
+- [ ] 🟡 **Advanced renderer**: smaller history target format, Phase 4 (`OVERDRIVE` 8K/CSM/PCSS/ReSTIR shadows, planar water reflections + wakes, FFT Convolution Bloom, Bokeh DOF, TDR-safe dispatch splitting), and dedicated GPU measurements.
+- [ ] 🔴 **Publicar los cuartos tras las ventanas** (rama `feat/window-rooms`) como `v0.1.6`: falta el permiso del autor.
+- [x] Cuartos detrás de los vidrios (`MAT_ROOM`), en TOASTER y PHOTOREAL.
 - [x] Support automatic opaque triangles from visible static geometry in v0.1.5.
 - [x] Include experimental CPU occlusion for opaque rectangles or solid boxes in v0.1.4, with optional frame-time trials.
 - [x] Avoid duplicate panel projections and reject visible sphere queries early. Verified with moving views on all axes.
@@ -26,3 +36,22 @@
 - [ ] 🟡 **wiel3d: arranque en WebGL2**: la primera vez tarda entre 5 y 35 s en la UHD 620 con Chrome en Windows, casi todo en compilar shaders. En WebGPU no pasa.
 - [ ] 🟢 **wiel3d: tamaño del núcleo WebGL2** (1 MB comprimido, contra 0,3 MB del de WebGPU).
 - [ ] 🟢 **Sonido fuera de Windows**.
+
+- [x] Standalone neutral static diffuse light bake tool with conservative reciprocal transport, cached relighting and per-corner radiance export. See tools/neutral-light-bake/README.md.
+- [ ] Future neutral architectural viewer: integrate baked diffuse radiance as a separate optional channel, with calibrated direct/specular separation, sparse transport and reference checks. Do not change existing graphics defaults from this pilot.
+
+- [x] Independent neutral baked-radiance wgpu viewer, compact exact indexed corners, fp16 validation and display-only path. One draw per neutral view, no live transport. Next: optional calibrated material/lightmap texture and contact validation; no shared renderer defaults.
+
+- [x] Standalone neutral diffuse photograph viewer: patch-average relight, exact periodic area normalization, linear mip atlas and one indexed native draw. See tools/neutral-light-bake/TEXTURES.md.
+- [ ] Optional neutral material optics: physically directional normal response, calibrated separate glossy transport and contact refinement; actual hardware profiling before adoption. No shared renderer default changes.
+
+- [x] Standalone neutral finite-area dielectric reflectance: deterministic directional albedo, reciprocal energy complement, exact angular-domain clipping, tested native compute and adaptive order. See tools/neutral-area-optics/README.md.
+- [ ] For any future neutral architectural optical integration, explicitly validate occluded direct transport and separate indirect/specular energy; measure real hardware, filter signed normal distributions and respect geometry/shading horizon decisions. No shared renderer defaults or runtime scene adoption from this witness.
+
+- [x] Opt-in offline neutral angular indirect material response: calibrated diffuse-complement directional moments and one nonemissive glossy response. Two independent cameras; 9 tests; no runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
+
+- [x] Opt-in neutral textile optics and static adaptive profile: reciprocal Charlie directional response, actual photographed textile swatch and contact-preserving mesh refinement, 11 test groups. No game/runtime changes. See `tools/neutral-textile/README.md`.
+
+- [x] Opt-in neutral architectural plaster: source-scale matched photographic material, five moment and stratified Gaussian NDF approximation, independent holdout, regression/failure documentation, 9 tests. No runtime changes. See `tools/neutral-plaster/README.md`.
+
+- [x] Opt-in neutral paper optics: stable finite-layer diffuse R/T/A, composition and inverse, bounded fiber formation with conserved deposition, 11 tests and matched Cycles lamp controls. No game/runtime changes. See `tools/neutral-paper/README.md`.

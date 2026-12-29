@@ -1,0 +1,15 @@
+{
+  "vertices": 36290,
+  "triangles": 72576,
+  "closed_edge_incidence2": true,
+  "euler": 2,
+  "min_area_m2": 8.041227375690909e-07,
+  "signed_volume_m3": 0.007851727931560108,
+  "certificate_m": 0.0002570360086261512,
+  "native_float32_max_narrowing_m": 1.558225253893584e-08,
+  "exact_analytic_volume_m3": 0.007854255900781574,
+  "relative_volume_error_to_analytic": -0.000321859798483759,
+  "opposite_directed_edge_balance": 0,
+  "native_vertex_arrays_identical_to_generated_float32": true,
+  "unique_triangle_faces": 72576
+}

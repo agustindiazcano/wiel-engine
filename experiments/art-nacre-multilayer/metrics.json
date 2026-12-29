@@ -1,0 +1,97 @@
+{
+  "roi": "fixed central ellipse, excludes outer silhouette and ground",
+  "roi_pixels": 264999,
+  "render_differences": {
+    "single": {
+      "whole_mae_codes": 2.673111111111111,
+      "roi_mae_codes": 7.451460823122603,
+      "roi_rmse_codes": 12.569867984113518,
+      "roi_p95_codes": 33.0,
+      "roi_max_codes": 66.0
+    },
+    "compact": {
+      "whole_mae_codes": 0.03012962962962963,
+      "roi_mae_codes": 0.08170345296900491,
+      "roi_rmse_codes": 0.2916883303643633,
+      "roi_p95_codes": 1.0,
+      "roi_max_codes": 16.0
+    },
+    "compact-half": {
+      "whole_mae_codes": 0.030150205761316873,
+      "roi_mae_codes": 0.08174999402513469,
+      "roi_rmse_codes": 0.2918025856447984,
+      "roi_p95_codes": 1.0,
+      "roi_max_codes": 16.0
+    }
+  },
+  "payload": {
+    "fine": {
+      "width": 128,
+      "height": 96,
+      "format": "rgba16float",
+      "row_bytes": 1024,
+      "aligned_bytes_per_row": 1024,
+      "row0": "tablet=300 nm",
+      "cosine_range": [
+        0.0,
+        1.0
+      ],
+      "tablet_range_nm": [
+        300.0,
+        450.0
+      ],
+      "sampler": "linear, clamp-to-edge; texel center u=(0.5+cos*(w-1))/w and v=(0.5+normalized_tablet*(h-1))/h",
+      "bytes": 98304,
+      "source_sha256": "1d95c977f277c0f0163eed7587a1d49313f2c378741cc2c466bfcf611eef18ca",
+      "sha256": "ad62483d162f2b747cd570d39f0f471438214dc0e77857e05a52696f483a9843",
+      "max_abs_half_quantization": 0.000244140625
+    },
+    "compact": {
+      "width": 32,
+      "height": 24,
+      "format": "rgba16float",
+      "row_bytes": 256,
+      "aligned_bytes_per_row": 256,
+      "row0": "tablet=300 nm",
+      "cosine_range": [
+        0.0,
+        1.0
+      ],
+      "tablet_range_nm": [
+        300.0,
+        450.0
+      ],
+      "sampler": "linear, clamp-to-edge; texel center u=(0.5+cos*(w-1))/w and v=(0.5+normalized_tablet*(h-1))/h",
+      "bytes": 6144,
+      "source_sha256": "c5a30f1ee2559ff63ca1212707f92e5c5881f2755f9a8a6a897e94eb24b4676f",
+      "sha256": "4683f9e94f1bb04fa7d0086e3ec56508e00fa83337bf8db2b29770ce24297716",
+      "max_abs_half_quantization": 0.00024402141571044922
+    }
+  },
+  "spectral_errors": {
+    "fine": {
+      "mean": 8.92589667179048e-05,
+      "p95": 0.00027750205964083285,
+      "max": 0.001093541909977791
+    },
+    "medium": {
+      "mean": 0.0002663889201607872,
+      "p95": 0.0008143519385598874,
+      "max": 0.0016232598406652476
+    },
+    "compact": {
+      "mean": 0.0010373704687436517,
+      "p95": 0.0032381201367286394,
+      "max": 0.0062630322665029325
+    }
+  },
+  "heldout_max_energy_error": 2.220446049250313e-15,
+  "renderer": "Blender 4.3.2 Cycles CPU; 900x900, 72 samples max, fixed camera/light/geometry/seed; optical appearance proxy, not calibrated photo",
+  "render_seconds": {
+    "single": 26.84,
+    "fine": 26.61,
+    "compact": 27.65,
+    "compact-half": 27.4,
+    "shell": 24.47
+  }
+}

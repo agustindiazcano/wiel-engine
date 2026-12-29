@@ -1,6 +1,95 @@
-# LASTCONTEXT.md — Último Contexto (Wiel Engine, el motor)
+# LASTCONTEXT.md — Latest Context (Wiel Engine)
 
-> **Última actualización**: 2026-12-24 (ART)
+> **Last updated**: 2026-12-29
+
+## Grounds that mix, textures that do not repeat, frames apart (`v0.1.23`, branch `feat/ground-blend`)
+- `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
+- A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.
+- `copies` and `texels_apart` in `fs_photoreal.wgsl`: with hex-tiling on in the preset, soil and rock use two copies of the texture moved at random along bands, for color and relief. The plain PHOTOREAL reads one: two cost 2.9 ms there. `quiet` (PHOTOREAL) and `calm` (TOASTER) fade the tiles with the distance in every mode, without another read.
+- Cost, old, a copy of old, and new shaders in turns on EARTH OUTPOST (UHD 620, 1280x720, quiet PC), main pass p50: PHOTOREAL 15.6 / 14.1 / 14.4 ms, TOASTER 7.6 / 7.7 / 7.8, HIGH 15.9 / 16.0 / 16.3. The borders of a painted map have not been measured alone on a quiet PC.
+- `Renderer::draw_apart`: frames that go to an image of their own while the window keeps its picture.
+
+## Ground that changes while playing (`v0.1.22`, branch `feat/live-ground`)
+- `Renderer::write_vertices` writes vertices over those of a mesh already on the GPU, without sending the whole list again. Indices, levels of detail and cached occluders stay, so it is for grounds and pools of triangles, not for props.
+- `Renderer::shape_chunk` gives a terrain chunk its new box and can draw it at full detail from any distance, since the simpler levels skip vertices.
+- `set_meshes` brings the original back. The box of the whole mesh only grows until then.
+
+## Smoke seen from above (`v0.1.21`, branch `feat/smoke-above`)
+- A sheet can hold pictures taken from above: the third number of the second `vec4` of a frame is 1. Those always face the camera, move toward it so that they do not sink into the ground, and are not cut at the foot. The game chooses which ones to submit.
+- `FRAMES` is 192 and `MAX_PLUMES` 160.
+
+## Longer smoke sheets (`v0.1.20`, branch `feat/smoke-kinds`)
+- `SmokeSheet` reads `WSM2`: the header also says the rows of 8 frames, up to 16 (128 frames), so a sheet can hold several kinds of explosion. `WSM1` is no longer read. `SMOKE_ROWS` tells the shader how tall the sheet is.
+- Without BC7 the pictures are decoded square by square; that path has not been run with a tall sheet.
+
+## Snow and ice (`v0.1.19`, branch `feat/snow-ice`)
+- `MAT_SNOW` (25) and `MAT_ICE` (26), with two texture layers made by code (`SNOW_LAYER`, `ICE_LAYER`), and `Quality::snow_ice`, on from `low()` up. TOASTER and the plain PHOTOREAL draw both as `MAT_PLAIN`.
+- `cold_surface` in `fs_photoreal.wgsl`: one relief texture read at 37, 5.9 and 1.3 m, each skipped once the pixel is too large for it; light past the edge of the shade, glints whose cells grow with the pixel, and ice read at the surface and at two depths. `Renderer::set_snow_cover` puts snow on `MAT_ROCK`.
+- `shade` is now called once in `fs_main`. The first compilation by the driver of the UHD 620 went from 39 to 31 s (it was 60 s with more calls).
+- The measurements are in `LASTCONTEXT.md` of `wiel-rts`.
+
+## Smoke sheets (`v0.1.18`, branch `feat/smoke-sheets`)
+- `src/smoke.rs` and `src/shaders/smoke.wgsl`: explosions and fires simulated beforehand, one quad per plume, lit from six sides, with motion between frames. `Renderer::set_smoke_sheet`, `draws_plumes` and `submit_plume`; `Quality::smoke_sheets`, on from `low()` up. Plumes are sorted among the soft sprites.
+- Without BC7 the pictures are opened on the CPU at half the size.
+- The sheet is made by `tools/smoke-lab` of `wiel-rts`, which also has the measurements. Only tried on the UHD 620.
+
+## SOTA Graphics Phase 3B (`v0.1.17`, branch `feat/graphics-phase3b`)
+- **World-space GI without RT cores, Rough SSR, and Local Environment Probes (`src/gi.rs`, `src/shaders/gi_world.wgsl`, `src/post.rs`, `src/shaders/post.wgsl`, `src/lights.rs`, `src/shaders/fs_photoreal.wgsl`, `src/quality.rs`)**:
+  - **World GI (`Quality::world_gi`)**: 16,384-cell 2-cascade spatial-hash radiance cache (`cs_gi_inject`) + quarter-res 2-ray×4-step SDF sphere tracer (`cs_gi_trace`) against up to 32 `GiOccluder` boxes (auto-populated from large static props + `Renderer::push_gi_occluder`), bilaterally upsampled and merged into `screen_gi` (`@binding(13)` in `occlusion_blur`, zero extra bindings in `scene_bgl`). Outdoor-gated (`sun_color == 0`) so dark underground interiors stay leak-free and unwashed.
+  - **Rough SSR (`Quality::rough_ssr`)**: 5-mip `history` pyramid (`fs_history_down`) sampled by roughness cone angle up to roughness `0.78` with virtual reflection motion vectors for specular hit stability.
+  - **Staggered local environment probes (`Quality::local_probes`, `Renderer::push_env_probe`)**: up to 8 `EnvProbe`s packed into expanded `light_data` row 2 (texels `0..31`, `256×3` `Rgba32Float`), refreshing one probe per frame as a smooth fallback when SSR misses off-screen.
+- **SOTA Ocean: JONSWAP/TMA FFT + Jacobian/Shoreline Foam + RGB Caustics (`src/ocean.rs`, `src/shaders/ocean_fft.wgsl`, `src/shaders/water_fft.wgsl`, `src/shaders/common.wgsl`)**:
+  - 3-cascade `64×64` radix-2 workgroup shared-memory GPU IFFT (`PATCH_SIZES = [140, 34, 9]` m, 8 real fields in 4 complex channels) driven by JONSWAP deep-water and TMA finite-depth shoaling spectra (`OceanConfig::open_sea()`, `coastal_shoaling()`, `calm_beach()`), `Renderer::set_ocean_config`.
+  - Jacobian folding whitecaps (`det(J) < 0`) with temporal persistence, 2×2-smoothed depth-buffer shoreline foam (free of `half_depth` min/max checkerboard artifacts), and Snell-dispersed chromatic RGB underwater caustics (`caustics_rgb` in `common.wgsl::submerge`).
+  - Preserves `TOASTER`, `PHOTOREAL (CLASSIC)`, `ULTRA (CLASSIC)`, and `WATER LAB` (`Optics::Golden` / `Sapito`) 100%.
+- **Materials, Foliage, Impostors, Decals, GPU Particles & `WTX2` 1K–2K (`src/impostors.rs`, `src/decals.rs`, `src/particles.rs`, `src/textures.rs`, `src/shaders/vs_static.wgsl`, `src/shaders/fs_photoreal.wgsl`, `src/shaders/common.wgsl`)**:
+  - **POM self-shadowing (`Quality::pom_self_shadow`)** and **translucent smoke shadows (`Quality::smoke_shadows`)** packing up to 16 dense smoke sprites into `light_data` row 2 (texels `32..63`).
+  - **Grass actor collision + wind in `vs_shadow` (`Quality::grass_collision`)**: unrolled 4-at-a-time over `scene.capsules[0..16]`.
+  - **RAM-cached Octahedral Impostors (`Quality::octahedral_impostors`, `Renderer::register_impostor`)**: pure-Rust 8×8 hemi-octahedral CPU atlas baker cached in RAM with instanced billboard drawing (zero extra `scene_bgl` textures; dedicated `@group(1)`).
+  - **Projected Screen-Space Decals (`Quality::decals`, `Renderer::push_decal`)**: `DecalKind::{BulletHole, Scorch, Crater, Blood, Acid}` with arena vertex/index rebind immediately after draw so subsequent water passes stay bound cleanly.
+  - **Compute GPU Particles (`Quality::gpu_particles`, `Renderer::push_particle_burst`)**: 4,096-particle ring buffer with compute simulation and screen-space depth collision bounce.
+  - **`WTX2` BC7/BC5 1K–2K (`src/textures.rs`)**: added `WTX_FLAG_BC7_BC5 = 4`, `decode_bc5`, `TexturePack::pack_wtx2`, and roundtrip unit test.
+  - **Compute capability limits (`src/lights.rs`)**: `compute_capable` & `merge_limits` request `max_storage_textures_per_shader_stage >= 2`, `max_storage_buffers_per_shader_stage >= 2`, `max_compute_workgroup_storage_size >= 4096`, `max_compute_workgroup_size_x/y >= 64`, and sampled textures up to adapter limits while keeping WebGL2 `@group(0)` <= 16 sampled textures.
+- **Verified**: `cargo check --all-targets` (0 warnings), 90/90 unit tests (including naga WGSL validation of every Phase 3B shader), `cargo check -p wiel3d --target wasm32-unknown-unknown` (empty `RUSTFLAGS`), and 7-map headless Vulkan captures + `--gpu-timing` on Intel UHD Graphics 620.
+
+## SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)
+- **Per-object velocity vectors (`src/post.rs`, `src/characters.rs`, `src/renderer.rs`, `src/shaders/velocity_*.wgsl`)**:
+  - Added `Quality::object_velocity` (off in `TOASTER`, `PHOTOREAL (CLASSIC)`, and `ULTRA (CLASSIC)`; on in `LOW`..`OVERDRIVE`) and pooled `Rg16Float` screen-space velocity target writing per-object delta UV (`obj_old_uv - cam_old_uv`) with `@invariant` depth match (`LessEqual`, no depth write) so static pixels remain `(0, 0)` and `InstanceRaw` stays 56 B.
+  - Added `Renderer::submit_moving`, `Renderer::submit_character_moving`, and `Renderer::submit_creature_moving`, plus `Rig::velocity_module` validated in `Rig::validate`.
+  - Wired 5-tap nearest-depth dilated velocity lookup and moving-edge variance tightening into SGSR2-TAA (`fs_resolve`) and per-object motion blur (`fs_composite`).
+- **Scalable local lighting (`src/lights.rs`, `src/shaders/lights_tile.wgsl`, `src/shaders/froxel.wgsl`, `src/shaders/common.wgsl`, `src/shaders/fs_photoreal.wgsl`)**:
+  - **16×16 Stochastic Tile-Based Lighting (SRS)**: computes per-tile bitmasks for up to 128 point lights, 24 LTC area lights, and 16 spotlights; exact GGX evaluation up to `Quality::srs_lights` budget and stratified 4-reservoir scalar-register SRS above budget (O(1) cost per pixel). Classic 12-light path preserved for `TOASTER`, `PHOTOREAL (CLASSIC)`, `ULTRA (CLASSIC)`, `FAR`, and WebGL2.
+  - **64×64 LTC Area Lights (`Renderer::push_area_light`)**: lazily generated 64×64×2 `Rgba16Float` GGX LTC LUT with branchless C1-continuous horizon-clamped sphere-proxy form factor (zero local arrays / polygon-clip branches for high iGPU SIMD occupancy).
+  - **Froxel Volumetric Fog & Spotlights (`Renderer::push_spotlight`, `FroxelMode::Off|Low|High`)**: exponential-depth 3D grid (`80×45×32` on `HIGH`, `160×90×64` on `ULTRA`/`OVERDRIVE`) with tile-culled light injection, 6-neighbor variance-clipped temporal reprojection, analytical Beer-Lambert integration, and near-plane guard preventing solid surface/interior washout.
+  - **iGPU L1 data texture optimization**: moved packed light payloads out of a 6.7 KB dynamic-indexed uniform buffer into a 64 B header uniform + `256×2` `Rgba32Float` L1-cached data texture (`@binding(18)`), delivering a 3.0×–7.8× speedup on Intel UHD Graphics 620 Vulkan (`GRAPHICS LAB` 64+ lights: `483.8 -> 82.7 ms` `HIGH`, `752.1 -> 96.8 ms` `ULTRA`; `NEON SQUARE`: `292.9 -> 83.0 ms` `HIGH`, `15.6 ms` classic parity).
+- **Verified**: `cargo check --all-targets` (0 warnings), 81/81 unit tests (including WGSL validation of all shaders and LTC LUT bounds), and `cargo check -p wiel3d --target wasm32-unknown-unknown` (empty `RUSTFLAGS`).
+
+## Pase 2D nuevo (2026-12-26, versión `v0.1.9`)
+- `src/hud.rs`: rectángulos redondeados, bordes, degradados, brillos y 18 íconos, además del `submit_hud_rect` de siempre. Todo sigue saliendo en 1 draw call.
+- `src/font.rs` usa Rajdhani (licencia OFL, en `assets/font/OFL.txt`) desde un atlas de distancias, `assets/font/hud.sdf` (182 KB). Se genera con `tools/font/bake.py`, que también escribe `src/hud/glyphs.rs`: no editarlo a mano.
+- Las letras ya no miden todas lo mismo: medir con `measure_width` y cortar con `fit`. Ninguno de los 967 textos medidos del juego quedó más ancho que antes.
+- `HudVertex` pasó de 12 a 16 bytes.
+
+## Renderer avanzado (2026-12-25, versión `v0.1.8`)
+- `Renderer::set_quality(Quality)`: con `advanced: false` (por defecto) TOASTER y PHOTOREAL siguen su camino de siempre. Con `true`, PHOTOREAL usa pipelines con las constantes `FX` y `FAR` de `common.wgsl`, que se compilan la primera vez.
+- Orden del cuadro: imagen del cielo, sombras cercanas y lejanas, profundidad, oclusión y contacto, escena, rayos de luz, TAA, bloom y composición.
+- `Lighting::photographic` cambia la luz del mapa: más sol, menos relleno y aire más limpio. Sin eso la imagen salía lavada.
+- El grupo de recursos simple no lee `post.sky`: se usa mientras se dibuja esa imagen.
+- Sin ventana, `render` espera al cuadro anterior: antes los cuadros se acumulaban y `gpu_ms` mezclaba pruebas seguidas.
+- `Renderer::finish` antes de salir: el driver Vulkan de Intel falla a veces al destruir los recursos.
+- 45 tests pasan y wiel3d compila para wasm32. No se probó en el navegador ni con GL.
+
+## Cuartos detrás de las ventanas (2026-12-24, rama `feat/window-rooms`, sin publicar)
+- `room_color` y `room_light` en `common.wgsl` dibujan paredes, puerta, muebles y lámpara siguiendo la mirada dentro de una caja. No usan texturas ni geometría.
+- `vs_static.wgsl` reconoce los vidrios por el número de parte negativo (`Vertex::room_part` en `types.rs`). El vértice no creció. Las mallas que no lo usan se ven igual.
+- Costo sobre una escena urbana en una UHD 620, comparado con `abshaders` en TOASTER: 7,42 contra 7,46 ms y 7,67 contra 7,46 ms. No hay diferencia medible.
+- 38 tests nativos pasan. No se probó en el navegador ni con el backend GL.
+
+## Engine v0.1.6
+
+- Rooms behind marked window panes (pull request #17).
+- PHOTOREAL only: leaves with their own texture layer (`CUTICLE_LAYER`) and light through them (#20, corrected), and clouds with lit edges by day and at sunset (#22). TOASTER draws both as before.
+- The leaves and the sky were timed only on a software rasterizer, within the noise. Measure them on the UHD 620 with `sandbox/bench_art_shaders.txt` of the game.
 
 ## Engine v0.1.5
 
@@ -62,3 +151,27 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Siguiente paso
 - Revisar la API pública (ver `PENDING.md`).
+
+## Neutral static diffuse transport study (2026-12-26)
+- Offline tools/neutral-light-bake: bounded cosine BVH trace, reciprocal conservative exchange, explicit unresolved power, normalized RGB solve, cached geometry relight and scene-bound corner radiance. Eight tests and Blender neutral fixture/gallery exercised; no engine shader, runtime or default change. Reference comparison and limitations documented in the tool README.
+
+## Neutral baked-radiance viewer (2026-12-26)
+- Related to static diffuse bake PR: native standalone example reads scene-bound NLB1 mesh, exact indexed corners, half-float radiance, correct front/back, HDR audit or display-only. Actual neutral gallery 72.32% fewer vertex/index bytes; software native/CPU image controls, independent QA, no real GPU FPS or game integration. Reproduction and limits in tools/neutral-light-bake/README.md.
+
+## Neutral photographic diffuse material witness (2026-12-26)
+- Standalone normalized metric UV and linear mip atlas viewer, opt-in only. Photographic wood/carpet visually better than matte; 4× anisotropy reduced native 2× reference sampling error across four views, preserves material-group reflectance and uses cached patch transport. Independent Cycles/visual review. Not photoreal, shared-renderer integration or hardware FPS. See tools/neutral-light-bake/TEXTURES.md.
+
+## Neutral unoccluded rectangular light dielectric optics (2026-12-26)
+- Standalone NumPy reference and native wgpu compute, clustered exact GGX directional albedo table, reduced reciprocal diffuse complement, physical rectangle solid angle, exact angular-half-plane/Duffy quadrature and empirically gated adaptive tiers. Independent white furnace, rotated/translated, peak-aligned, clipped, millimetre/large-coordinate, real stone/wood source and Cycles direct specular controls. No scene occlusion, indirect glossy or game/main/default changes. Only software compute evidence. See tools/neutral-area-optics/README.md.
+
+### Offline neutral indirect material response
+Two camera witnesses of a fixed decorative room, same geometry/exposure, nonfloor pixels unchanged. Matched matte to hybrid coated floor raw reference RMSE improved 40.58% and 16.65%; compressed angular evaluation stage 5.68× CPU with .04774% additional relative L2 on actual paired samples. Nine tests and independent visual/numerical review; no GPU FPS claim or runtime integration. See `tools/neutral-area-optics/INDIRECT.md`.
+
+### Neutral textile and sampled profile witness
+Exact projected-area Charlie sheen with conservative numerical budget; independently validated angular table. Same static decorative cushion and physical source maps, 14,080→7,488 triangles, unchanged overall appearance in two actual Cycles controls. Repeat seed confirms texture detail (correlation .899/.879 vs matte .058). 11 tests passed. The additional volumetric sheen in Cycles is subtle; no photoreal, GPU or production claim. See `tools/neutral-textile/README.md`.
+
+### Neutral architectural plaster and NDF filtering
+Actual CC0 plaster with matched standard/raking Cycles controls; directional normal relief clear only under grazing, no displacement. Independent holdout beige NDF near mirror error 7.59/7.46%→.84/.87% with covariance; white single Gaussian regresses, stratified two bins correct aggregate but some individual cases remain worse than mean-only. Temporal residual measurement is NDF-only; no full BRDF, GPU or production claim. 9 tests and 11 renders. See `tools/neutral-plaster/README.md`.
+
+### Neutral paper optics and lampshade witness
+Actual finite-layer two-flux model validated against independent ODE/expm, reciprocal stacks, inverse and 100k extreme passivity controls. LUT slower than exact and rejected; existing bincount 13–14% less deposition time. Actual CC0 appearance and synthetic passive R/T maps, matched opaque/on/off lampshade demonstrates diffuse transmission, constant-vs-field macro visually inconclusive, no calibrated scattering/BRDF or production claim. 11 tests. See `tools/neutral-paper/README.md`.

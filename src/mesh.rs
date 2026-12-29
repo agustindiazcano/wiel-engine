@@ -2,15 +2,18 @@
 //! detail levels.
 
 pub mod builder;
+pub mod compact;
 pub mod flat;
 pub mod gltf;
 pub mod grid;
+pub mod normals;
 pub mod optimize;
 pub mod plate;
 // Also built for tests, which compare it with `meshopt`.
 #[cfg(any(target_arch = "wasm32", test))]
 mod simplify_web;
 
+pub use compact::{compact_exact_static_vertices, CompactError, ExactCompaction};
 pub use optimize::{optimize, Chunk, Lod, MeshKind, MeshTraits, OptimizedMesh, MAX_LODS};
 
 /// Runs `build` for every id below `count`, spread over all cores, and returns the results in order.

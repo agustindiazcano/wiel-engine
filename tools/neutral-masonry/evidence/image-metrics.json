@@ -1,0 +1,55 @@
+{
+  "roi_pixels": [
+    240,
+    120,
+    720,
+    640
+  ],
+  "reference": "dense 131072 front triangles, same view, includes render noise",
+  "metrics": {
+    "front": {
+      "matte": {
+        "display_rgb_rmse": 0.07842851956642803,
+        "p95_abs": 0.1843137254901961
+      },
+      "flat": {
+        "display_rgb_rmse": 0.03303481060246791,
+        "p95_abs": 0.06274509803921569
+      },
+      "naive": {
+        "display_rgb_rmse": 0.04732528860595059,
+        "p95_abs": 0.0980392156862745
+      },
+      "corrected": {
+        "display_rgb_rmse": 0.03365043858519112,
+        "p95_abs": 0.06666666666666665
+      },
+      "filtered": {
+        "display_rgb_rmse": 0.03131736586642354,
+        "p95_abs": 0.05882352941176472
+      }
+    },
+    "grazing": {
+      "matte": {
+        "display_rgb_rmse": 0.09811480463343933,
+        "p95_abs": 0.24705882352941178
+      },
+      "flat": {
+        "display_rgb_rmse": 0.06376305631083524,
+        "p95_abs": 0.14509803921568626
+      },
+      "naive": {
+        "display_rgb_rmse": 0.06729010158268837,
+        "p95_abs": 0.14901960784313728
+      },
+      "corrected": {
+        "display_rgb_rmse": 0.05576148544325774,
+        "p95_abs": 0.1215686274509804
+      },
+      "filtered": {
+        "display_rgb_rmse": 0.05552175889908809,
+        "p95_abs": 0.1215686274509803
+      }
+    }
+  }
+}

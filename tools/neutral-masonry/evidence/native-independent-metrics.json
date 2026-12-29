@@ -1,0 +1,65 @@
+{
+  "main": {
+    "wall_pixels": 155947,
+    "outside_pixels": 535253,
+    "invalid_magenta": {
+      "matte": 0,
+      "textured": 0,
+      "corrected": 0,
+      "target-direct": 0
+    },
+    "naive_wall_rmse": 0.013713960535824299,
+    "naive_corrected_wall_mae": 0.009606433100998402,
+    "naive_corrected_wall_max": 0.09994879364967346,
+    "corrected_wall_rmse": 8.880649104980876e-09,
+    "corrected_direct_max": 5.960464477539063e-08,
+    "naive_corrected_rgb8_changed": 145977,
+    "naive_corrected_rgb8_wall_mae": 4.042219472000102,
+    "corrected_target_rgb8_changed": 1,
+    "corrected_target_rgb8_max": 1,
+    "outside_raw_max": 0.0,
+    "outside_rgb8_max": 0
+  },
+  "holdout": {
+    "wall_pixels": 142399,
+    "outside_pixels": 548801,
+    "invalid_magenta": {
+      "matte": 0,
+      "textured": 0,
+      "corrected": 0,
+      "target-direct": 0
+    },
+    "naive_wall_rmse": 0.013230298645794392,
+    "naive_corrected_wall_mae": 0.009291532449424267,
+    "naive_corrected_wall_max": 0.08798303455114365,
+    "corrected_wall_rmse": 8.021189046303334e-09,
+    "corrected_direct_max": 5.960464477539063e-08,
+    "naive_corrected_rgb8_changed": 133449,
+    "naive_corrected_rgb8_wall_mae": 3.918421711762957,
+    "corrected_target_rgb8_changed": 3,
+    "corrected_target_rgb8_max": 1,
+    "outside_raw_max": 0.0,
+    "outside_rgb8_max": 0
+  },
+  "close": {
+    "wall_pixels": 639290,
+    "outside_pixels": 51910,
+    "invalid_magenta": {
+      "matte": 0,
+      "textured": 0,
+      "corrected": 0,
+      "target-direct": 0
+    },
+    "naive_wall_rmse": 0.013392011635005474,
+    "naive_corrected_wall_mae": 0.009341307915747166,
+    "naive_corrected_wall_max": 0.0966535359621048,
+    "corrected_wall_rmse": 8.805986162485624e-09,
+    "corrected_direct_max": 7.450580596923828e-08,
+    "naive_corrected_rgb8_changed": 597200,
+    "naive_corrected_rgb8_wall_mae": 3.924214362808741,
+    "corrected_target_rgb8_changed": 4,
+    "corrected_target_rgb8_max": 1,
+    "outside_raw_max": 0.0,
+    "outside_rgb8_max": 0
+  }
+}

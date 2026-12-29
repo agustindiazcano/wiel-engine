@@ -26,6 +26,8 @@ pub fn material(name: &str) -> Result<u8, String> {
         "bark" => MAT_BARK,
         "rock" => MAT_ROCK,
         "camo" => MAT_CAMO,
+        "snow" => MAT_SNOW,
+        "ice" => MAT_ICE,
         "glow" => MAT_GLOW,
         "water" => MAT_WATER,
         "seabed" => MAT_SEABED,

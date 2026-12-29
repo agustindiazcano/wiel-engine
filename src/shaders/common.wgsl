@@ -17,7 +17,28 @@ struct SceneUniform {
     light_count: vec4<f32>,  // x = active point lights, y = 1 with a clear sea at y = 0, z = view (0 eye, 1 thermal, 2 night vision), w = no wave is higher
     point_lights: array<vec4<f32>, 24>, // per light: [pos.xyz, radius], [rgb, intensity]
     sea: array<vec4<f32>, 15>, // `Sea::pack`: x, z, phase and height of 8 waves, whirlpools (8 to 10), pressures, shape, saturations
+    // Only read with FX. `prev_view_proj` belongs to the last frame.
+    prev_view_proj: mat4x4<f32>,
+    far_light_view_proj: mat4x4<f32>,
+    // [0] x = texels of the shadow map, y = those of the far one (0 = none), z = filter, w = meters of full detail
+    // [1] x = ambient occlusion, y = contact shadows, z = steps of the reflections, w = 1 with the image of the sky
+    // [2] x = haze near the ground, y = cloud shadows, z = 1 with relief, w = wetness
+    // [3] xy = pixels drawn, zw = depth buffer to meters: w / (depth - z)
+    // [4] xy = 1 / size of the images, z = frame, w = anisotropy
+    // [5] x = mip bias, y = 1 with detail on the surfaces, z = 1 with the depth of the scene, w = 1 with the last frame
+    // [6] x = physical sky & aerial perspective, y = hex-tiling & terrain blend, z = close-range WGSL Shader Twins, w = wet ripples & unit sheen
+    // [7] rgb = Jerlov deep-water scatter tint, w = zoom factor (ADS/scope brings detail closer)
+    // [8] x = gi_mode (0 off, 1 SSILVB AO, 2 SSILVB GI half, 3 SSILVB GI high), y = skylighting, z = capsule_shadows, w = cloud_mode (0..3)
+    // [9] x = active capsule shadow count, y = mips over those of a texture of 512 (also without FX), zw = reserved
+    fx: array<vec4<f32>, 10>,
+    // Analytical soft grounding shadow capsules: [center.xyz, radius]
+    capsules: array<vec4<f32>, 16>,
 };
+
+// The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the
+// plain modes do not pay for them.
+override FX: bool = false;
+override FAR: bool = false;
 
 @group(0) @binding(0)
 var<uniform> scene: SceneUniform;
@@ -31,6 +52,47 @@ var mat_albedo_rough: texture_2d_array<f32>;
 var mat_normal_height: texture_2d_array<f32>;
 @group(0) @binding(5)
 var mat_sampler: sampler;
+// Ambient occlusion and contact shadows of this frame, at half size.
+@group(0) @binding(6)
+var screen_light: texture_2d<f32>;
+// Meters along the view, at half size.
+@group(0) @binding(7)
+var screen_depth: texture_2d<f32>;
+@group(0) @binding(8)
+var last_frame: texture_2d<f32>;
+// Sky around the scene as an octahedron, rougher in each mip.
+@group(0) @binding(9)
+var sky_image: texture_2d<f32>;
+@group(0) @binding(10)
+var clamp_sampler: sampler;
+@group(0) @binding(11)
+var far_shadow_map: texture_depth_2d;
+// `shadow_map` without the comparison.
+@group(0) @binding(12)
+var shadow_depth: texture_2d<f32>;
+// Half-res SSILVB 1-bounce screen-space global illumination (SVGF-filtered linear HDR).
+@group(0) @binding(13)
+var screen_gi: texture_2d<f32>;
+
+struct LocalLights {
+    counts: vec4<u32>, // x = point_count, y = area_count, z = spot_count, w = srs_budget
+    params: vec4<f32>, // x = froxel_near, y = froxel_far, z = fog_density, w = froxel_active
+    tiles: vec4<u32>,  // x = tile_cols, y = tile_rows, z = froxel_w, w = froxel_h
+    grid: vec4<u32>,   // x = froxel_d, y = has_tiles, z = has_area, w = has_spot
+    extra: vec4<u32>,  // x = env_probe_count, y = smoke_shadow_count, z = feature_flags, w = bits of the snow cover
+};
+
+@group(0) @binding(14)
+var<uniform> local_lights: LocalLights;
+@group(0) @binding(15)
+var tile_lights: texture_2d_array<u32>;
+@group(0) @binding(16)
+var ltc_lut: texture_2d_array<f32>;
+@group(0) @binding(17)
+var froxel_vol: texture_3d<f32>;
+// Packed L1-cached local light payloads: row 0 = 128 point lights, row 1 = 24 LTC area + 16 spotlights.
+@group(0) @binding(18)
+var light_data: texture_2d<f32>;
 
 const PI: f32 = 3.14159265359;
 // Must match SHADOW_MAP_SIZE in renderer.rs.
@@ -55,6 +117,8 @@ const MAT_ROCK: u32 = 12u;
 const MAT_CAMO: u32 = 13u;
 const MAT_CHITIN: u32 = 14u;
 const MAT_TWILL: u32 = 15u;
+const MAT_MOLDED: u32 = 16u;
+const MAT_ANODIZED: u32 = 17u;
 // Waves of the water shader.
 const MAT_RIPPLE: u32 = 18u;
 // Self-lit: no texture layer, drawn through the emissive path.
@@ -62,6 +126,19 @@ const MAT_GLOW: u32 = 19u;
 const MAT_WATER: u32 = 20u;
 const MAT_SEABED: u32 = 21u;
 const MAT_LAST: f32 = 21.0;
+// Window with a room behind it. Never stored in a vertex: `vs_static.wgsl` sets it (`Vertex::room_part`).
+const MAT_ROOM: u32 = 22u;
+// Opt-in textureless vitreous glaze, dielectric exterior.
+const MAT_GLAZED_CERAMIC: u32 = 23u;
+// Pane to look through, blended in the pass of the water.
+const MAT_GLASS: u32 = 24u;
+// `MAT_PLAIN` unless the advanced renderer draws them (`cold_on` in fs_photoreal.wgsl).
+const MAT_SNOW: u32 = 25u;
+const MAT_ICE: u32 = 26u;
+// Ground that mixes materials: must match MAT_GROUND and GROUND_MATERIALS in types.rs. The ids from
+// here on are pairs of them, and all become this one after the vertex stage.
+const MAT_GROUND: u32 = 32u;
+const GROUND_SLOTS: u32 = 5u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -88,10 +165,18 @@ struct VertexOutput {
     @location(4) obj_n: vec4<f32>,
     @location(5) @interpolate(flat) mat_params: vec4<f32>,
     @location(6) @interpolate(flat) mat_id: u32,
+    // `MAT_GROUND`: how much there is of each material after the first one.
+    @location(7) ground: vec4<f32>,
 };
 
 fn unpack_mat(a: f32) -> u32 {
-    return u32(clamp(round(a * 255.0), 0.0, MAT_LAST));
+    let id = round(a * 255.0);
+    if (id == f32(MAT_GLAZED_CERAMIC)) { return MAT_GLAZED_CERAMIC; }
+    if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
+    if (id == f32(MAT_SNOW)) { return MAT_SNOW; }
+    if (id == f32(MAT_ICE)) { return MAT_ICE; }
+    if (id >= f32(MAT_GROUND) && id < f32(MAT_GROUND + GROUND_SLOTS * GROUND_SLOTS)) { return MAT_GROUND; }
+    return u32(clamp(id, 0.0, MAT_LAST));
 }
 
 // x = tiles per meter, y = POM depth (0 = no parallax), z = metallic, w = dielectric F0.
@@ -101,7 +186,7 @@ fn material_params(id: u32) -> vec4<f32> {
         case 1u: { return vec4<f32>(0.70, 0.030, 0.0, 0.04); }
         case 2u: { return vec4<f32>(0.85, 0.030, 0.0, 0.04); }
         case 3u: { return vec4<f32>(4.50, 0.0, 0.0, 0.03); }
-        case 4u: { return vec4<f32>(4.00, 0.0, 0.0, 0.045); }
+        case 4u, MAT_SNOW, MAT_ICE: { return vec4<f32>(4.00, 0.0, 0.0, 0.045); }
         case 5u: { return vec4<f32>(0.55, 0.0, 0.10, 0.05); }
         case 6u: { return vec4<f32>(0.45, 0.022, 0.0, 0.04); }
         case 7u: { return vec4<f32>(2.60, 0.0, 0.0, 0.04); }
@@ -114,8 +199,79 @@ fn material_params(id: u32) -> vec4<f32> {
         case 15u: { return vec4<f32>(7.00, 0.0, 0.0, 0.03); }
         case 16u: { return vec4<f32>(8.00, 0.0, 0.0, 0.04); }
         case 17u: { return vec4<f32>(8.00, 0.0, 0.30, 0.05); }
+        // n=1.50 gives dielectric F0=((n-1)/(n+1))^2=0.04.
+        case MAT_GLAZED_CERAMIC: { return vec4<f32>(1.0, 0.0, 0.0, 0.04); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
+}
+
+// Layer of the plain look of a material.
+fn plain_layer(id: u32) -> u32 {
+    return select(id, MAT_PLAIN, id == MAT_SNOW || id == MAT_ICE);
+}
+
+fn ground_slot(k: u32) -> vec4<f32> {
+    return vec4<f32>(f32(k == 1u), f32(k == 2u), f32(k == 3u), f32(k == 4u));
+}
+
+fn ground_material(k: i32) -> u32 {
+    switch k {
+        case 1: { return MAT_CONCRETE; }
+        case 2: { return MAT_ROCK; }
+        case 3: { return MAT_PLAIN; }
+        case 4: { return MAT_RESIN; }
+        default: { return MAT_TERRAIN; }
+    }
+}
+
+struct GroundMix {
+    main: u32,
+    other: u32,
+    // How much there is of `other`: up to a half.
+    share: f32,
+};
+
+// The two materials that a pixel of the ground shows. The border wanders instead of following the
+// triangles, and nothing changes where there is a single material.
+fn ground_mix(w: vec4<f32>, p: vec2<f32>) -> GroundMix {
+    let first = 1.0 - w.x - w.y - w.z - w.w;
+    if (max(max(max(w.x, w.y), max(w.z, w.w)), first) > 0.996) {
+        var only = 0;
+        if (w.x > 0.5) { only = 1; } else if (w.y > 0.5) { only = 2; } else if (w.z > 0.5) { only = 3; } else if (w.w > 0.5) { only = 4; }
+        return GroundMix(ground_material(only), MAT_TERRAIN, 0.0);
+    }
+    var a = 0;
+    var b = 0;
+    var wa = first;
+    var wb = -1.0;
+    for (var k = 1; k < 5; k = k + 1) {
+        let v = w[k - 1];
+        if (v > wa) {
+            b = a;
+            wb = wa;
+            a = k;
+            wa = v;
+        } else if (v > wb) {
+            b = k;
+            wb = v;
+        }
+    }
+    // Always seen from the same one of the two, so that both sides of the border agree.
+    if (a > b) {
+        let k = a;
+        a = b;
+        b = k;
+        let v = wa;
+        wa = wb;
+        wb = v;
+    }
+    let ragged = air_noise(p * 0.9) + 0.5 * air_noise(p * 3.7 + 11.0) - 0.75;
+    let d = wb - wa + ragged * 0.9 * min(4.0 * wa * wb, 1.0);
+    let t = smoothstep(-0.34, 0.34, d);
+    if (t > 0.5) {
+        return GroundMix(ground_material(b), ground_material(a), 1.0 - t);
+    }
+    return GroundMix(ground_material(a), ground_material(b), t);
 }
 
 struct SurfaceUv {
@@ -151,7 +307,7 @@ fn surface_uv(p: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, n: vec3<f32>, scale:
     }
     // Geometric mean of both footprint axes: sharper than max() at grazing angles, no shimmer.
     let area2 = max(dot(s.ddx_uv, s.ddx_uv) * dot(s.ddy_uv, s.ddy_uv), 1e-24);
-    s.lod = clamp(0.25 * log2(area2) + LOG2_TEX_SIZE, 0.0, 9.0);
+    s.lod = clamp(0.25 * log2(area2) + LOG2_TEX_SIZE + scene.fx[9].y, 0.0, 9.0);
     return s;
 }
 
@@ -220,8 +376,13 @@ fn surface_output(world: vec3<f32>, n: vec3<f32>, obj_pos: vec3<f32>, vert: Vert
     out.tint = vec4<f32>(vert.color.rgb * inst_tint, shadow.x);
     out.obj_pos = vec4<f32>(obj_pos, shadow.y);
     out.obj_n = vec4<f32>(vert.normal.xyz, shadow.z);
-    out.mat_params = material_params(mat_id);
+    out.mat_params = material_params(select(mat_id, MAT_TERRAIN, mat_id == MAT_GROUND));
     out.mat_id = mat_id;
+    out.ground = vec4<f32>(0.0);
+    if (mat_id == MAT_GROUND) {
+        let pair = u32(round(vert.color.a * 255.0)) - MAT_GROUND;
+        out.ground = mix(ground_slot(pair / GROUND_SLOTS), ground_slot(pair % GROUND_SLOTS), clamp(-vert.normal.w, 0.0, 1.0));
+    }
     return out;
 }
 
@@ -235,6 +396,348 @@ fn sky_env(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let sky = mix(scene.fog_color.rgb, sky_zenith(), sqrt(up));
     return mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y));
+}
+
+// ---------------------------------------------------------------- advanced renderer
+const SKY_MIPS: f32 = 5.0;
+
+fn octahedron(d: vec3<f32>) -> vec2<f32> {
+    let p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+    let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+    let q = select((1.0 - abs(p.yx)) * s, p, d.y >= 0.0);
+    return q * 0.5 + 0.5;
+}
+
+fn sky_blurred(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
+    return textureSampleLevel(sky_image, clamp_sampler, octahedron(dir), roughness * SKY_MIPS).rgb;
+}
+
+// Spatiotemporal blue-noise approximation (R2 golden-ratio sequence over IGN):
+// suppresses temporal white-noise flicker when accumulated under TAA.
+fn screen_noise(pixel: vec2<f32>) -> f32 {
+    let f = scene.fx[4].z % 64.0;
+    let p = pixel + vec2<f32>(0.754877666 * f * 37.0, 0.569840291 * f * 37.0);
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Translucent smoke shadow attenuation (packed into light_data row 2, texels 32..63).
+// Up to 16 dense smoke/explosion plumes cast soft analytical shadows onto terrain and units.
+fn eval_smoke_shadows(p: vec3<f32>, sun_dir: vec3<f32>) -> f32 {
+    let count = min(local_lights.extra.y, 16u);
+    if (count == 0u || sun_dir.y <= 0.04) {
+        return 1.0;
+    }
+    var trans = 1.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let bx = i32(32u + i * 2u);
+        let sp = textureLoad(light_data, vec2<i32>(bx, 2), 0);
+        let r = sp.w;
+        let to_s = sp.xyz - p;
+        let proj = dot(to_s, sun_dir);
+        if (proj <= -r) {
+            continue;
+        }
+        let perp = to_s - sun_dir * max(proj, 0.0);
+        let d2 = dot(perp, perp);
+        let r2 = r * r;
+        if (d2 >= r2) {
+            continue;
+        }
+        let info = textureLoad(light_data, vec2<i32>(bx + 1, 2), 0);
+        let k = 1.0 - d2 / r2;
+        trans *= 1.0 - clamp(k * k * info.w, 0.0, 0.62);
+    }
+    return clamp(trans, 0.34, 1.0);
+}
+
+// Local staggered environment probe radiance (packed into light_data row 2, texels 0..31).
+// Returns (rgb = blended local reflection/ambient, a = blend weight).
+fn eval_local_probes(p: vec3<f32>, dir: vec3<f32>, roughness: f32) -> vec4<f32> {
+    let count = min(local_lights.extra.x, 8u);
+    if (count == 0u) {
+        return vec4<f32>(0.0);
+    }
+    var acc_col = vec3<f32>(0.0);
+    var acc_w = 0.0;
+    var acc_indoor = 0.0;
+    let d_xz = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
+    let lobe_pow = mix(3.2, 1.1, roughness);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let bx = i32(i * 4u);
+        let t0 = textureLoad(light_data, vec2<i32>(bx, 2), 0);
+        let dist = length(p - t0.xyz);
+        if (dist >= t0.w) {
+            continue;
+        }
+        let w = smoothstep(t0.w, t0.w * 0.22, dist);
+        let t1 = textureLoad(light_data, vec2<i32>(bx + 1, 2), 0);
+        let t2 = textureLoad(light_data, vec2<i32>(bx + 2, 2), 0);
+        let t3 = textureLoad(light_data, vec2<i32>(bx + 3, 2), 0);
+        let hemi = mix(t2.rgb, t1.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+        let accent_dot = max(dot(d_xz, vec2<f32>(t2.w, t3.w)), 0.0);
+        let horiz = 1.0 - abs(dir.y) * 0.65;
+        let col = hemi + t3.rgb * (pow(accent_dot, lobe_pow) * horiz);
+        acc_col += col * w;
+        acc_indoor += t1.w * w;
+        acc_w += w;
+    }
+    if (acc_w <= 1e-4) {
+        return vec4<f32>(0.0);
+    }
+    let indoor = acc_indoor / acc_w;
+    let blend = clamp(acc_w * mix(0.55, 0.92, indoor), 0.0, 0.95);
+    return vec4<f32>(acc_col / acc_w, blend);
+}
+
+// What the last frame shows in the direction `r` from `p`, and how much to trust it.
+// Supports Rough SSR mip-chain sampling + virtual reflection motion vectors when `rough_ssr` is active.
+fn screen_reflection(p: vec3<f32>, r_in: vec3<f32>, roughness: f32, pixel: vec2<f32>) -> vec4<f32> {
+    let steps = i32(scene.fx[1].z);
+    let rough_on = (local_lights.extra.z & 1u) != 0u;
+    var r = r_in;
+    if (rough_on && roughness > 0.06) {
+        // Subtle STBN-jittered cone perturbation for satin/rough reflections without temporal fizz.
+        let n0 = screen_noise(pixel) - 0.5;
+        let n1 = screen_noise(pixel + vec2<f32>(19.3, 41.7)) - 0.5;
+        let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(r.y) > 0.9);
+        let t_ax = normalize(cross(up, r));
+        let b_ax = cross(r, t_ax);
+        let spread = roughness * roughness * 0.24;
+        r = normalize(r + (t_ax * n0 + b_ax * n1) * spread);
+    }
+    let start = (scene.view_proj * vec4<f32>(p, 1.0)).w;
+    let half_size = scene.fx[3].xy * 0.5;
+    // Each step is a fixed part longer than the one before, up to some 80 m.
+    let grow = pow(80.0 / (0.02 * start + 0.06), 1.0 / f32(steps));
+    var t = (0.02 * start + 0.06) * mix(1.0, grow, screen_noise(pixel));
+    var last = 0.0;
+    for (var i = 0; i < steps; i = i + 1) {
+        let clip = scene.view_proj * vec4<f32>(p + r * t, 1.0);
+        let ndc = clip.xy / clip.w;
+        if (clip.w < 0.1 || abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) {
+            break;
+        }
+        let at = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * half_size;
+        let behind = clip.w - textureLoad(screen_depth, vec2<i32>(at), 0).r;
+        if (behind > 0.0 && behind < (t - last) * 1.5 + 0.02 * clip.w) {
+            var a = last;
+            var b = t;
+            for (var k = 0; k < 4; k = k + 1) {
+                let m = (a + b) * 0.5;
+                let c = scene.view_proj * vec4<f32>(p + r * m, 1.0);
+                let q = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * half_size;
+                if (c.w > textureLoad(screen_depth, vec2<i32>(q), 0).r) { b = m; } else { a = m; }
+            }
+            // Virtual reflection motion vector: reproject the reflected virtual hit point via prev_view_proj.
+            let hit_world = p + r * b;
+            let old = scene.prev_view_proj * vec4<f32>(hit_world, 1.0);
+            let uv = vec2<f32>(old.x / old.w * 0.5 + 0.5, 0.5 - old.y / old.w * 0.5);
+            let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+            // The sky is better known by its own image.
+            if (edge <= 0.0 || old.w <= 0.0) {
+                break;
+            }
+            var mip = 0.0;
+            if (rough_on) {
+                mip = clamp(roughness * roughness * 4.2 + log2(1.0 + b * roughness * 0.28), 0.0, 4.0);
+            }
+            return vec4<f32>(min(textureSampleLevel(last_frame, clamp_sampler, uv, mip).rgb, vec3<f32>(12.0)), smoothstep(0.0, 0.12, edge));
+        }
+        last = t;
+        t = t * grow;
+    }
+    return vec4<f32>(0.0);
+}
+
+// Light that a surface at `p` mirrors from the direction `r`.
+fn mirrored(p: vec3<f32>, r: vec3<f32>, roughness: f32, pixel: vec2<f32>) -> vec3<f32> {
+    if (!FX || FAR || scene.fx[1].w == 0.0) {
+        return sky_env(r);
+    }
+    var env_base = sky_blurred(r, roughness);
+    if (local_lights.extra.x > 0u) {
+        let probe = eval_local_probes(p, r, roughness);
+        env_base = mix(env_base, probe.rgb, probe.a);
+    }
+    let rough_on = (local_lights.extra.z & 1u) != 0u;
+    let share = select(
+        (1.0 - smoothstep(0.22, 0.42, roughness)),
+        (1.0 - smoothstep(0.48, 0.78, roughness)),
+        rough_on,
+    ) * scene.fx[5].w;
+    if (scene.fx[1].z == 0.0 || share <= 0.0) {
+        return env_base;
+    }
+    let hit = screen_reflection(p, r, roughness, pixel);
+    return mix(env_base, hit.rgb, hit.a * share);
+}
+
+fn air_hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1130));
+    let d = q + dot(q, q.yx + 33.33);
+    return fract((d.x + d.y) * d.x * 7.13);
+}
+
+fn air_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(air_hash(i), air_hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(air_hash(i + vec2<f32>(0.0, 1.0)), air_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
+// Sunlight left under the clouds that drift by.
+fn cloud_shade(p: vec3<f32>) -> f32 {
+    if (scene.fx[2].y == 0.0) {
+        return 1.0;
+    }
+    let l = scene.sun_dir.xyz;
+    if (FX && scene.fx[6].x > 0.0) {
+        // Synchronized with the sky cloud deck heading and scale.
+        let drift = scene.camera_pos.w * 0.006;
+        let q = (p.xz + l.xz / max(l.y, 0.22) * (180.0 - p.y)) * 0.0052 + vec2<f32>(drift, drift * 0.4) * 1.65;
+        let d = air_noise(q) * 0.55 + air_noise(q * 2.1 + 3.1) * 0.30 + air_noise(q * 4.3 + 7.7) * 0.15;
+        return 1.0 - scene.fx[2].y * smoothstep(0.455, 0.675, d);
+    }
+    let q = (p.xz + l.xz / max(l.y, 0.2) * (60.0 - p.y)) * 0.017 + scene.camera_pos.w * vec2<f32>(0.030, 0.012);
+    let d = air_noise(q) * 0.68 + air_noise(q * 2.7 + 9.0) * 0.32;
+    return 1.0 - scene.fx[2].y * smoothstep(0.46, 0.68, d);
+}
+
+// Air between the camera and `p`: its color, and how much of the surface it hides. `t` is the fog of
+// the map and `fog` its color.
+fn air(p: vec3<f32>, v: vec3<f32>, t: f32, fog: vec3<f32>) -> vec4<f32> {
+    if (!FX || scene.fx[2].x == 0.0) {
+        return vec4<f32>(fog, t);
+    }
+    // Haze that halves every 5 m of height, summed along the ray.
+    let to_p = p - scene.camera_pos.xyz;
+    let dist = length(to_p);
+    let k = 0.14;
+    let rise = to_p.y * k;
+    let along = select((1.0 - exp(-rise)) / rise, 1.0 - 0.5 * rise, abs(rise) < 1e-3);
+    let depth = scene.fx[2].x * exp(-max(scene.camera_pos.y, -4.0) * k) * dist * along;
+    let hide = 1.0 - (1.0 - t) * exp(-min(depth, 1.2));
+    var color = fog;
+    if (scene.fx[1].w > 0.0) {
+        // The horizon of the sky and the fog of the map are the same color.
+        let level = normalize(vec3<f32>(-v.x, max(-v.y, 0.03), -v.z));
+        color = mix(fog, sky_blurred(level, 0.75), 0.35);
+    }
+    if (scene.fx[6].x > 0.0) {
+        // Physical Rayleigh + Mie aerial perspective: distant mountains/skylines pick up
+        // sky-blue Rayleigh in-scattering and warm forward Mie sun scatter.
+        let view_dir = -v;
+        let mu = max(dot(view_dir, scene.sun_dir.xyz), 0.0);
+        let mie = 0.18 / pow(1.28 - 1.12 * mu, 1.5);
+        let rayleigh_tint = mix(color, scene.sky_color.rgb * 1.15, smoothstep(40.0, 420.0, dist) * 0.38);
+        let sun_scatter = scene.sun_color.rgb * (mie * smoothstep(25.0, 260.0, dist) * 0.16 * max(scene.sun_dir.y + 0.15, 0.0));
+        color = rayleigh_tint + sun_scatter;
+    }
+    return vec4<f32>(color, hide);
+}
+
+// ---------------------------------------------------------------- rooms behind windows
+// Interior mapping: the pixel follows the eye through the glass to the wall, floor or ceiling of a
+// box that does not exist. No texture and no geometry. Must match `Vertex::room_part`.
+const ROOM: vec2<f32> = vec2<f32>(4.0, 3.0);
+const ROOM_COLUMNS: f32 = 9.0;
+// Meters from which a window starts to turn into a flat pane, and where it is one.
+const ROOM_FADE: vec2<f32> = vec2<f32>(70.0, 130.0);
+
+// Place in its room of a corner of a window, from the negative part id.
+fn room_corner(code: f32) -> vec2<f32> {
+    let c = code - 1.0;
+    let row = floor(c / ROOM_COLUMNS);
+    return vec2<f32>((c - row * ROOM_COLUMNS) * 0.5, row * 0.25);
+}
+
+fn room_hash(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1130, 0.1377));
+    let r = q + dot(q, q.yzx + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+
+// Color inside the room. `p` is where the eye enters it, `d` the direction (z into the room), and
+// `seed` changes what it looks like. `w` is how much of it is a lamp.
+fn room_color(p: vec2<f32>, d: vec3<f32>, seed: f32) -> vec4<f32> {
+    let h = fract(seed * vec4<f32>(1.0, 7.13, 23.7, 61.3));
+    let depth = 3.0 + 2.5 * h.x;
+    let dir = select(d, vec3<f32>(1e-4), abs(d) < vec3<f32>(1e-4));
+    let far = vec3<f32>(select(0.0, ROOM.x, dir.x > 0.0), select(0.0, ROOM.y, dir.y > 0.0), depth);
+    let t3 = (far - vec3<f32>(p, 0.0)) / dir;
+    let t = min(t3.x, min(t3.y, t3.z));
+    let q = vec3<f32>(p, 0.0) + dir * t;
+    let paint = mix(vec3<f32>(0.52, 0.47, 0.38), vec3<f32>(0.34, 0.42, 0.46), step(0.5, h.y)) * (0.75 + 0.45 * h.z);
+    let wood = mix(vec3<f32>(0.20, 0.125, 0.07), vec3<f32>(0.17, 0.17, 0.18), step(0.55, h.w));
+
+    var col = paint;
+    var lamp = 0.0;
+    if (t == t3.y) {
+        if (dir.y > 0.0) {
+            col = vec3<f32>(0.46, 0.45, 0.43);
+            let l = abs(q.xz - vec2<f32>(ROOM.x * 0.5, depth * 0.5));
+            lamp = step(l.x, 0.55) * step(l.y, 0.16);
+        } else {
+            col = wood;
+            let rug = abs(q.xz - vec2<f32>(ROOM.x * 0.5, depth * 0.55));
+            col = mix(col, paint.zxy * 0.7, step(rug.x, 1.1) * step(rug.y, 0.8) * step(0.4, h.z));
+        }
+    } else if (t == t3.z) {
+        // Door on one side, and a picture or shelves on the other
+        let door_x = 0.5 + 0.5 * h.w;
+        let other = 2.0 + 0.6 * h.x;
+        let door = step(abs(q.x - door_x - 0.1), 0.45) * step(q.y, 2.1);
+        col = mix(col, wood * 0.8, door);
+        if (h.y < 0.45) {
+            let frame = step(abs(q.x - other - 0.4), 0.55) * step(abs(q.y - 1.65), 0.36);
+            col = mix(col, vec3<f32>(h.z, h.x, h.w) * 0.45 + 0.05, frame);
+        } else {
+            let shelf = step(abs(q.x - other - 0.4), 0.8) * step(q.y, 1.95);
+            let book = fract(sin(floor(q.x * 9.0) * 12.9 + floor(q.y * 2.6) * 78.2 + h.x * 40.0) * 437.5);
+            let rows = step(0.16, fract(q.y * 2.6));
+            col = mix(col, mix(wood * 0.6, vec3<f32>(book, 0.35, 1.0 - book) * 0.38 + 0.05, rows), shelf);
+        }
+        // Table or bed in front of it
+        let low = step(abs(q.x - 1.6 - h.z * 1.2), 0.9) * step(q.y, 0.5 + 0.35 * h.w);
+        col = mix(col, paint.yzx * 0.42, low);
+    } else {
+        col = col * 0.82;
+    }
+    // Skirting board, and the corners in the shade
+    let side = min(q.x, ROOM.x - q.x);
+    let up = min(q.y, ROOM.y - q.y);
+    let back = depth - q.z;
+    let near = side + up + back - max(side, max(up, back));
+    col = col * (0.55 + 0.45 * smoothstep(0.0, 0.9, near));
+    return vec4<f32>(col, lamp);
+}
+
+struct RoomLight {
+    // Light that comes from the room, and how much of the flat pane shows instead.
+    color: vec3<f32>,
+    flat_pane: f32,
+    // Share of the reflection of the sky.
+    mirror: f32,
+};
+
+// `tint` is the color of the pane: that of the lamp with the light on. `mat_params` = seed, light on.
+fn room_light(in: VertexOutput, n: vec3<f32>, v: vec3<f32>, dist: f32) -> RoomLight {
+    let u = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1e-6, 0.0, 0.0));
+    let facing = max(dot(n, v), 0.0);
+    let d = vec3<f32>(-dot(v, u), -v.y, facing);
+    let seed = room_hash(vec3<f32>(in.mat_params.x, in.tint.r * 911.0 + in.tint.g * 373.0, in.tint.b * 677.0 + dot(n.xz, vec2<f32>(3.0, 7.0))));
+    let room = room_color(in.obj_pos.xy, d, seed);
+    let daylight = scene.sky_color.rgb * scene.sun_dir.w + scene.sun_color.rgb * (0.10 * max(scene.sun_dir.y, 0.0));
+    let on = in.mat_params.y;
+    // With the light on, the walls take the color of the pane; without it, what comes in from the street.
+    let lit = in.tint.rgb / max(max(in.tint.r, max(in.tint.g, in.tint.b)), 1e-3);
+    var out: RoomLight;
+    out.color = room.rgb * mix(daylight * 0.17, lit * 1.15 + daylight * 0.15, on) + lit * (room.w * on * 1.6);
+    out.flat_pane = smoothstep(ROOM_FADE.x, ROOM_FADE.y, dist);
+    let f = 1.0 - facing;
+    let f2 = f * f;
+    out.mirror = 0.09 + 0.75 * f2 * f2;
+    return out;
 }
 
 // ---------------------------------------------------------------- water
@@ -319,6 +822,13 @@ fn waves(p: vec2<f32>) -> vec3<f32> {
 // Light scattered back by deep clear water.
 const SCATTER: vec3<f32> = vec3<f32>(0.010, 0.115, 0.170);
 
+fn sea_scatter_color() -> vec3<f32> {
+    if (FX) {
+        return scene.fx[7].rgb;
+    }
+    return SCATTER;
+}
+
 // Shadows on the water fade out at the edge of the shadow map instead of ending in a straight line.
 fn water_shadow(shadow: f32, coord: vec2<f32>) -> f32 {
     let e = abs(coord - 0.5) * 2.0;
@@ -356,6 +866,19 @@ fn caustics(p: vec2<f32>, t: f32) -> f32 {
     let b = sin(q.x * 1.3 - q.y * 1.6 + 1.3 * sin(q.x * 1.7 + t * 0.9)) + sin(q.x * 1.8 + q.y * 1.1 - t * 0.6);
     let k = clamp(1.0 - 0.75 * min(abs(a), abs(b)), 0.0, 1.0);
     return k * k * k * k;
+}
+
+// Chromatic RGB dispersed underwater caustics projected along the refracted solar ray (Snell RGB dispersion).
+fn caustics_rgb(p: vec2<f32>, depth: f32, t: f32) -> vec3<f32> {
+    let l = scene.sun_dir.xyz;
+    let sun_shift = l.xz / max(l.y, 0.25);
+    let base = p + sun_shift * (depth * 0.55);
+    let disp = clamp(depth * 0.045, 0.015, 0.22);
+    let dir = normalize(sun_shift + vec2<f32>(0.37, 0.23));
+    let r = caustics(base - dir * disp, t);
+    let g = caustics(base, t);
+    let b = caustics(base + dir * disp, t);
+    return vec3<f32>(r, g, b);
 }
 
 // ---- Agustin Diaz-Cano's optics (`Optics::Golden` and `Optics::Sapito` in sea.rs), from the
@@ -416,7 +939,7 @@ fn golden_ring(p: vec2<f32>, w: vec4<f32>) -> f32 {
     return exp(-k * k) * w.w * 0.0625 * 1.35;
 }
 
-fn golden_surface(p: vec3<f32>, shadow: f32) -> vec4<f32> {
+fn golden_surface(p: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
@@ -448,7 +971,7 @@ fn golden_surface(p: vec3<f32>, shadow: f32) -> vec4<f32> {
 
     let ndh = max(dot(n, normalize(scene.sun_dir.xyz + v)), 0.0);
     let glint = (pow(ndh, 220.0) * 4.2 + pow(ndh, 30.0) * 0.45) * shadow;
-    var col = sky_env(r) * fres + scene.sun_color.rgb * glint;
+    var col = mirrored(p, r, 0.05, pixel) * fres + scene.sun_color.rgb * glint;
     var a = max(fres, clamp(glint, 0.0, 1.0));
 
     var crest = wave.x * 0.9;
@@ -480,9 +1003,13 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
     // Down for the light, up along the refracted ray for the eye.
     let path = depth * (1.0 + inverseSqrt(1.0 - 0.565 * (1.0 - vy * vy)));
     let clear = exp(-path * vec3<f32>(0.290, 0.066, 0.050));
-    let web = caustics(p.xz, t) * (1.0 - exp(-depth * 1.6)) * exp(-depth * 0.16) * shadow;
-    var col = lit * clear * (0.86 + 1.25 * web * max(scene.sun_dir.y, 0.0));
-    col = col + SCATTER * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
+    let env_atten = (1.0 - exp(-depth * 1.6)) * exp(-depth * 0.16) * shadow;
+    var caustic_col = vec3<f32>(caustics(p.xz, t)) * env_atten;
+    if (FX && (local_lights.extra.z & 4u) != 0u) {
+        caustic_col = caustics_rgb(p.xz, depth, t) * (env_atten * 1.35);
+    }
+    var col = lit * clear * (vec3<f32>(0.86) + caustic_col * (1.25 * max(scene.sun_dir.y, 0.0)));
+    col = col + sea_scatter_color() * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
     // Foam where the waves run up a beach or lap a hull.
     let run = 0.34 + 0.16 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.10 * sin(p.x * 1.3 + p.z * 1.7 + t * 1.3);
     if (depth < run) {
@@ -499,13 +1026,13 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
 // Bottom of the open sea, fog included: the mesh is a coarse plane.
 fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
     let dist = length(scene.camera_pos.xyz - p);
-    var col = SCATTER * water_light(1.0);
+    var col = sea_scatter_color() * water_light(1.0);
     if (golden_optics()) {
         col = light_brake(vec3<f32>(0.0), p, -p.y, 1.0);
     }
     if (dist < 320.0) {
         let q = p.xz + refraction(p);
-        let lod = clamp(log2(dist * 0.045), 0.0, 9.0);
+        let lod = clamp(log2(dist * 0.045) + scene.fx[9].y, 0.0, 9.0);
         let grain = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.09, i32(MAT_TERRAIN), lod).g * 2.0;
         let patches = textureSampleLevel(mat_albedo_rough, mat_sampler, q * 0.011, i32(MAT_ROCK), max(lod - 3.0, 4.5)).g * 2.0;
         let sand = mix(vec3<f32>(0.10, 0.13, 0.09), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.55, 1.05, patches)) * grain;
@@ -515,10 +1042,34 @@ fn seabed_color(p: vec3<f32>, shadow: f32) -> vec3<f32> {
     return mix(col, scene.fog_color.rgb, fog_factor(dist));
 }
 
+// Pane of glass: premultiplied color and coverage. It covers little seen from the front and mirrors the
+// sky at grazing angles; `body` is the color of the glass.
+fn glass_surface(p: vec3<f32>, side: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
+    let to_cam = scene.camera_pos.xyz - p;
+    let dist = length(to_cam);
+    let v = to_cam / max(dist, 1e-4);
+    let n = side * select(-1.0, 1.0, dot(side, v) >= 0.0);
+    let f = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+    let f2 = f * f;
+    // Two surfaces: twice the reflection of one.
+    let fres = 0.08 + 0.82 * f2 * f2 * f;
+    let r = reflect(-v, n);
+    let light = water_light(0.35 + 0.65 * shadow);
+    let dust = 0.10;
+    var col = mirrored(p, r, 0.02, pixel) * fres + body * light * dust;
+    var a = clamp(fres + dust + (1.0 - fres) * 0.10, 0.0, 1.0);
+    let s = max(dot(r, scene.sun_dir.xyz), 0.0);
+    let glint = (pow(s, 1400.0) * 5.0 + pow(s, 90.0) * 0.10) * shadow;
+    col = col + scene.sun_color.rgb * glint;
+    a = max(a, clamp(glint, 0.0, 1.0));
+    let fog = fog_factor(dist);
+    return vec4<f32>(mix(col, scene.fog_color.rgb * a, fog), a);
+}
+
 // Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
-fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
+fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     if (golden_optics()) {
-        return golden_surface(p, shadow);
+        return golden_surface(p, shadow, pixel);
     }
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
@@ -552,10 +1103,17 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32) -> vec4<f32> {
     let light = water_light(shadow);
 
     var a = mix(1.0, fres, clear);
-    var col = mix(body * light, sky_env(r), fres);
-    // Light through the crests that lean toward the viewer.
+    let mirror_sky = mirrored(p, r, 0.05, pixel);
+    var col = mix(body * light, mirror_sky, fres);
+    // Light through the crests that lean toward the viewer (wave-crest subsurface scattering).
     let crest = max(r1.a * 0.65 + r2.a * 0.35 - 0.55, 0.0);
-    col = mix(col, sky_env(r) * fres + vec3<f32>(0.004, 0.060, 0.055) * light * crest, clear);
+    var crest_sss = vec3<f32>(0.004, 0.060, 0.055) * light * crest;
+    if (FX) {
+        let back_sun = pow(max(dot(-v, l), 0.0), 3.0);
+        let thin_glow = sea_scatter_color() * vec3<f32>(0.6, 2.2, 1.9);
+        crest_sss = crest_sss + thin_glow * scene.sun_color.rgb * (crest * (0.35 + 1.45 * back_sun) * shadow);
+    }
+    col = mix(col, mirror_sky * fres + crest_sss, clear);
     // The shadow of a ship darkens the water, not only what is under it.
     let dim = (1.0 - shadow) * 0.30 * clear;
     a = a + (1.0 - a) * dim;
@@ -631,6 +1189,142 @@ fn eval_point_lights(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return acc;
 }
 
+// Physical GGX point light contribution for the advanced renderer, energy-matched to classic
+// `point_light` so indoor ceiling lamps, sirens, fires, and squad flashlights keep full brightness.
+fn point_light_pbr(
+    pr: vec4<f32>,
+    ci: vec4<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let to_l = pr.xyz - p;
+    let d2 = dot(to_l, to_l);
+    let r2 = pr.w * pr.w;
+    if (d2 >= r2 || r2 <= 1e-6) {
+        return vec3<f32>(0.0);
+    }
+    let inv_d = inverseSqrt(max(d2, 1e-6));
+    let l = to_l * inv_d;
+    let n_dot_l = max(dot(n, l), 0.0);
+    let q = d2 / r2;
+    let win = 1.0 - q;
+    let atten = ci.w * 2.4 * win * win / (1.0 + 10.0 * q);
+    let wrap = clamp((dot(n, l) + 0.25) / 1.25, 0.0, 1.0);
+    var res = albedo * (ao * wrap) + f0 * (0.35 * wrap * ao);
+    if (n_dot_l > 0.001) {
+        let h = normalize(v + l);
+        let n_dot_h = max(dot(n, h), 0.0);
+        let h_dot_v = max(dot(h, v), 0.0);
+        let a = roughness * roughness;
+        let a2 = a * a;
+        let dn = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+        let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+        let smith = (n_dot_v * (1.0 - k) + k) * (n_dot_l * (1.0 - k) + k);
+        let m = clamp(1.0 - h_dot_v, 0.0, 1.0);
+        let m2 = m * m;
+        let fres = f0 + (vec3<f32>(1.0) - f0) * (m2 * m2 * m);
+        let spec = fres * (a2 / max(4.0 * PI * dn * dn * smith, 1e-5));
+        res = res + spec * (n_dot_l * 0.65);
+    }
+    return ci.rgb * res * atten;
+}
+
+fn eval_point_lights_pbr(
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let count = scene.light_count.x;
+    var acc = vec3<f32>(0.0);
+    if (count > 0.0) {
+        acc += point_light_pbr(scene.point_lights[0], scene.point_lights[1], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[2], scene.point_lights[3], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[4], scene.point_lights[5], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[6], scene.point_lights[7], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    if (count > 4.0) {
+        acc += point_light_pbr(scene.point_lights[8], scene.point_lights[9], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[10], scene.point_lights[11], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[12], scene.point_lights[13], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[14], scene.point_lights[15], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    if (count > 8.0) {
+        acc += point_light_pbr(scene.point_lights[16], scene.point_lights[17], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[18], scene.point_lights[19], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[20], scene.point_lights[21], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+        acc += point_light_pbr(scene.point_lights[22], scene.point_lights[23], p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    return acc;
+}
+
+// Analytical soft grounding shadow occlusion from nearby unit & vehicle capsules.
+fn capsule_occlude(cap: vec4<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let r = cap.w;
+    if (r <= 0.01) {
+        return 1.0;
+    }
+    let to_c = cap.xyz - p;
+    let d2 = dot(to_c, to_c);
+    let max_r = r * 4.5;
+    if (d2 >= max_r * max_r || d2 < 1e-4) {
+        return 1.0;
+    }
+    let inv_d = inverseSqrt(d2);
+    let dir = to_c * inv_d;
+    let facing = max(dot(n, dir), 0.0);
+    if (facing <= 0.01) {
+        return 1.0;
+    }
+    let sin_a = clamp(r * inv_d, 0.0, 0.99);
+    // Soft solid-angle ambient occlusion under feet, bodies, and vehicle undersides.
+    let occ = sin_a * sin_a * facing * smoothstep(max_r, r * 0.8, d2 * inv_d);
+    return clamp(1.0 - occ * 0.85, 0.25, 1.0);
+}
+
+fn eval_capsule_shadows(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let count = scene.fx[9].x;
+    if (count <= 0.0) {
+        return 1.0;
+    }
+    var vis = 1.0;
+    if (count > 0.0) {
+        vis *= capsule_occlude(scene.capsules[0], p, n);
+        vis *= capsule_occlude(scene.capsules[1], p, n);
+        vis *= capsule_occlude(scene.capsules[2], p, n);
+        vis *= capsule_occlude(scene.capsules[3], p, n);
+    }
+    if (count > 4.0) {
+        vis *= capsule_occlude(scene.capsules[4], p, n);
+        vis *= capsule_occlude(scene.capsules[5], p, n);
+        vis *= capsule_occlude(scene.capsules[6], p, n);
+        vis *= capsule_occlude(scene.capsules[7], p, n);
+    }
+    if (count > 8.0) {
+        vis *= capsule_occlude(scene.capsules[8], p, n);
+        vis *= capsule_occlude(scene.capsules[9], p, n);
+        vis *= capsule_occlude(scene.capsules[10], p, n);
+        vis *= capsule_occlude(scene.capsules[11], p, n);
+    }
+    if (count > 12.0) {
+        vis *= capsule_occlude(scene.capsules[12], p, n);
+        vis *= capsule_occlude(scene.capsules[13], p, n);
+        vis *= capsule_occlude(scene.capsules[14], p, n);
+        vis *= capsule_occlude(scene.capsules[15], p, n);
+    }
+    return clamp(vis, 0.22, 1.0);
+}
+
 // Mirror image of one light on moving water, along the reflection `r`. One dot product rules out
 // most lights, since each one shines on few pixels.
 fn light_mirror(pr: vec4<f32>, ci: vec4<f32>, p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
@@ -666,4 +1360,337 @@ fn light_mirrors(p: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
         acc += light_mirror(scene.point_lights[22], scene.point_lights[23], p, r);
     }
     return acc;
+}
+
+// ---------------------------------------------------------------- scalable local lighting (SRS + LTC + Spot + Froxel)
+
+// 16x16 Stochastic Tile-Based Lighting (SRS): exact up to `budget` lights per tile,
+// stratified 4-reservoir weighted importance sampling above `budget` (O(1) BRDFs up to 128 lights).
+fn eval_srs_point_lights(
+    pixel: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let budget = local_lights.counts.w;
+    if (budget == 0u || local_lights.grid.y == 0u) {
+        return eval_point_lights_pbr(p, n, v, albedo, roughness, f0, n_dot_v, ao);
+    }
+    let tile_max = vec2<i32>(i32(max(local_lights.tiles.x, 1u)) - 1, i32(max(local_lights.tiles.y, 1u)) - 1);
+    let tile = clamp(vec2<i32>(pixel) / 16, vec2<i32>(0), tile_max);
+    let mask = textureLoad(tile_lights, tile, 0, 0);
+    let tile_meta = textureLoad(tile_lights, tile, 1, 0);
+    let p_in_tile = tile_meta.z;
+    if (p_in_tile == 0u) {
+        return vec3<f32>(0.0);
+    }
+    var acc = vec3<f32>(0.0);
+    if (p_in_tile <= budget) {
+        for (var w = 0u; w < 4u; w = w + 1u) {
+            var bits = mask[w];
+            let base = w * 32u;
+            while (bits != 0u) {
+                let b = countTrailingZeros(bits);
+                bits &= bits - 1u;
+                let idx = i32((base + b) * 2u);
+                let pr = textureLoad(light_data, vec2<i32>(idx, 0), 0);
+                let ci = textureLoad(light_data, vec2<i32>(idx + 1, 0), 0);
+                acc += point_light_pbr(pr, ci, p, n, v, albedo, roughness, f0, n_dot_v, ao);
+            }
+        }
+        return acc;
+    }
+
+    // Stratified 4-reservoir SRS using scalar registers (zero local arrays -> zero iGPU scratch spills).
+    var r_idx0 = 0u; var r_idx1 = 0u; var r_idx2 = 0u; var r_idx3 = 0u;
+    var r_w0 = 0.0;  var r_w1 = 0.0;  var r_w2 = 0.0;  var r_w3 = 0.0;
+    var r_s0 = 0.0;  var r_s1 = 0.0;  var r_s2 = 0.0;  var r_s3 = 0.0;
+    let base_rng = screen_noise(pixel);
+    var seen = 0u;
+
+    for (var w = 0u; w < 4u; w = w + 1u) {
+        var bits = mask[w];
+        let base = w * 32u;
+        while (bits != 0u) {
+            let b = countTrailingZeros(bits);
+            bits &= bits - 1u;
+            let idx = base + b;
+            let tx = i32(idx * 2u);
+            let pr = textureLoad(light_data, vec2<i32>(tx, 0), 0);
+            let to_l = pr.xyz - p;
+            let d2 = dot(to_l, to_l);
+            let r2 = pr.w * pr.w;
+            if (d2 >= r2 || r2 <= 1e-6) {
+                continue;
+            }
+            let ci = textureLoad(light_data, vec2<i32>(tx + 1, 0), 0);
+            let q = d2 / r2;
+            let win = 1.0 - q;
+            let luma_c = dot(ci.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let weight = max(ci.w * luma_c * win * win / (1.0 + 10.0 * q), 0.0);
+            if (weight > 1e-5) {
+                let slot = seen & 3u;
+                seen = seen + 1u;
+                let rng = fract(base_rng + f32(idx) * 0.6180339887 + f32(slot) * 0.25);
+                switch slot {
+                    case 0u: {
+                        r_s0 += weight;
+                        if (rng * r_s0 < weight) { r_idx0 = idx; r_w0 = weight; }
+                    }
+                    case 1u: {
+                        r_s1 += weight;
+                        if (rng * r_s1 < weight) { r_idx1 = idx; r_w1 = weight; }
+                    }
+                    case 2u: {
+                        r_s2 += weight;
+                        if (rng * r_s2 < weight) { r_idx2 = idx; r_w2 = weight; }
+                    }
+                    default: {
+                        r_s3 += weight;
+                        if (rng * r_s3 < weight) { r_idx3 = idx; r_w3 = weight; }
+                    }
+                }
+            }
+        }
+    }
+    if (r_w0 > 0.0) {
+        let tx = i32(r_idx0 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s0 / r_w0, 16.0);
+    }
+    if (r_w1 > 0.0) {
+        let tx = i32(r_idx1 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s1 / r_w1, 16.0);
+    }
+    if (r_w2 > 0.0) {
+        let tx = i32(r_idx2 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s2 / r_w2, 16.0);
+    }
+    if (r_w3 > 0.0) {
+        let tx = i32(r_idx3 * 2u);
+        acc += point_light_pbr(textureLoad(light_data, vec2<i32>(tx, 0), 0), textureLoad(light_data, vec2<i32>(tx + 1, 0), 0), p, n, v, albedo, roughness, f0, n_dot_v, ao) * min(r_s3 / r_w3, 16.0);
+    }
+    return acc;
+}
+
+// Heitz et al. 2016 rational edge integral for Linearly Transformed Cosines (LTC).
+fn ltc_edge_vec(v1: vec3<f32>, v2: vec3<f32>) -> vec3<f32> {
+    let x = dot(v1, v2);
+    let y = abs(x);
+    let a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    let b = 3.4175940 + (4.1616724 + y) * y;
+    let v = a / b;
+    let theta_sintheta = select(0.5 * inverseSqrt(max(1.0 - x * x, 1e-7)) - v, v, x > 0.0);
+    return cross(v1, v2) * theta_sintheta;
+}
+
+// Branchless C1-continuous horizon-clamped sphere-proxy LTC form factor (Heitz/Hill 2016).
+// Zero local arrays and zero polygon-clipping branches -> optimal SIMD occupancy on iGPUs.
+fn ltc_eval_quad(l0: vec3<f32>, l1: vec3<f32>, l2: vec3<f32>, l3: vec3<f32>, minv: mat3x3<f32>, wind: f32) -> f32 {
+    let p0 = normalize(minv * l0);
+    let p1 = normalize(minv * l1);
+    let p2 = normalize(minv * l2);
+    let p3 = normalize(minv * l3);
+    let vsum = (ltc_edge_vec(p0, p1) + ltc_edge_vec(p1, p2) + ltc_edge_vec(p2, p3) + ltc_edge_vec(p3, p0)) * wind;
+    let l_len = length(vsum);
+    if (l_len <= 1e-6) {
+        return 0.0;
+    }
+    let z = vsum.z / l_len;
+    let s = sqrt(min(l_len, 1.0));
+    let hz = select((z + s) * (z + s) / max(4.0 * s, 1e-4), max(z, 0.0), abs(z) >= s);
+    return l_len * select(0.0, hz, z > -s);
+}
+
+// Physically based LTC rectangular/tube area lights (neon billboards, window strips, ceiling tubes).
+fn eval_ltc_area_lights(
+    pixel: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let count = local_lights.counts.y;
+    if (count == 0u || local_lights.grid.z == 0u) {
+        return vec3<f32>(0.0);
+    }
+    var mask: u32;
+    if (local_lights.grid.y > 0u) {
+        let tile_max = vec2<i32>(i32(max(local_lights.tiles.x, 1u)) - 1, i32(max(local_lights.tiles.y, 1u)) - 1);
+        let tile = clamp(vec2<i32>(pixel) / 16, vec2<i32>(0), tile_max);
+        mask = textureLoad(tile_lights, tile, 1, 0).x;
+    } else {
+        mask = select((1u << count) - 1u, 0x00ffffffu, count >= 24u);
+    }
+    if (mask == 0u) {
+        return vec3<f32>(0.0);
+    }
+
+    let v_proj = v - n * dot(v, n);
+    let vp_len2 = dot(v_proj, v_proj);
+    let fallback_t = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(n.x) > 0.9);
+    let t1 = select(normalize(cross(fallback_t, n)), v_proj * inverseSqrt(max(vp_len2, 1e-8)), vp_len2 > 1e-6);
+    let t2 = cross(n, t1);
+    let to_tan = mat3x3<f32>(
+        vec3<f32>(t1.x, t2.x, n.x),
+        vec3<f32>(t1.y, t2.y, n.y),
+        vec3<f32>(t1.z, t2.z, n.z),
+    );
+
+    let lut_u = sqrt(clamp(1.0 - n_dot_v, 0.0, 1.0)) * (63.0 / 64.0) + (0.5 / 64.0);
+    let lut_v = clamp(roughness, 0.04, 1.0) * (63.0 / 64.0) + (0.5 / 64.0);
+    let m_tex = textureSampleLevel(ltc_lut, clamp_sampler, vec2<f32>(lut_u, lut_v), 0, 0.0);
+    let nf_tex = textureSampleLevel(ltc_lut, clamp_sampler, vec2<f32>(lut_u, lut_v), 1, 0.0);
+    let minv = mat3x3<f32>(
+        vec3<f32>(m_tex.x, 0.0, m_tex.z),
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(m_tex.y, 0.0, m_tex.w),
+    );
+    let ident = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let spec_tint = f0 * nf_tex.x + (vec3<f32>(1.0) - f0) * nf_tex.y;
+
+    var acc = vec3<f32>(0.0);
+    var bits = mask;
+    while (bits != 0u) {
+        let idx = countTrailingZeros(bits);
+        bits &= bits - 1u;
+        let bx = i32(idx * 4u);
+        let a0 = textureLoad(light_data, vec2<i32>(bx, 1), 0);
+        let a2 = textureLoad(light_data, vec2<i32>(bx + 2, 1), 0);
+        let center = a0.xyz;
+        let radius = a2.w;
+        let to_c = center - p;
+        let d2 = dot(to_c, to_c);
+        let r2 = radius * radius;
+        if (d2 >= r2 || r2 <= 1e-4) {
+            continue;
+        }
+        let a1 = textureLoad(light_data, vec2<i32>(bx + 1, 1), 0);
+        let a3 = textureLoad(light_data, vec2<i32>(bx + 3, 1), 0);
+        let two_sided = a3.w < 0.0;
+        let intensity = abs(a3.w);
+        let l_norm = cross(a1.xyz, a2.xyz);
+        if (!two_sided && dot(p - center, l_norm) < -0.05) {
+            continue;
+        }
+        let dx = a1.xyz * a0.w;
+        let dy = a2.xyz * a1.w;
+        let l0 = to_tan * (center - dx - dy - p);
+        let l1 = to_tan * (center + dx - dy - p);
+        let l2 = to_tan * (center + dx + dy - p);
+        let l3 = to_tan * (center - dx + dy - p);
+        let l_c = to_tan * to_c;
+        let wind = select(-1.0, 1.0, dot(cross(l1 - l0, l3 - l0), l_c) >= 0.0);
+
+        let diff = ltc_eval_quad(l0, l1, l2, l3, ident, wind);
+        let spec = ltc_eval_quad(l0, l1, l2, l3, minv, wind);
+        let q = d2 / r2;
+        let win = 1.0 - q;
+        let atten = intensity * win * win;
+        acc += a3.rgb * (albedo * (diff * ao * 0.42) + spec_tint * (spec * 0.65)) * atten;
+    }
+    return acc;
+}
+
+// Local directional GGX spotlights (vehicle headlights, helicopter searchlights, tactical spots).
+fn eval_spot_lights_pbr(
+    pixel: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    f0: vec3<f32>,
+    n_dot_v: f32,
+    ao: f32,
+) -> vec3<f32> {
+    let count = local_lights.counts.z;
+    if (count == 0u || local_lights.grid.w == 0u) {
+        return vec3<f32>(0.0);
+    }
+    var mask: u32;
+    if (local_lights.grid.y > 0u) {
+        let tile_max = vec2<i32>(i32(max(local_lights.tiles.x, 1u)) - 1, i32(max(local_lights.tiles.y, 1u)) - 1);
+        let tile = clamp(vec2<i32>(pixel) / 16, vec2<i32>(0), tile_max);
+        mask = textureLoad(tile_lights, tile, 1, 0).y;
+    } else {
+        mask = select((1u << count) - 1u, 0xffffu, count >= 16u);
+    }
+    if (mask == 0u) {
+        return vec3<f32>(0.0);
+    }
+    var acc = vec3<f32>(0.0);
+    var bits = mask;
+    while (bits != 0u) {
+        let idx = countTrailingZeros(bits);
+        bits &= bits - 1u;
+        let bx = i32(96u + idx * 4u);
+        let pr = textureLoad(light_data, vec2<i32>(bx, 1), 0);
+        let to_p = p - pr.xyz;
+        let d2 = dot(to_p, to_p);
+        let r2 = pr.w * pr.w;
+        if (d2 >= r2 || d2 < 1e-4) {
+            continue;
+        }
+        let dc = textureLoad(light_data, vec2<i32>(bx + 1, 1), 0);
+        let inv_d = inverseSqrt(d2);
+        let d = d2 * inv_d;
+        let light_to_p = to_p * inv_d;
+        let along = dot(light_to_p, dc.xyz);
+        if (along <= dc.w) {
+            continue;
+        }
+        let ci = textureLoad(light_data, vec2<i32>(bx + 2, 1), 0);
+        let iv = textureLoad(light_data, vec2<i32>(bx + 3, 1), 0);
+        let cone = smoothstep(dc.w, max(iv.x, dc.w + 0.01), along);
+        let q = d / pr.w;
+        let win = 1.0 - q * q;
+        let atten = ci.w * cone * win * win / (1.0 + 0.04 * d + 0.015 * d2);
+        let l = -light_to_p;
+        let n_dot_l = max(dot(n, l), 0.0);
+        if (n_dot_l > 0.001) {
+            let h = normalize(v + l);
+            let n_dot_h = max(dot(n, h), 0.0);
+            let h_dot_v = max(dot(h, v), 0.0);
+            let a = roughness * roughness;
+            let a2 = a * a;
+            let dn = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+            let k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+            let smith = (n_dot_v * (1.0 - k) + k) * (n_dot_l * (1.0 - k) + k);
+            let m = clamp(1.0 - h_dot_v, 0.0, 1.0);
+            let m2 = m * m;
+            let fres = f0 + (vec3<f32>(1.0) - f0) * (m2 * m2 * m);
+            let spec = fres * (a2 / max(4.0 * PI * dn * dn * smith, 1e-5));
+            acc += ci.rgb * (albedo * (ao / PI) + spec * 0.85) * (n_dot_l * atten * 3.0);
+        }
+    }
+    return acc;
+}
+
+// Single hardware trilinear lookup into the integrated 3D froxel volumetric fog & spotlight volume.
+fn eval_froxel_volumetrics(color: vec3<f32>, world_pos: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    if (!FX || local_lights.params.w < 0.5) {
+        return color;
+    }
+    let clip_w = (scene.view_proj * vec4<f32>(world_pos, 1.0)).w;
+    let near = local_lights.params.x;
+    let far = local_lights.params.y;
+    if (clip_w <= near) {
+        return color;
+    }
+    let screen_uv = clamp(pixel / max(scene.fx[3].xy, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
+    let slice_u = clamp(log2(clip_w / near) / max(log2(far / near), 1e-4), 0.0, 1.0);
+    let frox = textureSampleLevel(froxel_vol, clamp_sampler, vec3<f32>(screen_uv, slice_u), 0.0);
+    // Smooth near guard keeps close weapons, walls, and interiors crisp with zero milky washout.
+    let guard = smoothstep(0.7, 2.4, clip_w);
+    let trans = mix(1.0, clamp(frox.a, 0.35, 1.0), guard);
+    return color * trans + frox.rgb * guard;
 }

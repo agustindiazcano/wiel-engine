@@ -1,0 +1,21 @@
+{
+  "vertices": 63668,
+  "edges": 191364,
+  "triangles": 127576,
+  "components": 1,
+  "euler": -120,
+  "genus_total": 61,
+  "volume": 9.852290920296327e-05,
+  "expected_volume": 9.85229092029626e-05,
+  "volume_error": 6.776263578034403e-19,
+  "area_flange": 0.029350999137199938,
+  "area_web": 0.008782335955914933,
+  "area_shoulder": 0.02056866318128505,
+  "web_boundary_edges": 8680,
+  "flange_boundary_edges": 7237,
+  "min_triangle_area": 2.499999996049687e-14,
+  "nonmanifold_edges": 0,
+  "nonmanifold_vertices": 0,
+  "grid": 1e-07,
+  "wall_seconds": 2.794564342999365
+}

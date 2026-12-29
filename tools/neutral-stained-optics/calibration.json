@@ -1,0 +1,46 @@
+{
+  "thickness_m": 0.003,
+  "ior": 1.52,
+  "internal_transmission_RGB": [
+    0.82,
+    0.5,
+    0.075
+  ],
+  "sigma_per_m": [
+    66.1503129079461,
+    231.04906018664843,
+    863.4223884819422
+  ],
+  "volume_density": 863.4223884819422,
+  "volume_color": [
+    0.9233859188846716,
+    0.7324032092880104,
+    0.0
+  ],
+  "reference_linear_rgb": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "measured_linear_ratio": [
+    0.752538614324294,
+    0.4585006103734486,
+    0.06874400129891
+  ],
+  "measured_sd": [
+    0.0013946545257532178,
+    0.00073046890997183,
+    0.00010667475899487032
+  ],
+  "incoherent_slab_oracle": [
+    0.7525729749970962,
+    0.45853437014389997,
+    0.06874968109315986
+  ],
+  "abs_error": [
+    -3.4360672802158376e-05,
+    -3.3759770451391446e-05,
+    -5.679794249854875e-06
+  ],
+  "scope": "Cycles RGB slab, normal incidence, ideal emitter, no scattering; illustrative absorption not spectral specimen fit."
+}

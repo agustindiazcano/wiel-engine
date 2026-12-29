@@ -46,7 +46,7 @@ impl Renderer {
                 let mesh = &self.arena.meshes[b.mesh_idx];
                 let bucket = &self.pending_instances[b.mesh_idx][b.lod];
                 if terrain {
-                    let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope };
+                    let view = TerrainView { frustum: &self.frustum, eye: self.camera_pos, lod_slope: self.lod_slope, from2: 0.0, to2: f32::MAX };
                     visible_terrain_ranges(mesh, &view, |r| out.draw(0, b.mesh_idx, mesh.base_vertex(), r, bucket));
                 } else {
                     out.draw(0, b.mesh_idx, mesh.base_vertex(), mesh.lods[b.lod].range.clone(), bucket);

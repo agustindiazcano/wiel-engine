@@ -18,9 +18,17 @@ pub struct GpuMesh {
     pub shadow: Range<u32>,
     /// Terrain tiles, empty for every other mesh.
     pub chunks: Vec<Chunk>,
+    /// Terrain tiles drawn only at full detail, because their vertices changed (`shape_chunk`).
+    whole: Vec<bool>,
     /// Bounding radius around the box center, in object space.
     pub radius: f32,
     base_vertex: u32,
+    /// Vertices of the mesh.
+    count: u32,
+    /// Lowest and highest corner of the box, in object space.
+    pub(crate) bounds: [Vec3; 2],
+    /// Meters that the wind may move it (`apply_wind` in vs_static.wgsl).
+    pub(crate) sway: f32,
 }
 
 // Cache a few large, rigid triangles from each actual draw range at upload time.
@@ -35,7 +43,7 @@ fn surfaces(mesh: &OptimizedMesh) -> Vec<Vec<[Vec3; 3]>> {
         let mut scores = [0.0; 8];
         for t in mesh.indices[lod.range.start as usize..lod.range.end as usize].chunks_exact(3) {
             let vertices = [0, 1, 2].map(|i| &mesh.vertices[t[i] as usize]);
-            if vertices.iter().any(|v| v.normal[3] != 0 || v.color[3] == crate::types::MAT_WATER) {
+            if vertices.iter().any(|v| v.normal[3] != 0 || matches!(v.color[3], crate::types::MAT_WATER | crate::types::MAT_GLASS)) {
                 continue;
             }
             let tri = vertices.map(|v| Vec3::from_array(v.position));
@@ -55,6 +63,21 @@ fn surfaces(mesh: &OptimizedMesh) -> Vec<Vec<[Vec3; 3]>> {
 impl GpuMesh {
     pub fn base_vertex(&self) -> u32 {
         self.base_vertex
+    }
+
+    /// Whether terrain tile `k` leaves out its simpler levels.
+    pub fn is_whole(&self, k: usize) -> bool {
+        self.whole.get(k).is_some_and(|w| *w)
+    }
+
+    /// New box of terrain tile `k`, and whether it leaves out its simpler levels: they skip vertices, and with them
+    /// what was written there.
+    pub(crate) fn shape_chunk(&mut self, k: usize, min: Vec3, max: Vec3, whole: bool) {
+        let Some(c) = self.chunks.get_mut(k) else { return };
+        (c.min, c.max) = (min, max);
+        self.whole[k] = whole;
+        self.bounds = [self.bounds[0].min(min), self.bounds[1].max(max)];
+        self.radius = (self.bounds[1] - self.bounds[0]).length() * 0.5;
     }
 }
 
@@ -93,7 +116,11 @@ impl GeometryArena {
                         .iter()
                         .map(|c| Chunk { lods: c.lods.iter().map(absolute).collect(), ..*c })
                         .collect(),
+                    whole: vec![false; m.chunks.len()],
+                    count: m.vertices.len() as u32,
                     base_vertex,
+                    bounds: [lo, hi],
+                    sway: if m.vertices.iter().any(|v| v.normal[3] > 0) { 0.19 } else { 0.0 },
                 }
             })
             .collect();
@@ -110,11 +137,26 @@ impl GeometryArena {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
         };
         Self {
-            vertex_buffer: buffer("geometry_vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX),
+            vertex_buffer: buffer("geometry_vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST),
             index_buffer: buffer("geometry_indices", bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             meshes,
             has_base_vertex,
         }
+    }
+
+    /// Writes vertices over those of `mesh`, from its vertex `first` on. Whatever does not fit is left out.
+    pub fn write_vertices(&self, queue: &wgpu::Queue, mesh: usize, first: u32, vertices: &[Vertex]) {
+        let Some(m) = self.meshes.get(mesh) else { return };
+        let fits = (m.count.saturating_sub(first) as usize).min(vertices.len());
+        if fits > 0 {
+            let at = (m.base_vertex + first) as u64 * std::mem::size_of::<Vertex>() as u64;
+            queue.write_buffer(&self.vertex_buffer, at, bytemuck::cast_slice(&vertices[..fits]));
+        }
+    }
+
+    /// Bytes of both buffers.
+    pub fn bytes(&self) -> u64 {
+        self.vertex_buffer.size() + self.index_buffer.size()
     }
 
     pub fn has_base_vertex(&self) -> bool {
@@ -135,5 +177,39 @@ impl GeometryArena {
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(offset..));
             pass.draw_indexed(indices, 0, instances);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_that_changes_is_drawn_whole_and_the_box_of_the_mesh_holds_it() {
+        let chunk = || Chunk { min: Vec3::ZERO, max: Vec3::ONE, lods: Vec::new() };
+        let mut mesh = GpuMesh {
+            surfaces: Vec::new(),
+            traits: Default::default(),
+            lods: Vec::new(),
+            shadow: 0..0,
+            chunks: vec![chunk(), chunk()],
+            whole: vec![false; 2],
+            radius: 0.0,
+            base_vertex: 0,
+            count: 0,
+            bounds: [Vec3::ZERO, Vec3::ONE],
+            sway: 0.0,
+        };
+        let low = Vec3::new(0.0, -3.0, 0.0);
+        mesh.shape_chunk(1, low, Vec3::ONE, true);
+        assert!(mesh.is_whole(1) && !mesh.is_whole(0));
+        assert_eq!(mesh.chunks[1].min, low);
+        assert_eq!(mesh.bounds, [low, Vec3::ONE]);
+        assert!(mesh.radius >= (Vec3::ONE - low).length() * 0.5);
+        mesh.shape_chunk(1, Vec3::ZERO, Vec3::ONE, false);
+        assert!(!mesh.is_whole(1));
+        // One that does not exist changes nothing
+        mesh.shape_chunk(9, low, low, true);
+        assert!(!mesh.is_whole(9));
     }
 }

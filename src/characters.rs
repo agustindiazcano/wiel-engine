@@ -12,6 +12,7 @@
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
+use crate::renderer::Shading;
 use crate::shaders::wgsl;
 
 pub const BONES: usize = 13;
@@ -19,8 +20,8 @@ const LODS: usize = 3;
 const VERTEX_SIZE: usize = 28;
 const HEADER: usize = 12 + LODS * 12 + 24 + BONES * 64;
 const LAYERS: u32 = 2;
-/// Dynamic uniform stride: 13 matrices and a tint, rounded up to the 256-byte alignment.
-const STRIDE: usize = 1024;
+/// Dynamic uniform stride: 13 matrices, tint, and 13 previous-frame matrices, rounded up to 256-byte alignment.
+const STRIDE: usize = 1792;
 const MAX_TRIANGLES: u32 = 30_000;
 const INITIAL_CAPACITY: usize = 16;
 
@@ -164,6 +165,7 @@ struct Model {
     indices: wgpu::Buffer,
     color: wgpu::TextureView,
     detail: wgpu::TextureView,
+    texture_bytes: u64,
 }
 
 struct Draw {
@@ -171,6 +173,10 @@ struct Draw {
     /// `None` when only the shadow is needed.
     range: Option<std::ops::Range<u32>>,
     shadow: bool,
+    /// Far enough for the cheap shader.
+    cheap: bool,
+    /// Has previous-frame bones for the velocity pass.
+    moving: bool,
 }
 
 pub struct Characters {
@@ -183,6 +189,8 @@ pub struct Characters {
     shadow: wgpu::RenderPipeline,
     toaster: wgpu::RenderPipeline,
     photoreal: wgpu::RenderPipeline,
+    /// Full, cheap, depth-only, and per-object velocity, for the advanced renderer.
+    advanced: Option<[wgpu::RenderPipeline; 4]>,
     staging: Vec<u8>,
     draws: Vec<Draw>,
 }
@@ -216,6 +224,11 @@ fn color_size(tex: &[u8]) -> u32 {
 }
 
 impl Characters {
+    /// Bytes of the textures, the meshes and the bones.
+    pub fn bytes(&self) -> u64 {
+        self.models.iter().map(|m| m.texture_bytes + m.vertices.size() + m.indices.size()).sum::<u64>() + self.uniforms.size()
+    }
+
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, files: &[CharacterFiles], shader_dir: Option<&str>, t: &Targets) -> Option<Self> {
         if !device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return None;
@@ -253,6 +266,7 @@ impl Characters {
                 indices: buffer(p.indices, wgpu::BufferUsages::INDEX),
                 color: texture(size, wgpu::TextureFormat::Bc1RgbaUnormSrgb, color),
                 detail: texture(size / 2, wgpu::TextureFormat::Bc3RgbaUnorm, detail),
+                texture_bytes: tex.len() as u64,
             }
         }).collect();
 
@@ -297,49 +311,23 @@ impl Characters {
         let module = |label, src| crate::shaders::module(device, label, src);
         let toaster_module = module("character:toaster", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "fs_toaster.wgsl", "fs_character_toaster.wgsl"));
         let photoreal_module = module("character:photoreal", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"));
-        let pipeline = |module: &wgpu::ShaderModule, scene: &wgpu::BindGroupLayout, color: Option<wgpu::TextureFormat>| {
-            let shadow = color.is_none();
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("character_layout"),
-                bind_group_layouts: &[scene, &layout],
-                push_constant_ranges: &[],
-            });
-            let targets = [color.map(wgpu::ColorTargetState::from)];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("character_pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some(if shadow { "vs_character_shadow" } else { "vs_character" }),
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: VERTEX_SIZE as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 3 => Unorm16x2, 4 => Uint8x4, 5 => Unorm8x4],
-                    }],
-                    compilation_options: Default::default(),
-                },
-                fragment: color.map(|_| wgpu::FragmentState { module, entry_point: Some("fs_character"), targets: &targets, compilation_options: Default::default() }),
-                primitive: wgpu::PrimitiveState { cull_mode: (!shadow).then_some(wgpu::Face::Back), ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: if shadow { t.shadow_depth } else { t.depth },
-                    depth_write_enabled: true,
-                    depth_compare: if shadow { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
-                    stencil: Default::default(),
-                    bias: if shadow { wgpu::DepthBiasState { constant: 2, slope_scale: 1.0, clamp: 0.0 } } else { Default::default() },
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        let shadow = pipeline(&toaster_module, t.shadow_bgl, None);
-        let toaster = pipeline(&toaster_module, t.scene_bgl, Some(t.surface));
-        let photoreal = pipeline(&photoreal_module, t.scene_bgl, Some(t.hdr));
+        let pipeline = |module: &wgpu::ShaderModule, scene: &wgpu::BindGroupLayout, color, stage| create_pipeline(device, module, [scene, &layout], color, stage, Shading::Plain, if stage == Stage::Shadow { t.shadow_depth } else { t.depth });
+        let shadow = pipeline(&toaster_module, t.shadow_bgl, None, Stage::Shadow);
+        let toaster = pipeline(&toaster_module, t.scene_bgl, Some(t.surface), Stage::Color);
+        let photoreal = pipeline(&photoreal_module, t.scene_bgl, Some(t.hdr), Stage::Color);
 
         let uniforms = uniform_buffer(device, INITIAL_CAPACITY);
         let groups = bind_groups(device, &layout, &models, &sampler, &uniforms);
         let staging = Vec::with_capacity(INITIAL_CAPACITY * STRIDE);
-        Some(Self { models, layout, sampler, uniforms, capacity: INITIAL_CAPACITY, groups, shadow, toaster, photoreal, staging, draws: Vec::with_capacity(INITIAL_CAPACITY) })
+        Some(Self { models, layout, sampler, uniforms, capacity: INITIAL_CAPACITY, groups, shadow, toaster, photoreal, advanced: None, staging, draws: Vec::with_capacity(INITIAL_CAPACITY) })
+    }
+
+    pub(crate) fn build_advanced(&mut self, device: &wgpu::Device, shader_dir: Option<&str>, scene: &wgpu::BindGroupLayout, depth: wgpu::TextureFormat, hdr: wgpu::TextureFormat) {
+        let module = crate::shaders::module(device, "character:advanced", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "fs_photoreal.wgsl", "fs_character_photoreal.wgsl"));
+        let vel_module = crate::shaders::module(device, "character:velocity", wgsl!(in shader_dir; "common.wgsl", "character_vs.wgsl", "velocity_character.wgsl"));
+        let make = |color, stage, shading| create_pipeline(device, &module, [scene, &self.layout], color, stage, shading, depth);
+        let vel = create_pipeline(device, &vel_module, [scene, &self.layout], Some(crate::post::VELOCITY_FORMAT), Stage::Velocity, Shading::Near, depth);
+        self.advanced = Some([make(Some(hdr), Stage::Color, Shading::Near), make(Some(hdr), Stage::Color, Shading::Far), make(None, Stage::Depth, Shading::Near), vel]);
     }
 
     pub fn frame(&self, id: usize) -> Frame {
@@ -356,12 +344,18 @@ impl Characters {
     }
 
     /// `bones` are the posed matrices in `Bone` order. `lod` is `None` outside the frustum.
-    pub fn push(&mut self, id: usize, bones: &[Mat4; BONES], tint: [f32; 4], lod: Option<usize>, shadow: bool, arms_only: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn push(&mut self, id: usize, bones: &[Mat4; BONES], prev_bones: Option<&[Mat4; BONES]>, tint: [f32; 4], lod: Option<usize>, shadow: bool, arms_only: bool, cheap: bool) {
         let model = &self.models[id];
         for (bone, inverse) in bones.iter().zip(&model.inverse_bind) {
             self.staging.extend_from_slice(bytemuck::bytes_of(&(*bone * *inverse).to_cols_array()));
         }
         self.staging.extend_from_slice(bytemuck::bytes_of(&tint));
+        if let Some(prev) = prev_bones {
+            for (bone, inverse) in prev.iter().zip(&model.inverse_bind) {
+                self.staging.extend_from_slice(bytemuck::bytes_of(&(*bone * *inverse).to_cols_array()));
+            }
+        }
         self.draws.push(Draw {
             id,
             range: lod.map(|l| {
@@ -369,6 +363,8 @@ impl Characters {
                 l.first..l.first + if arms_only { l.arms } else { l.count }
             }),
             shadow,
+            cheap,
+            moving: prev_bones.is_some() && !arms_only,
         });
         self.staging.resize(self.draws.len() * STRIDE, 0);
     }
@@ -391,9 +387,24 @@ impl Characters {
     }
 
     /// Returns (draw calls, triangles).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, photoreal: bool) -> (u32, u32) {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, photoreal: bool, advanced: bool) -> (u32, u32) {
+        if let Some([full, cheap, _, _]) = self.advanced.as_ref().filter(|_| advanced) {
+            let a = self.draw_ranges(pass, full, |d| d.range.clone().filter(|_| !d.cheap));
+            let b = self.draw_ranges(pass, cheap, |d| d.range.clone().filter(|_| d.cheap));
+            return (a.0 + b.0, a.1 + b.1);
+        }
         let pipeline = if photoreal { &self.photoreal } else { &self.toaster };
         self.draw_ranges(pass, pipeline, |d| d.range.clone())
+    }
+
+    /// Only depth, for the advanced renderer.
+    pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>) -> (u32, u32) {
+        self.advanced.as_ref().map_or((0, 0), |[_, _, depth, _]| self.draw_ranges(pass, depth, |d| d.range.clone()))
+    }
+
+    /// Per-vertex skeletal velocity pass for moving characters.
+    pub fn draw_velocity(&self, pass: &mut wgpu::RenderPass<'_>) -> (u32, u32) {
+        self.advanced.as_ref().map_or((0, 0), |[_, _, _, vel]| self.draw_ranges(pass, vel, |d| d.range.clone().filter(|_| d.moving)))
     }
 
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) -> (u32, u32) {
@@ -422,6 +433,67 @@ impl Characters {
     }
 }
 
+#[derive(Copy, Clone, PartialEq)]
+enum Stage {
+    Shadow,
+    Color,
+    Depth,
+    Velocity,
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    groups: [&wgpu::BindGroupLayout; 2],
+    color: Option<wgpu::TextureFormat>,
+    stage: Stage,
+    shading: Shading,
+    depth: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shadow = stage == Stage::Shadow;
+    let velocity = stage == Stage::Velocity;
+    let constants = shading.constants();
+    let options = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("character_layout"), bind_group_layouts: &groups, push_constant_ranges: &[] });
+    let targets = [color.map(wgpu::ColorTargetState::from)];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(if velocity { "character_velocity_pipeline" } else { "character_pipeline" }),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(match stage {
+                Stage::Shadow => "vs_character_shadow",
+                Stage::Velocity => "vs_character_velocity",
+                _ => "vs_character",
+            }),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: VERTEX_SIZE as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 3 => Unorm16x2, 4 => Uint8x4, 5 => Unorm8x4],
+            }],
+            compilation_options: options.clone(),
+        },
+        fragment: color.map(|_| wgpu::FragmentState {
+            module,
+            entry_point: Some(if velocity { "fs_character_velocity" } else { "fs_character" }),
+            targets: &targets,
+            compilation_options: options,
+        }),
+        primitive: wgpu::PrimitiveState { cull_mode: (!shadow).then_some(wgpu::Face::Back), ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth,
+            depth_write_enabled: !velocity,
+            // The advanced renderer may have drawn this depth already.
+            depth_compare: if shadow || velocity || shading != Shading::Plain { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less },
+            stencil: Default::default(),
+            bias: if shadow { wgpu::DepthBiasState { constant: 2, slope_scale: 1.0, clamp: 0.0 } } else { Default::default() },
+        }),
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
 fn uniform_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("character_uniforms"),
@@ -439,7 +511,7 @@ fn bind_groups(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, models: &[
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: uniforms, offset: 0, size: std::num::NonZeroU64::new((BONES * 64 + 16) as u64) }),
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: uniforms, offset: 0, size: std::num::NonZeroU64::new((BONES * 64 * 2 + 16) as u64) }),
                 },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&model.color) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&model.detail) },
