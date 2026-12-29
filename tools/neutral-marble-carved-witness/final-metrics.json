@@ -1,0 +1,24 @@
+{
+  "scope": "Matched native images and exact mesh/source hashes; full decoded code differences are not realism or physical reflectance scores.",
+  "geometry": "ea6b6428f018b312b7a36af072d5fc421b3e2a89b23f24bbb057fe1be4a27167",
+  "vertices": 54338,
+  "triangles": 108672,
+  "source_crop_sha": {
+    "stone-color.png": "e26abeec145a75cb07c55c3cc2e5f919bfa4ec383fcacd2b26716f59505ee346",
+    "stone-roughness.png": "b7cc1453cba323ffa2b29bafbe8eddc19bc80637271d51bcb294faddb9436a2c"
+  },
+  "render_seconds": {
+    "uv-overview-final": 76.95747701200162,
+    "solid-overview-final": 79.55326441399666,
+    "uv-macro-final": 119.24455356899853,
+    "solid-macro-final": 124.71176943400496,
+    "uv-heldout-final": 79.88337255499937,
+    "solid-heldout-final": 82.80804339799943,
+    "triplanar-macro-final": 136.80599339800392
+  },
+  "display_code_rmse": {
+    "overview": 2.167289013183675,
+    "macro": 4.101182654633498,
+    "heldout": 2.4926783620568993
+  }
+}

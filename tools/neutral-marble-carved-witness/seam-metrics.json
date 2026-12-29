@@ -1,0 +1,19 @@
+{
+  "scope": "Actual source crop decoded linear RGB bilinear texture sampling on identical cylindrical seam positions. Conventional UV samples opposite chart limits; continuous solid evaluates near-coincident points at \u00b11e\u22126 rad. Not measured radiometry or global texture distortion.",
+  "seam_ring_count": 283,
+  "baseline_chart_limit_linear_rgb_rmse": 0.028789337390953743,
+  "baseline_chart_limit_p95_rgb_norm": 0.1114916637184023,
+  "solid_near_seam_linear_rgb_rmse": 3.642517381860579e-06,
+  "solid_near_seam_p95_rgb_norm": 1.1570307668198897e-05,
+  "solid_exact_same_world_point_max_diff": 0.0,
+  "solid_uv_bounds": [
+    [
+      0.14672666545999863,
+      0.026243147243902087
+    ],
+    [
+      0.8532733345400014,
+      0.9737568527560979
+    ]
+  ]
+}
