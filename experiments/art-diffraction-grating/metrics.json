@@ -1,0 +1,12 @@
+{
+  "array_cases": 65586,
+  "maximum_array_error": 2.1871393585115584e-14,
+  "direct_seconds_median": 0.022666133008897305,
+  "analytic_seconds_median": 0.0019831469980999827,
+  "speed_ratio": 11.42937615346382,
+  "heldout": 8192,
+  "spectral_81_vs_401_mae": 2.6904109638980923e-06,
+  "lut_vs_direct_mae": 3.7336956528422823e-07,
+  "lut_vs_direct_max": 0.0001747243776791807,
+  "lut_float32_bytes": 98304
+}
