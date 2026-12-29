@@ -1,0 +1,68 @@
+[
+  {
+    "source": "lion_head_arm_2k.jpg",
+    "mode": "optimize",
+    "source_bytes": 2292619,
+    "optimized_bytes": 2231389,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.09578926999529358,
+    "source_sha256": "c3a393db6e5de10da0d0e3d62273bfe0cc0d8548e838dfdfa4b5542091de2a77",
+    "output_sha256": "88a1294c2b64dea117b58350a8d187c657ab170bf7bc06e7cdaf4169faef7fe3"
+  },
+  {
+    "source": "lion_head_arm_2k.jpg",
+    "mode": "progressive",
+    "source_bytes": 2292619,
+    "optimized_bytes": 2113196,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.1643158750011935,
+    "source_sha256": "c3a393db6e5de10da0d0e3d62273bfe0cc0d8548e838dfdfa4b5542091de2a77",
+    "output_sha256": "d3bda22d730ecb7415c2fc37cd219ffabb3390e8443777fe6e0f9aef4181c829"
+  },
+  {
+    "source": "lion_head_diff_2k.jpg",
+    "mode": "optimize",
+    "source_bytes": 2129462,
+    "optimized_bytes": 2086749,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.0722669360038708,
+    "source_sha256": "82ef83c57f1fec398a335041420de47d194ab6ac572c5e7b085ff0ebf2421903",
+    "output_sha256": "d06d6c4b0a826222a08698d51e0a5f711579754ce9a9ab48b3aed328222870d1"
+  },
+  {
+    "source": "lion_head_diff_2k.jpg",
+    "mode": "progressive",
+    "source_bytes": 2129462,
+    "optimized_bytes": 1983402,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.16348463000031188,
+    "source_sha256": "82ef83c57f1fec398a335041420de47d194ab6ac572c5e7b085ff0ebf2421903",
+    "output_sha256": "e0922aaa5ae51253a95cd5011dbe6cc9ef04070d44d5e29f91bb3a1c63dfb5f7"
+  },
+  {
+    "source": "lion_head_nor_gl_2k.jpg",
+    "mode": "optimize",
+    "source_bytes": 3282983,
+    "optimized_bytes": 3123474,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.11511895199510036,
+    "source_sha256": "1f4b9dbff129564ee81223559b727c1e95abc2526f692e7fca523fa58eebd367",
+    "output_sha256": "c6ad1e4717c553a23fba776adf86cfb86b75819832359fa2ee518817300600c9"
+  },
+  {
+    "source": "lion_head_nor_gl_2k.jpg",
+    "mode": "progressive",
+    "source_bytes": 3282983,
+    "optimized_bytes": 3070978,
+    "exact_decoded_rgb": true,
+    "exif_identical": true,
+    "wall_s": 0.2009214320059982,
+    "source_sha256": "1f4b9dbff129564ee81223559b727c1e95abc2526f692e7fca523fa58eebd367",
+    "output_sha256": "766aba2f31c67bc9d4f187573331da2c3b378bfce098b732bac07355fa0558d1"
+  }
+]

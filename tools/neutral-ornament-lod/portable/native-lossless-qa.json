@@ -1,0 +1,261 @@
+{
+  "source": {
+    "verts": 13095,
+    "triangles": 23606,
+    "positions": "015b8bb08c1f5f7fe5c4467b7015db0365291400dac4505dd166e7a7ead62387",
+    "faces": "dabcaadbddf081f22afca974151465fd579c801e6ac99e3680d7ca8bc1e57590",
+    "normals": "1ae1769924cdc58fddca26ee25b81aa12b3015c9030a980724fe258f093938bc",
+    "uv": "151916bc6046ca014637431b075b457bad7c741c724a515d12f1399d3b3fe879",
+    "images": [
+      {
+        "name": "lion_head_diff",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "sRGB",
+        "float_sha256": "e039afeb4639434870d6938667f401afa4124f215d062ac77d36cb010028f419",
+        "min": 0.07450980693101883,
+        "max": 1.0
+      },
+      {
+        "name": "lion_head_metal-lion_head_rough",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "Non-Color",
+        "float_sha256": "dd0fa624196a08dc0a8e7574697a4041a20ce0ec9ba5ec9d096d48097ed48b26",
+        "min": 0.0,
+        "max": 1.0
+      },
+      {
+        "name": "lion_head_nor_gl",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "Non-Color",
+        "float_sha256": "015b38882d14bf36948e168c7d93741c04d4b2a4abe270d635d998519877fe7e",
+        "min": 0.0,
+        "max": 1.0
+      }
+    ],
+    "materials": [
+      {
+        "name": "lion_head",
+        "nodes": [
+          [
+            "Image Texture",
+            "TEX_IMAGE",
+            "lion_head_diff"
+          ],
+          [
+            "Image Texture.001",
+            "TEX_IMAGE",
+            "lion_head_metal-lion_head_rough"
+          ],
+          [
+            "Image Texture.002",
+            "TEX_IMAGE",
+            "lion_head_nor_gl"
+          ],
+          [
+            "Material Output",
+            "OUTPUT_MATERIAL",
+            ""
+          ],
+          [
+            "Normal Map",
+            "NORMAL_MAP",
+            ""
+          ],
+          [
+            "Principled BSDF",
+            "BSDF_PRINCIPLED",
+            ""
+          ],
+          [
+            "Separate Color",
+            "SEPARATE_COLOR",
+            ""
+          ]
+        ],
+        "links": [
+          [
+            "Image Texture",
+            "Color",
+            "Principled BSDF",
+            "Base Color"
+          ],
+          [
+            "Image Texture.001",
+            "Color",
+            "Separate Color",
+            "Color"
+          ],
+          [
+            "Image Texture.002",
+            "Color",
+            "Normal Map",
+            "Color"
+          ],
+          [
+            "Normal Map",
+            "Normal",
+            "Principled BSDF",
+            "Normal"
+          ],
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Separate Color",
+            "Blue",
+            "Principled BSDF",
+            "Metallic"
+          ],
+          [
+            "Separate Color",
+            "Green",
+            "Principled BSDF",
+            "Roughness"
+          ]
+        ]
+      }
+    ]
+  },
+  "candidate": {
+    "verts": 13095,
+    "triangles": 23606,
+    "positions": "015b8bb08c1f5f7fe5c4467b7015db0365291400dac4505dd166e7a7ead62387",
+    "faces": "dabcaadbddf081f22afca974151465fd579c801e6ac99e3680d7ca8bc1e57590",
+    "normals": "1ae1769924cdc58fddca26ee25b81aa12b3015c9030a980724fe258f093938bc",
+    "uv": "151916bc6046ca014637431b075b457bad7c741c724a515d12f1399d3b3fe879",
+    "images": [
+      {
+        "name": "lion_head_diff",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "sRGB",
+        "float_sha256": "e039afeb4639434870d6938667f401afa4124f215d062ac77d36cb010028f419",
+        "min": 0.07450980693101883,
+        "max": 1.0
+      },
+      {
+        "name": "lion_head_metal-lion_head_rough",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "Non-Color",
+        "float_sha256": "dd0fa624196a08dc0a8e7574697a4041a20ce0ec9ba5ec9d096d48097ed48b26",
+        "min": 0.0,
+        "max": 1.0
+      },
+      {
+        "name": "lion_head_nor_gl",
+        "size": [
+          2048,
+          2048
+        ],
+        "colorspace": "Non-Color",
+        "float_sha256": "015b38882d14bf36948e168c7d93741c04d4b2a4abe270d635d998519877fe7e",
+        "min": 0.0,
+        "max": 1.0
+      }
+    ],
+    "materials": [
+      {
+        "name": "lion_head",
+        "nodes": [
+          [
+            "Image Texture",
+            "TEX_IMAGE",
+            "lion_head_diff"
+          ],
+          [
+            "Image Texture.001",
+            "TEX_IMAGE",
+            "lion_head_metal-lion_head_rough"
+          ],
+          [
+            "Image Texture.002",
+            "TEX_IMAGE",
+            "lion_head_nor_gl"
+          ],
+          [
+            "Material Output",
+            "OUTPUT_MATERIAL",
+            ""
+          ],
+          [
+            "Normal Map",
+            "NORMAL_MAP",
+            ""
+          ],
+          [
+            "Principled BSDF",
+            "BSDF_PRINCIPLED",
+            ""
+          ],
+          [
+            "Separate Color",
+            "SEPARATE_COLOR",
+            ""
+          ]
+        ],
+        "links": [
+          [
+            "Image Texture",
+            "Color",
+            "Principled BSDF",
+            "Base Color"
+          ],
+          [
+            "Image Texture.001",
+            "Color",
+            "Separate Color",
+            "Color"
+          ],
+          [
+            "Image Texture.002",
+            "Color",
+            "Normal Map",
+            "Color"
+          ],
+          [
+            "Normal Map",
+            "Normal",
+            "Principled BSDF",
+            "Normal"
+          ],
+          [
+            "Principled BSDF",
+            "BSDF",
+            "Material Output",
+            "Surface"
+          ],
+          [
+            "Separate Color",
+            "Blue",
+            "Principled BSDF",
+            "Metallic"
+          ],
+          [
+            "Separate Color",
+            "Green",
+            "Principled BSDF",
+            "Roughness"
+          ]
+        ]
+      }
+    ]
+  },
+  "exact": true
+}

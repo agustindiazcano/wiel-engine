@@ -1,0 +1,244 @@
+[
+  {
+    "name": "balanced",
+    "passes": [
+      {
+        "iteration": 0,
+        "locked_source_vertices": 0,
+        "arms": {
+          "appearance": {
+            "triangles": 23606,
+            "duplicate_faces": 1,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 1,
+            "bad_source_vertices": [
+              1506,
+              10452,
+              10462,
+              23948,
+              23953
+            ]
+          },
+          "geometry": {
+            "triangles": 23606,
+            "duplicate_faces": 1,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 1,
+            "bad_source_vertices": [
+              10452,
+              10456,
+              10462,
+              23948,
+              23953
+            ]
+          }
+        }
+      },
+      {
+        "iteration": 1,
+        "locked_source_vertices": 167,
+        "arms": {
+          "appearance": {
+            "triangles": 23606,
+            "duplicate_faces": 0,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "bad_source_vertices": []
+          },
+          "geometry": {
+            "triangles": 23606,
+            "duplicate_faces": 0,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "bad_source_vertices": []
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "same_count": true,
+    "outputs": [
+      {
+        "name": "gated-balanced-appearance",
+        "triangles": 23606,
+        "retained_vertices": 13095,
+        "geometry_buffer_bytes": 560676,
+        "source_geometry_buffer_bytes": 1095444,
+        "target_ratio": 0.5,
+        "approx_error_limit": 0.006,
+        "returned_approx_error": 0.00032807947718538344,
+        "weights_normal_uv": [
+          0.12,
+          0.12,
+          0.12,
+          0.22,
+          0.22
+        ],
+        "simplify_s": 0.01696894999986398,
+        "locked_source_vertices": 167,
+        "topology_audit": {
+          "triangles": 23606,
+          "duplicate_faces": 0,
+          "degenerate_faces": 0,
+          "boundary_edges": 0,
+          "nonmanifold_edges": 0,
+          "bad_source_vertices": []
+        },
+        "scope": "Index-only source attributes; identical topology protection applied to both arms. Approximate error not Hausdorff."
+      },
+      {
+        "name": "gated-balanced-geometry",
+        "triangles": 23606,
+        "retained_vertices": 13116,
+        "geometry_buffer_bytes": 561348,
+        "source_geometry_buffer_bytes": 1095444,
+        "target_ratio": 0.5,
+        "approx_error_limit": 0.006,
+        "returned_approx_error": 0.0002915644145105034,
+        "weights_normal_uv": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "simplify_s": 0.010534514000028139,
+        "locked_source_vertices": 167,
+        "topology_audit": {
+          "triangles": 23606,
+          "duplicate_faces": 0,
+          "degenerate_faces": 0,
+          "boundary_edges": 0,
+          "nonmanifold_edges": 0,
+          "bad_source_vertices": []
+        },
+        "scope": "Index-only source attributes; identical topology protection applied to both arms. Approximate error not Hausdorff."
+      }
+    ]
+  },
+  {
+    "name": "aggressive",
+    "passes": [
+      {
+        "iteration": 0,
+        "locked_source_vertices": 0,
+        "arms": {
+          "appearance": {
+            "triangles": 11802,
+            "duplicate_faces": 1,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 1,
+            "bad_source_vertices": [
+              1506,
+              23945,
+              23948,
+              23953,
+              23968
+            ]
+          },
+          "geometry": {
+            "triangles": 11802,
+            "duplicate_faces": 1,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 1,
+            "bad_source_vertices": [
+              10456,
+              23945,
+              23948,
+              23953,
+              23968
+            ]
+          }
+        }
+      },
+      {
+        "iteration": 1,
+        "locked_source_vertices": 192,
+        "arms": {
+          "appearance": {
+            "triangles": 11802,
+            "duplicate_faces": 0,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "bad_source_vertices": []
+          },
+          "geometry": {
+            "triangles": 11802,
+            "duplicate_faces": 0,
+            "degenerate_faces": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "bad_source_vertices": []
+          }
+        }
+      }
+    ],
+    "valid": true,
+    "same_count": true,
+    "outputs": [
+      {
+        "name": "gated-aggressive-appearance",
+        "triangles": 11802,
+        "retained_vertices": 6818,
+        "geometry_buffer_bytes": 288988,
+        "source_geometry_buffer_bytes": 1095444,
+        "target_ratio": 0.25,
+        "approx_error_limit": 0.012,
+        "returned_approx_error": 0.0007066197576932609,
+        "weights_normal_uv": [
+          0.12,
+          0.12,
+          0.12,
+          0.22,
+          0.22
+        ],
+        "simplify_s": 0.02057215999957407,
+        "locked_source_vertices": 192,
+        "topology_audit": {
+          "triangles": 11802,
+          "duplicate_faces": 0,
+          "degenerate_faces": 0,
+          "boundary_edges": 0,
+          "nonmanifold_edges": 0,
+          "bad_source_vertices": []
+        },
+        "scope": "Index-only source attributes; identical topology protection applied to both arms. Approximate error not Hausdorff."
+      },
+      {
+        "name": "gated-aggressive-geometry",
+        "triangles": 11802,
+        "retained_vertices": 6833,
+        "geometry_buffer_bytes": 289468,
+        "source_geometry_buffer_bytes": 1095444,
+        "target_ratio": 0.25,
+        "approx_error_limit": 0.012,
+        "returned_approx_error": 0.0006176125607453287,
+        "weights_normal_uv": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "simplify_s": 0.013386411999817938,
+        "locked_source_vertices": 192,
+        "topology_audit": {
+          "triangles": 11802,
+          "duplicate_faces": 0,
+          "degenerate_faces": 0,
+          "boundary_edges": 0,
+          "nonmanifold_edges": 0,
+          "bad_source_vertices": []
+        },
+        "scope": "Index-only source attributes; identical topology protection applied to both arms. Approximate error not Hausdorff."
+      }
+    ]
+  }
+]
