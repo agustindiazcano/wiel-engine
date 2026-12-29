@@ -1,0 +1,30 @@
+{
+  "controls": {
+    "opaque": {
+      "glass_arrays_exact": true,
+      "canonical_world_polygon_sha256_equal": true,
+      "differences": [],
+      "object_count": 214
+    },
+    "naive": {
+      "glass_arrays_exact": true,
+      "canonical_world_polygon_sha256_equal": true,
+      "differences": [],
+      "object_count": 214
+    },
+    "off": {
+      "glass_arrays_exact": true,
+      "canonical_world_polygon_sha256_equal": true,
+      "differences": [],
+      "object_count": 214
+    }
+  },
+  "glass_piece_count": 61,
+  "total_glass_triangles": 30496,
+  "thickness_minmax_m": [
+    0.002680075554987397,
+    0.0033199755819693626
+  ],
+  "unique_solder_junctions": 80,
+  "scope": "Glass arrays bit-identical; canonical oriented world polygon hashes at 10nm quantization, independent of Blender primitive ordering."
+}
