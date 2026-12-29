@@ -135,6 +135,10 @@ const MAT_GLASS: u32 = 24u;
 // `MAT_PLAIN` unless the advanced renderer draws them (`cold_on` in fs_photoreal.wgsl).
 const MAT_SNOW: u32 = 25u;
 const MAT_ICE: u32 = 26u;
+// Ground that mixes materials: must match MAT_GROUND and GROUND_MATERIALS in types.rs. The ids from
+// here on are pairs of them, and all become this one after the vertex stage.
+const MAT_GROUND: u32 = 32u;
+const GROUND_SLOTS: u32 = 5u;
 const GLOW_STRENGTH: f32 = 1.7;
 const MAX_POINT_LIGHTS: u32 = 12u;
 
@@ -161,6 +165,8 @@ struct VertexOutput {
     @location(4) obj_n: vec4<f32>,
     @location(5) @interpolate(flat) mat_params: vec4<f32>,
     @location(6) @interpolate(flat) mat_id: u32,
+    // `MAT_GROUND`: how much there is of each material after the first one.
+    @location(7) ground: vec4<f32>,
 };
 
 fn unpack_mat(a: f32) -> u32 {
@@ -169,6 +175,7 @@ fn unpack_mat(a: f32) -> u32 {
     if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
     if (id == f32(MAT_SNOW)) { return MAT_SNOW; }
     if (id == f32(MAT_ICE)) { return MAT_ICE; }
+    if (id >= f32(MAT_GROUND) && id < f32(MAT_GROUND + GROUND_SLOTS * GROUND_SLOTS)) { return MAT_GROUND; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
 
@@ -201,6 +208,70 @@ fn material_params(id: u32) -> vec4<f32> {
 // Layer of the plain look of a material.
 fn plain_layer(id: u32) -> u32 {
     return select(id, MAT_PLAIN, id == MAT_SNOW || id == MAT_ICE);
+}
+
+fn ground_slot(k: u32) -> vec4<f32> {
+    return vec4<f32>(f32(k == 1u), f32(k == 2u), f32(k == 3u), f32(k == 4u));
+}
+
+fn ground_material(k: i32) -> u32 {
+    switch k {
+        case 1: { return MAT_CONCRETE; }
+        case 2: { return MAT_ROCK; }
+        case 3: { return MAT_PLAIN; }
+        case 4: { return MAT_RESIN; }
+        default: { return MAT_TERRAIN; }
+    }
+}
+
+struct GroundMix {
+    main: u32,
+    other: u32,
+    // How much there is of `other`: up to a half.
+    share: f32,
+};
+
+// The two materials that a pixel of the ground shows. The border wanders instead of following the
+// triangles, and nothing changes where there is a single material.
+fn ground_mix(w: vec4<f32>, p: vec2<f32>) -> GroundMix {
+    let first = 1.0 - w.x - w.y - w.z - w.w;
+    if (max(max(max(w.x, w.y), max(w.z, w.w)), first) > 0.996) {
+        var only = 0;
+        if (w.x > 0.5) { only = 1; } else if (w.y > 0.5) { only = 2; } else if (w.z > 0.5) { only = 3; } else if (w.w > 0.5) { only = 4; }
+        return GroundMix(ground_material(only), MAT_TERRAIN, 0.0);
+    }
+    var a = 0;
+    var b = 0;
+    var wa = first;
+    var wb = -1.0;
+    for (var k = 1; k < 5; k = k + 1) {
+        let v = w[k - 1];
+        if (v > wa) {
+            b = a;
+            wb = wa;
+            a = k;
+            wa = v;
+        } else if (v > wb) {
+            b = k;
+            wb = v;
+        }
+    }
+    // Always seen from the same one of the two, so that both sides of the border agree.
+    if (a > b) {
+        let k = a;
+        a = b;
+        b = k;
+        let v = wa;
+        wa = wb;
+        wb = v;
+    }
+    let ragged = air_noise(p * 0.9) + 0.5 * air_noise(p * 3.7 + 11.0) - 0.75;
+    let d = wb - wa + ragged * 0.9 * min(4.0 * wa * wb, 1.0);
+    let t = smoothstep(-0.34, 0.34, d);
+    if (t > 0.5) {
+        return GroundMix(ground_material(b), ground_material(a), 1.0 - t);
+    }
+    return GroundMix(ground_material(a), ground_material(b), t);
 }
 
 struct SurfaceUv {
@@ -305,8 +376,13 @@ fn surface_output(world: vec3<f32>, n: vec3<f32>, obj_pos: vec3<f32>, vert: Vert
     out.tint = vec4<f32>(vert.color.rgb * inst_tint, shadow.x);
     out.obj_pos = vec4<f32>(obj_pos, shadow.y);
     out.obj_n = vec4<f32>(vert.normal.xyz, shadow.z);
-    out.mat_params = material_params(mat_id);
+    out.mat_params = material_params(select(mat_id, MAT_TERRAIN, mat_id == MAT_GROUND));
     out.mat_id = mat_id;
+    out.ground = vec4<f32>(0.0);
+    if (mat_id == MAT_GROUND) {
+        let pair = u32(round(vert.color.a * 255.0)) - MAT_GROUND;
+        out.ground = mix(ground_slot(pair / GROUND_SLOTS), ground_slot(pair % GROUND_SLOTS), clamp(-vert.normal.w, 0.0, 1.0));
+    }
     return out;
 }
 

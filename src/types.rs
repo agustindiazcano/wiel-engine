@@ -115,6 +115,11 @@ pub const MAT_SNOW: u8 = 25;
 /// snow covers it, so a mesh can go from one to the other without a border. Without
 /// `Quality::snow_ice` it is `MAT_PLAIN`.
 pub const MAT_ICE: u8 = 26;
+/// First id of the vertices of a ground that goes from one material to another without a border: see
+/// `Vertex::ground`.
+pub const MAT_GROUND: u8 = 32;
+/// Materials that a ground can mix.
+pub const GROUND_MATERIALS: [u8; 5] = [MAT_TERRAIN, MAT_CONCRETE, MAT_ROCK, MAT_PLAIN, MAT_RESIN];
 
 /// Maximum dynamic point lights (sirens, neon spill) uploaded per frame.
 pub const MAX_POINT_LIGHTS: usize = 12;
@@ -186,6 +191,17 @@ impl Vertex {
         let column = (x * 2.0).round().clamp(0.0, 8.0) as i8;
         let row = (y * 4.0).round().clamp(0.0, 12.0) as i8;
         -(1 + row * 9 + column)
+    }
+
+    /// Vertex of a ground made of `a` with a `share` from 0 to 1 of `b`, both of `GROUND_MATERIALS`. The shader
+    /// mixes them pixel by pixel, whatever the other corners of the triangle are made of. `color` is
+    /// already the mix of the two colors. Every vertex of such a mesh has to be made here, also where
+    /// there is a single material.
+    pub fn ground(pos: [f32; 3], normal: [f32; 3], color: [f32; 3], a: u8, b: u8, share: f32) -> Self {
+        let slot = |m: u8| GROUND_MATERIALS.iter().position(|&g| g == m).unwrap_or(0) as u8;
+        // Negative, because over 0 the wind would bend it.
+        let part = -(share.clamp(0.0, 1.0) * 127.0).round() as i8;
+        Self::pack_full(pos, normal, color, part, MAT_GROUND + slot(a) * GROUND_MATERIALS.len() as u8 + slot(b))
     }
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {

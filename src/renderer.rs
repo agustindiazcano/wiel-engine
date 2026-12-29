@@ -450,6 +450,9 @@ pub struct Renderer {
     submitted: [Option<wgpu::SubmissionIndex>; 2],
     surface: Option<wgpu::Surface<'static>>,
     offscreen: Option<wgpu::Texture>,
+    /// Image of the frames that are not for the window, and whether the next ones are of those.
+    apart: Option<wgpu::Texture>,
+    draws_apart: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -1133,6 +1136,8 @@ impl Renderer {
             submitted: [None, None],
             surface,
             offscreen,
+            apart: None,
+            draws_apart: false,
             device,
             queue,
             config,
@@ -1298,6 +1303,7 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.offscreen = configure_target(self.surface.as_ref(), &self.device, &self.config);
+        self.apart = None;
         // Those of the advanced renderer change with the next frame.
         if self.plain.is_some() {
             self.prepare_plain();
@@ -2475,6 +2481,21 @@ impl Renderer {
     }
 
     /// Waits until the next frame can start and takes its image, unless it is already held.
+    /// While it is on, frames are drawn to an image of their own and the window keeps what it shows: for
+    /// pictures from another place with `screenshot_request`. Draw them between `acquire` and the frame
+    /// of the window.
+    pub fn draw_apart(&mut self, on: bool) {
+        if on == self.draws_apart {
+            return;
+        }
+        self.draws_apart = on;
+        // Neither view can use the last frame of the other.
+        self.post.forget();
+        if on && self.apart.is_none() {
+            self.apart = Some(self.device.create_texture(&target_like(&self.config)));
+        }
+    }
+
     /// Called right after presenting, before input is read and the world moves, so a frame shows
     /// the newest state instead of one that already waited a whole refresh.
     /// Returns false when the next frame cannot be drawn.
@@ -2684,9 +2705,10 @@ impl Renderer {
                 Err(e) => println!("[console] scene export failed: {e}"),
             }
         }
-        let output = self.frame.take();
+        let output = if self.draws_apart { None } else { self.frame.take() };
         let t_encode = web_time::Instant::now();
         let target = output.as_ref().map(|o| &o.texture)
+            .or(self.apart.as_ref().filter(|_| self.draws_apart))
             .or(self.offscreen.as_ref()).expect("configured render target");
         let color_view = target
             .create_view(&wgpu::TextureViewDescriptor { format: Some(self.color_format), ..Default::default() });
@@ -3276,7 +3298,7 @@ impl Renderer {
         }
 
         let capture = match self.screenshot_request.take() {
-            Some(path) if self.can_capture => {
+            Some(path) if self.can_capture || self.draws_apart => {
                 let w = target.width();
                 let h = target.height();
                 let padded = (w * 4 + 255) & !255;
@@ -3455,6 +3477,11 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
         for m in [MAT_RIPPLE, MAT_ROCK, MAT_TERRAIN] {
             used[m as usize] = true;
         }
+    }
+    for (k, m) in crate::types::GROUND_MATERIALS.iter().enumerate() {
+        let n = crate::types::GROUND_MATERIALS.len();
+        let first = crate::types::MAT_GROUND as usize;
+        used[*m as usize] |= (0..n).any(|j| used[first + k * n + j] || used[first + j * n + k]);
     }
     used[crate::textures::CUTICLE_LAYER as usize] = used[crate::types::MAT_FOLIAGE as usize];
     // The ids of these two layers belong to materials without a texture.
@@ -4331,7 +4358,12 @@ fn configure_target(
         surface.configure(device, config);
         return None;
     }
-    Some(device.create_texture(&wgpu::TextureDescriptor {
+    Some(device.create_texture(&target_like(config)))
+}
+
+/// An image with the size and the format of the window, that can be read.
+fn target_like(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
         label: Some("sandbox_capture"),
         size: wgpu::Extent3d {
             width: config.width,
@@ -4342,9 +4374,9 @@ fn configure_target(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: config.format,
-        usage: config.usage,
-        view_formats: &[],
-    }))
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &config.view_formats,
+    }
 }
 
 #[cfg(test)]
@@ -4385,6 +4417,18 @@ mod shader_tests {
                 assert_eq!(((c - r * 9.0) * 0.5, r * 0.25), (x, y));
             }
         }
+    }
+
+    /// The shader reads the pairs of materials as `Vertex::ground` writes them, and does not take them for windows.
+    #[test]
+    fn grounds_match_the_shader() {
+        use crate::types::{Vertex, GROUND_MATERIALS, MAT_CONCRETE, MAT_GROUND, MAT_ROCK};
+        let common = include_str!("shaders/common.wgsl");
+        assert!(common.contains(&format!("const MAT_GROUND: u32 = {MAT_GROUND}u;")));
+        assert!(common.contains(&format!("const GROUND_SLOTS: u32 = {}u;", GROUND_MATERIALS.len())));
+        assert!(include_str!("shaders/vs_static.wgsl").contains("code >= 1.0 && out.mat_id != MAT_GROUND"));
+        let v = Vertex::ground([0.0; 3], [0.0, 1.0, 0.0], [0.5; 3], MAT_CONCRETE, MAT_ROCK, 0.5);
+        assert_eq!((v.color[3], v.normal[3]), (MAT_GROUND + 5 + 2, -64));
     }
 
     #[test]

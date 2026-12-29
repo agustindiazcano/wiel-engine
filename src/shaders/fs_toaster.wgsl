@@ -120,6 +120,23 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(view_filter(tonemap_aces(lit)), 1.0);
 }
 
+// From far away the tiles of a texture show more than its detail: it fades into large patches, without
+// another read.
+fn calm(ar: vec4<f32>, lod: f32, p: vec2<f32>) -> vec4<f32> {
+    let far = smoothstep(1.5, 4.5, lod);
+    if (far <= 0.0) {
+        return ar;
+    }
+    let patches = 1.0 + (air_noise(p * 0.045) + 0.5 * air_noise(p * 0.17) - 0.75) * 0.30 * far;
+    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), far * 0.75) * patches, ar.a);
+}
+
+fn ground_texel(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, id: u32, scale: f32) -> vec4<f32> {
+    let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, scale);
+    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * scale, i32(id), round(suv.lod));
+    return calm(ar, suv.lod, in.world_pos.xz);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Derivatives need uniform control flow: take them before the emissive return.
@@ -152,12 +169,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(view_filter(tonemap_aces(seabed_color(in.world_pos.xyz, shadow))), 1.0);
     }
 
-    let mp = in.mat_params;
+    var mp = in.mat_params;
     if (in.mat_id == MAT_GLAZED_CERAMIC) {
         return shade(in, vec4<f32>(0.5, 0.5, 0.5, 0.20), mp);
     }
+    if (in.mat_id == MAT_GROUND) {
+        let g = ground_mix(in.ground, in.world_pos.xz);
+        mp = material_params(g.main);
+        var ar = ground_texel(in, dpx, dpy, g.main, mp.x);
+        // A second texture only along the borders.
+        if (g.share > 0.03) {
+            ar = mix(ar, ground_texel(in, dpx, dpy, g.other, material_params(g.other).x), g.share);
+        }
+        return shade(in, ar, mp);
+    }
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
-    let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
+    var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
+    if (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) {
+        ar = calm(ar, suv.lod, in.world_pos.xz);
+    }
     return shade(in, ar, mp);
 }
 
