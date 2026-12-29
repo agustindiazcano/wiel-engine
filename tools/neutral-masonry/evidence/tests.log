@@ -1,0 +1,10 @@
+test_exact_frame (test_witness.Witness.test_exact_frame) ... ok
+test_geometry_periodic_boundary (test_witness.Witness.test_geometry_periodic_boundary) ... ok
+test_pack_contract (test_witness.Witness.test_pack_contract) ... ok
+test_recorded_geometry_metrics (test_witness.Witness.test_recorded_geometry_metrics) ... ok
+test_source_hashes (test_witness.Witness.test_source_hashes) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.078s
+
+OK

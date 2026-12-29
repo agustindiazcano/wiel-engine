@@ -1,0 +1,25 @@
+{
+  "front_triangles": 8192,
+  "total_triangles": 8708,
+  "vertices": 5257,
+  "texture_bytes": 16777212,
+  "repeat_m": 1.77,
+  "mean_linear_rgb": [
+    0.19825960835668913,
+    0.1493600744190249,
+    0.10216823091295645
+  ],
+  "mean_roughness": 0.883886528015137,
+  "uv": "source top-down, v=1-(y+.5)/1024",
+  "height_m": [
+    -0.005944462463192687,
+    0.005999475629182223
+  ],
+  "sha256": {
+    "diff.jpg": "8adfc8febcd3cc054f142fccd9b994bbf70ba11a82add29e4cc73e45b279dbdd",
+    "nor_gl.jpg": "64a6d3a64c36caa251e1982347e48ec8938109a2728e7fe9b5756fd38699c11b",
+    "rough.jpg": "ab2b9b2c8b0ae6819b091a187cf3f21a754d13128d016d8ec840b7400dc6ff0c",
+    "uniform65.npz": "18429ba3ffe8099d5523d4ce7d654e0801304d2bd743c99f9ebbeebceb210c5f"
+  },
+  "scope": "Independent solid decorative masonry sample; illustrative displacement, no game or runtime integration"
+}
