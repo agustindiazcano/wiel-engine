@@ -1,0 +1,94 @@
+{
+  "coarse": {
+    "vertices": 744,
+    "triangles": 1488,
+    "meridian_rings": 31,
+    "azimuth": 24,
+    "meridian_sample_error_mm": 1.7678705924999427,
+    "radial_sagitta_mid_mm": 1.3420873719834963,
+    "volume_ml": 3021.4984661912963,
+    "manifold_edges": 2232,
+    "min_face_area_mm2": 15.117632649766444,
+    "bbox": [
+      [
+        -0.15687811072016258,
+        -0.15718829739767107,
+        0.003
+      ],
+      [
+        0.15687188927983745,
+        0.15656170260232896,
+        0.298
+      ]
+    ]
+  },
+  "matte": {
+    "vertices": 6720,
+    "triangles": 13440,
+    "meridian_rings": 84,
+    "azimuth": 80,
+    "meridian_sample_error_mm": 0.18784825099742938,
+    "radial_sagitta_mid_mm": 0.12094493973659493,
+    "volume_ml": 3097.692741333143,
+    "manifold_edges": 20160,
+    "min_face_area_mm2": 4.5334331442096465,
+    "bbox": [
+      [
+        -0.15687811072016258,
+        -0.15718829739767107,
+        0.003
+      ],
+      [
+        0.15687188927983745,
+        0.15656170260232896,
+        0.298
+      ]
+    ]
+  },
+  "glazed": {
+    "vertices": 6720,
+    "triangles": 13440,
+    "meridian_rings": 84,
+    "azimuth": 80,
+    "meridian_sample_error_mm": 0.18784825099742938,
+    "radial_sagitta_mid_mm": 0.12094493973659493,
+    "volume_ml": 3097.692741333143,
+    "manifold_edges": 20160,
+    "min_face_area_mm2": 4.5334331442096465,
+    "bbox": [
+      [
+        -0.15687811072016258,
+        -0.15718829739767107,
+        0.003
+      ],
+      [
+        0.15687188927983745,
+        0.15656170260232896,
+        0.298
+      ]
+    ]
+  },
+  "optimized": {
+    "vertices": 3304,
+    "triangles": 6608,
+    "meridian_rings": 59,
+    "azimuth": 56,
+    "meridian_sample_error_mm": 0.34793434520368244,
+    "radial_sagitta_mid_mm": 0.24679339408002016,
+    "volume_ml": 3092.673938287259,
+    "manifold_edges": 9912,
+    "min_face_area_mm2": 6.475932100627971,
+    "bbox": [
+      [
+        -0.15687811072016258,
+        -0.15718829739767107,
+        0.003
+      ],
+      [
+        0.15687188927983745,
+        0.15656170260232896,
+        0.298
+      ]
+    ]
+  }
+}
