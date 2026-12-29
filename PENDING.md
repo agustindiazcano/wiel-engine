@@ -2,6 +2,7 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [ ] 🟡 **Probar los suelos mezclados de `v0.1.23` en la web y con GL**, y medir el costo de sus bordes en un mapa muy pintado.
 - [ ] 🟡 **Pase 2D nuevo, `v0.1.9`** (`src/hud.rs`, `assets/font/`): falta probarlo en el navegador y con GL.
 - [x] **Renderer avanzado, `v0.1.8`** (`quality.rs`, `post.rs`): calidad configurable de PHOTOREAL. Ver `docs/PERFORMANCE_ARCHITECTURE.md`.
 - [x] **SOTA Graphics Phase 3A (`v0.1.16`, branch `feat/graphics-phase3a`)**: per-object velocity vectors (`Rg16Float` / `prev_model` for static, character, and creature batches feeding SGSR2-TAA and motion blur), 16×16 Stochastic Tile-Based Lighting (SRS up to 128 point lights in an L1-cached `256×2` `Rgba32Float` payload texture), 64×64 LUT branchless LTC Area Lights (`Renderer::push_area_light`), and exponential-depth Froxel Volumetric Fog & Spotlights (`80×45×32` / `160×90×64` with 6-neighbor variance clipping, `Renderer::push_spotlight`).

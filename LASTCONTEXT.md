@@ -2,6 +2,13 @@
 
 > **Last updated**: 2026-12-29
 
+## Grounds that mix, textures that do not repeat, frames apart (`v0.1.23`, branch `feat/ground-blend`)
+- `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
+- A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.
+- `copies` and `texels_apart` in `fs_photoreal.wgsl`: with hex-tiling on in the preset, soil and rock use two copies of the texture moved at random along bands, for color and relief. The plain PHOTOREAL reads one: two cost 2.9 ms there. `quiet` (PHOTOREAL) and `calm` (TOASTER) fade the tiles with the distance in every mode, without another read.
+- Cost, old, a copy of old, and new shaders in turns on EARTH OUTPOST (UHD 620, 1280x720, quiet PC), main pass p50: PHOTOREAL 15.6 / 14.1 / 14.4 ms, TOASTER 7.6 / 7.7 / 7.8, HIGH 15.9 / 16.0 / 16.3. The borders of a painted map have not been measured alone on a quiet PC.
+- `Renderer::draw_apart`: frames that go to an image of their own while the window keeps its picture.
+
 ## Ground that changes while playing (`v0.1.22`, branch `feat/live-ground`)
 - `Renderer::write_vertices` writes vertices over those of a mesh already on the GPU, without sending the whole list again. Indices, levels of detail and cached occluders stay, so it is for grounds and pools of triangles, not for props.
 - `Renderer::shape_chunk` gives a terrain chunk its new box and can draw it at full detail from any distance, since the simpler levels skip vertices.

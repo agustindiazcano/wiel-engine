@@ -236,29 +236,59 @@ fn specular_aa_roughness(roughness: f32, dndx: vec3<f32>, dndy: vec3<f32>) -> f3
     return sqrt(clamp(r2 + variance, 0.01, 0.96));
 }
 
-// Hex-tiling stochastic UV breakup (Mikkelsen / Heitz-Neyret) for zero grid repetition on terrain.
-fn sample_hex_albedo(uv: vec2<f32>, layer: i32, lod: f32) -> vec4<f32> {
-    let k = vec2<f32>(1.0, 1.7320508);
-    let s = uv * 0.42;
-    let g = vec2<f32>(s.x - s.y * 0.57735027, s.y * 1.15470054);
-    let i = floor(g);
-    let f = fract(g);
-    let v1 = i;
-    let v2 = i + select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), f.x > f.y);
-    let v3 = i + vec2<f32>(1.0, 1.0);
-    let b1 = 1.0 - max(f.x, f.y);
-    let b2 = abs(f.x - f.y);
-    let b3 = min(f.x, f.y);
-    let w = pow(vec3<f32>(b1, b2, b3), vec3<f32>(3.0));
-    let wn = w / max(w.x + w.y + w.z, 1e-4);
-    let o1 = vec2<f32>(air_hash(v1), air_hash(v1 + 19.3));
-    let o2 = vec2<f32>(air_hash(v2), air_hash(v2 + 19.3));
-    let o3 = vec2<f32>(air_hash(v3), air_hash(v3 + 19.3));
-    let c1 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o1, layer, lod);
-    let c2 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o2, layer, lod);
-    let c3 = textureSampleLevel(mat_albedo_rough, mat_sampler, uv + o3, layer, lod);
-    return c1 * wn.x + c2 * wn.y + c3 * wn.z;
+// Two copies of a texture moved at random, and how much there is of the second one. Which copies they are
+// changes along bands that wander, so no tile has the same neighbors twice and nothing repeats, with
+// two reads instead of the three of a hexagonal grid.
+struct Copies {
+    a: vec2<f32>,
+    b: vec2<f32>,
+    t: f32,
+};
+
+fn copies(uv: vec2<f32>) -> Copies {
+    let k = air_noise(uv * 0.37) * 8.0;
+    let i = floor(k);
+    let move_a = vec2<f32>(air_hash(vec2<f32>(i, 3.1)), air_hash(vec2<f32>(i, 17.7)));
+    let move_b = vec2<f32>(air_hash(vec2<f32>(i + 1.0, 3.1)), air_hash(vec2<f32>(i + 1.0, 17.7)));
+    return Copies(move_a, move_b, smoothstep(0.4, 0.6, k - i));
 }
+
+struct Texels {
+    ar: vec4<f32>,
+    nh: vec4<f32>,
+};
+
+fn texels(uv: vec2<f32>, layer: i32, suv: SurfaceUv) -> Texels {
+    if (FX && !FAR && scene.fx[4].w > 1.0) {
+        let sharp = exp2(scene.fx[5].x);
+        return Texels(
+            textureSampleGrad(mat_albedo_rough, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp),
+            textureSampleGrad(mat_normal_height, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp),
+        );
+    }
+    return Texels(textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, suv.lod), textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod));
+}
+
+// The mix of both copies, with the contrast that averaging takes away.
+fn texels_apart(uv: vec2<f32>, layer: i32, suv: SurfaceUv, c: Copies) -> Texels {
+    if (c.t <= 0.01) {
+        return texels(uv + c.a, layer, suv);
+    }
+    if (c.t >= 0.99) {
+        return texels(uv + c.b, layer, suv);
+    }
+    let a = texels(uv + c.a, layer, suv);
+    let b = texels(uv + c.b, layer, suv);
+    let gain = inverseSqrt(c.t * c.t + (1.0 - c.t) * (1.0 - c.t));
+    let ar = mix(a.ar, b.ar, c.t);
+    let nh = mix(a.nh, b.nh, c.t);
+    return Texels(vec4<f32>(max((ar.rgb - 0.5) * gain + 0.5, vec3<f32>(0.0)), ar.a), vec4<f32>((nh.rg - 0.5) * gain + 0.5, nh.ba));
+}
+
+// For `surface`: the material that shows through the first one along the borders of the ground, and how much.
+var<private> under: vec2<f32> = vec2<f32>(0.0);
+// Whether this pixel is of a ground that mixes: its slabs repeat as much as its grass.
+var<private> on_ground: bool = false;
 
 // Distance-attenuated WGSL Shader Twin micro-detail (< 8 m * zoom). Returns (dSlope.xy, dRough, dAlbedo).
 // Preserves the authored texture palette while adding subtle close-up micro-relief.
@@ -659,6 +689,17 @@ fn settle(s: Surface, geo_n: vec3<f32>, cap: f32) -> Surface {
     );
 }
 
+// What is left of the tiles of the ground fades with the distance.
+fn quiet(c: vec3<f32>, id: u32, dist: f32) -> vec3<f32> {
+    if (id != MAT_TERRAIN && id != MAT_ROCK) {
+        if (on_ground) {
+            return mix(c, vec3<f32>(0.5), smoothstep(20.0, 90.0, dist) * 0.75);
+        }
+        return c;
+    }
+    return mix(c, vec3<f32>(0.5), smoothstep(30.0, 110.0, dist) * 0.85);
+}
+
 fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, dndx: vec3<f32>, dndy: vec3<f32>, geo_n: vec3<f32>, v: vec3<f32>, dist: f32) -> Surface {
     let mp = in.mat_params;
     let world_pos = in.world_pos.xyz;
@@ -687,7 +728,12 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
     // Far away: the color of the texture on the plain shape.
     if (FAR) {
         var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(world_pos) * mp.x, layer, suv.lod);
-        ar = vec4<f32>(ar.rgb * large, ar.a);
+        if (under.y > 0.03) {
+            let id = u32(under.x);
+            let suv2 = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, material_params(id).x);
+            ar = mix(ar, textureSampleLevel(mat_albedo_rough, mat_sampler, suv2.uv, i32(id), suv2.lod), under.y);
+        }
+        ar = vec4<f32>(quiet(ar.rgb, in.mat_id, dist) * large, ar.a);
         return settle(Surface(in.tint.rgb, ar, 0.92, geo_n, mp), geo_n, snow_cap(in, geo_n, 0.5));
     }
 
@@ -712,17 +758,25 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
         fine = 1.0 - smoothstep(scene.fx[0].w * 0.70, scene.fx[0].w * 0.98, dist);
     }
     var pom_shadow = 1.0;
-    let pom_fade = fine * (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
+    let natural = FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK);
+    var apart = Copies(vec2<f32>(0.0), vec2<f32>(0.0), 0.0);
+    var near_copy = vec2<f32>(0.0);
+    if (natural) {
+        apart = copies(uv);
+        near_copy = select(apart.a, apart.b, apart.t > 0.5);
+    }
+    // On a border the relief would jump from one material to the other.
+    let pom_fade = (1.0 - 2.0 * under.y) * fine * (1.0 - smoothstep(12.0, 34.0, dist)) * (1.0 - smoothstep(1.0, 3.0, suv.lod)) * smoothstep(0.08, 0.2, facing);
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
         if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
-            uv = parallax_occlusion_uv(uv, shift, layer, suv.lod);
+            uv = parallax_occlusion_uv(uv + near_copy, shift, layer, suv.lod) - near_copy;
             if (FX && (local_lights.extra.z & 8u) != 0u) {
                 let l_sun = scene.sun_dir.xyz;
                 let l_face = dot(l_sun, geo_n);
                 if (l_face > 0.06) {
                     let l_shift = vec2<f32>(dot(l_sun, t_vec), dot(l_sun, b_vec)) / max(l_face, 0.28) * (mp.y * pom_fade * 1.15);
-                    pom_shadow = mix(1.0, parallax_self_shadow(uv, l_shift, layer, suv.lod), pom_fade);
+                    pom_shadow = mix(1.0, parallax_self_shadow(uv + near_copy, l_shift, layer, suv.lod), pom_fade);
                 }
             }
         }
@@ -730,19 +784,25 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
 
     var ar: vec4<f32>;
     var nh: vec4<f32>;
-    if (FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) && !FAR && dist < 140.0) {
-        // Hex-tiling eliminates visible grid repetition across wide terrain & rock planes
-        // without altering painted walls, concrete tiles, or industrial interiors.
-        ar = sample_hex_albedo(uv, layer, suv.lod);
-        nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
-    } else if (FX && scene.fx[4].w > 1.0) {
-        let sharp = exp2(scene.fx[5].x);
-        ar = textureSampleGrad(mat_albedo_rough, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp);
-        nh = textureSampleGrad(mat_normal_height, mat_sampler, uv, layer, suv.ddx_uv * sharp, suv.ddy_uv * sharp);
+    if (natural) {
+        let t = texels_apart(uv, layer, suv, apart);
+        ar = t.ar;
+        nh = t.nh;
     } else {
-        ar = textureSampleLevel(mat_albedo_rough, mat_sampler, uv, layer, suv.lod);
-        nh = textureSampleLevel(mat_normal_height, mat_sampler, uv, layer, suv.lod);
+        let t = texels(uv, layer, suv);
+        ar = t.ar;
+        nh = t.nh;
     }
+    if (under.y > 0.03) {
+        let id = u32(under.x);
+        let suv2 = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, material_params(id).x);
+        let t = texels(suv2.uv, i32(id), suv2);
+        // What stands higher covers the other one first: grass in the cracks, sand between the stones.
+        let k = clamp(under.y + (t.nh.a - nh.a) * under.y * 1.6, 0.0, 1.0);
+        ar = mix(ar, t.ar, k);
+        nh = mix(nh, t.nh, k);
+    }
+    ar = vec4<f32>(quiet(ar.rgb, in.mat_id, dist), ar.a);
 
     var normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
     var slope = nh.rg * 2.0 - 1.0;
@@ -828,8 +888,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let plane = cross(dp1, dp2);
     let underside = in.mat_id == MAT_FOLIAGE && dot(plane, v) * dot(plane, nominal_n) < 0.0;
     let geo_n = select(nominal_n, -nominal_n, underside);
-    let s = surface(in, dpx, dpy, dp1, dp2, dndx, dndy, geo_n, v, dist);
     var lit = in;
+    if (in.mat_id == MAT_GROUND) {
+        let g = ground_mix(in.ground, world_pos.xz);
+        lit.mat_id = g.main;
+        lit.mat_params = material_params(g.main);
+        on_ground = true;
+        under = vec2<f32>(f32(g.other), g.share);
+    }
+    let s = surface(lit, dpx, dpy, dp1, dp2, dndx, dndy, geo_n, v, dist);
     lit.tint = vec4<f32>(s.color, in.tint.w);
     return shade(lit, s.ar, s.ao, geo_n, s.n, s.mp, v, fog_col);
 }
