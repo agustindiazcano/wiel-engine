@@ -1,0 +1,11 @@
+{
+  "width": 640,
+  "height": 480,
+  "pixel_identical_fraction": 0.99921875,
+  "max_channel_delta_8bit": 4,
+  "mean_channel_delta_8bit": 0.0002823893229166667,
+  "rmse_8bit": 0.018553659510996745,
+  "structural_equivalence": "same geometry, UVs, textures, material, camera, lights, seed, samples; renderer may sample differently",
+  "rgb_rmse_8bit": 0.021423920626253264,
+  "rgb_mean_channel_delta_8bit": 0.0003765190972222222
+}

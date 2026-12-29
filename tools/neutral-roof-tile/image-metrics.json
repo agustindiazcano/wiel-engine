@@ -1,0 +1,39 @@
+{
+  "unique-overview": {
+    "pixel_exact_fraction": 0.997919341563786,
+    "max_abs_code": 7,
+    "rmse_code": 0.03981438414926426,
+    "mae_code": 0.0011176954732510288
+  },
+  "coarse-overview": {
+    "pixel_exact_fraction": 0.7240691358024691,
+    "max_abs_code": 120,
+    "rmse_code": 6.039147006874789,
+    "mae_code": 2.002158573388203
+  },
+  "linked-procedural-overview": {
+    "pixel_exact_fraction": 0.7382534979423868,
+    "max_abs_code": 93,
+    "rmse_code": 14.9564026506013,
+    "mae_code": 6.119646090534979
+  },
+  "unique-macro": {
+    "pixel_exact_fraction": 0.9789876543209877,
+    "max_abs_code": 18,
+    "rmse_code": 0.11914418188404148,
+    "mae_code": 0.009731138545953361
+  },
+  "coarse-macro": {
+    "pixel_exact_fraction": 0.00988641975308642,
+    "max_abs_code": 190,
+    "rmse_code": 17.91734986160342,
+    "mae_code": 11.192949245541838
+  },
+  "linked-procedural-macro": {
+    "pixel_exact_fraction": 0.001013991769547325,
+    "max_abs_code": 96,
+    "rmse_code": 29.040058346217467,
+    "mae_code": 24.007394238683126
+  },
+  "scope": "Matched decoded display RGB codes including Monte Carlo noise. Reuse comparison validates visual equivalence only for these two views; coarse/material comparisons are descriptive, not beauty scores."
+}
