@@ -1,0 +1,11 @@
+{
+  "fiber_triangles_full": 2000000,
+  "fiber_triangles_adaptive": 802384,
+  "fiber_reduction": 0.598808,
+  "far_RGB_8bit_MAE": 1.6872101414413547,
+  "far_RGB_RMSE": 3.989755535751791,
+  "pixels_mean_error_gt_2_fraction": 0.2370032714326951,
+  "centerline_error_bound_px": 0.3,
+  "test_cases": 500,
+  "notes": "image comparison includes Monte Carlo/different geometry, not perceptual equivalence or GPU benchmark"
+}
