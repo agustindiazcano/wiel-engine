@@ -120,21 +120,15 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(view_filter(tonemap_aces(lit)), 1.0);
 }
 
-// From far away the tiles of a texture show more than its detail: it fades into large patches, without
-// another read.
-fn calm(ar: vec4<f32>, lod: f32, p: vec2<f32>) -> vec4<f32> {
-    let far = smoothstep(1.5, 4.5, lod);
-    if (far <= 0.0) {
-        return ar;
-    }
-    let patches = 1.0 + (air_noise(p * 0.045) + 0.5 * air_noise(p * 0.17) - 0.75) * 0.30 * far;
-    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), far * 0.75) * patches, ar.a);
+// From far away the tiles of a texture show more than its detail: it fades, and the colors of the vertices stay.
+fn calm(ar: vec4<f32>, lod: f32) -> vec4<f32> {
+    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), smoothstep(1.5, 4.5, lod) * 0.75), ar.a);
 }
 
 fn ground_texel(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, id: u32, scale: f32) -> vec4<f32> {
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, scale);
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * scale, i32(id), round(suv.lod));
-    return calm(ar, suv.lod, in.world_pos.xz);
+    return calm(ar, suv.lod);
 }
 
 @fragment
@@ -186,7 +180,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
     var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
     if (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) {
-        ar = calm(ar, suv.lod, in.world_pos.xz);
+        ar = calm(ar, suv.lod);
     }
     return shade(in, ar, mp);
 }

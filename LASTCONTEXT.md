@@ -5,8 +5,8 @@
 ## Grounds that mix, textures that do not repeat, frames apart (branch `feat/ground-blend`, not published)
 - `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
 - A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.
-- `copies` and `texels_apart` in `fs_photoreal.wgsl`: soil and rock use two copies of the texture moved at random along bands. It took the place of the hexagonal grid, which only moved the color and not the relief, and works in every preset. `quiet` (PHOTOREAL) and `calm` (TOASTER, no extra reads) fade the tiles with the distance.
-- Cost, old against new shaders in turns on EARTH OUTPOST (UHD 620, 1280x720, another program using half of the GPU, so only a hint): main pass p50 67-71 to 80 ms in PHOTOREAL and 33-36 to 47 ms in TOASTER; p10 37 to 44 and 7.5 to 11.7. It has to be measured again on a quiet PC before publishing.
+- `copies` and `texels_apart` in `fs_photoreal.wgsl`: with hex-tiling on in the preset, soil and rock use two copies of the texture moved at random along bands, for color and relief. The plain PHOTOREAL reads one: two cost 2.9 ms there. `quiet` (PHOTOREAL) and `calm` (TOASTER) fade the tiles with the distance in every mode, without another read.
+- Cost, old, a copy of old, and new shaders in turns on EARTH OUTPOST (UHD 620, 1280x720, quiet PC), main pass p50: PHOTOREAL 15.6 / 14.1 / 14.4 ms, TOASTER 7.6 / 7.7 / 7.8, HIGH 15.9 / 16.0 / 16.3. The borders of a painted map have not been measured alone on a quiet PC.
 - `Renderer::draw_apart`: frames that go to an image of their own while the window keeps its picture.
 
 ## Ground that changes while playing (`v0.1.22`, branch `feat/live-ground`)

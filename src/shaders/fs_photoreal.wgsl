@@ -246,11 +246,11 @@ struct Copies {
 };
 
 fn copies(uv: vec2<f32>) -> Copies {
-    let k = (air_noise(uv * 0.31) + 0.35 * air_noise(uv * 0.93 + 5.0)) * 7.0;
+    let k = air_noise(uv * 0.37) * 8.0;
     let i = floor(k);
     let move_a = vec2<f32>(air_hash(vec2<f32>(i, 3.1)), air_hash(vec2<f32>(i, 17.7)));
     let move_b = vec2<f32>(air_hash(vec2<f32>(i + 1.0, 3.1)), air_hash(vec2<f32>(i + 1.0, 17.7)));
-    return Copies(move_a, move_b, smoothstep(0.35, 0.65, k - i));
+    return Copies(move_a, move_b, smoothstep(0.4, 0.6, k - i));
 }
 
 struct Texels {
@@ -697,7 +697,7 @@ fn quiet(c: vec3<f32>, id: u32, dist: f32) -> vec3<f32> {
         }
         return c;
     }
-    return mix(c, vec3<f32>(0.5), smoothstep(50.0, 190.0, dist) * 0.65);
+    return mix(c, vec3<f32>(0.5), smoothstep(30.0, 110.0, dist) * 0.85);
 }
 
 fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, dndx: vec3<f32>, dndy: vec3<f32>, geo_n: vec3<f32>, v: vec3<f32>, dist: f32) -> Surface {
@@ -758,7 +758,7 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
         fine = 1.0 - smoothstep(scene.fx[0].w * 0.70, scene.fx[0].w * 0.98, dist);
     }
     var pom_shadow = 1.0;
-    let natural = in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK;
+    let natural = FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK);
     var apart = Copies(vec2<f32>(0.0), vec2<f32>(0.0), 0.0);
     var near_copy = vec2<f32>(0.0);
     if (natural) {
