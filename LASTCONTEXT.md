@@ -2,7 +2,7 @@
 
 > **Last updated**: 2026-12-29
 
-## Grounds that mix, textures that do not repeat, frames apart (branch `feat/ground-blend`, not published)
+## Grounds that mix, textures that do not repeat, frames apart (`v0.1.23`, branch `feat/ground-blend`)
 - `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
 - A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.
 - `copies` and `texels_apart` in `fs_photoreal.wgsl`: with hex-tiling on in the preset, soil and rock use two copies of the texture moved at random along bands, for color and relief. The plain PHOTOREAL reads one: two cost 2.9 ms there. `quiet` (PHOTOREAL) and `calm` (TOASTER) fade the tiles with the distance in every mode, without another read.
