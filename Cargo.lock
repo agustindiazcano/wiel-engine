@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "wiel_engine"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "bytemuck",
  "cpal",
