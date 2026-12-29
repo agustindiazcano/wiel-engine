@@ -1,0 +1,20 @@
+{
+  "matte": {
+    "highpass_cross_seed_correlation": 0.0834328860429081,
+    "highpass_std_codes": 1.1561302851807749,
+    "repeat_rmse_srgb": 0.005839794124072044
+  },
+  "photo": {
+    "highpass_cross_seed_correlation": 0.9770189413617495,
+    "highpass_std_codes": 7.5509951549412495,
+    "repeat_rmse_srgb": 0.0063996251081648884
+  },
+  "mapped": {
+    "highpass_cross_seed_correlation": 0.9733015302236795,
+    "highpass_std_codes": 7.67441114656061,
+    "repeat_rmse_srgb": 0.007033167585019677
+  },
+  "overview_photo_vs_mapped_rmse_srgb": 0.007603178582164515,
+  "macro_photo_vs_mapped_rmse_srgb": 0.01689038042628979,
+  "grazing_photo_vs_mapped_rmse_srgb": 0.0844654547508285
+}
