@@ -18,9 +18,13 @@ pub struct GpuMesh {
     pub shadow: Range<u32>,
     /// Terrain tiles, empty for every other mesh.
     pub chunks: Vec<Chunk>,
+    /// Terrain tiles drawn only at full detail, because their vertices changed (`shape_chunk`).
+    whole: Vec<bool>,
     /// Bounding radius around the box center, in object space.
     pub radius: f32,
     base_vertex: u32,
+    /// Vertices of the mesh.
+    count: u32,
     /// Lowest and highest corner of the box, in object space.
     pub(crate) bounds: [Vec3; 2],
     /// Meters that the wind may move it (`apply_wind` in vs_static.wgsl).
@@ -60,6 +64,21 @@ impl GpuMesh {
     pub fn base_vertex(&self) -> u32 {
         self.base_vertex
     }
+
+    /// Whether terrain tile `k` leaves out its simpler levels.
+    pub fn is_whole(&self, k: usize) -> bool {
+        self.whole.get(k).is_some_and(|w| *w)
+    }
+
+    /// New box of terrain tile `k`, and whether it leaves out its simpler levels: they skip vertices, and with them
+    /// what was written there.
+    pub(crate) fn shape_chunk(&mut self, k: usize, min: Vec3, max: Vec3, whole: bool) {
+        let Some(c) = self.chunks.get_mut(k) else { return };
+        (c.min, c.max) = (min, max);
+        self.whole[k] = whole;
+        self.bounds = [self.bounds[0].min(min), self.bounds[1].max(max)];
+        self.radius = (self.bounds[1] - self.bounds[0]).length() * 0.5;
+    }
 }
 
 pub struct GeometryArena {
@@ -97,6 +116,8 @@ impl GeometryArena {
                         .iter()
                         .map(|c| Chunk { lods: c.lods.iter().map(absolute).collect(), ..*c })
                         .collect(),
+                    whole: vec![false; m.chunks.len()],
+                    count: m.vertices.len() as u32,
                     base_vertex,
                     bounds: [lo, hi],
                     sway: if m.vertices.iter().any(|v| v.normal[3] > 0) { 0.19 } else { 0.0 },
@@ -116,10 +137,20 @@ impl GeometryArena {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
         };
         Self {
-            vertex_buffer: buffer("geometry_vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX),
+            vertex_buffer: buffer("geometry_vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST),
             index_buffer: buffer("geometry_indices", bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             meshes,
             has_base_vertex,
+        }
+    }
+
+    /// Writes vertices over those of `mesh`, from its vertex `first` on. Whatever does not fit is left out.
+    pub fn write_vertices(&self, queue: &wgpu::Queue, mesh: usize, first: u32, vertices: &[Vertex]) {
+        let Some(m) = self.meshes.get(mesh) else { return };
+        let fits = (m.count.saturating_sub(first) as usize).min(vertices.len());
+        if fits > 0 {
+            let at = (m.base_vertex + first) as u64 * std::mem::size_of::<Vertex>() as u64;
+            queue.write_buffer(&self.vertex_buffer, at, bytemuck::cast_slice(&vertices[..fits]));
         }
     }
 

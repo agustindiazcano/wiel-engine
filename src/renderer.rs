@@ -1269,6 +1269,21 @@ impl Renderer {
         self.invalidate_static_shadows();
     }
 
+    /// Writes vertices over those of a mesh, from its vertex `first` on, counted as in its `OptimizedMesh`. The
+    /// indices and the levels of detail stay, and so do its cached occluders: for grounds that sink and pools of
+    /// triangles, not for props. `set_meshes` brings the original back. Call it before `begin_frame`.
+    pub fn write_vertices(&mut self, mesh: impl Into<MeshIndex>, first: u32, vertices: &[Vertex]) {
+        self.arena.write_vertices(&self.queue, mesh.into().0, first, vertices);
+    }
+
+    /// New box of tile `chunk` of a terrain mesh whose vertices changed. `whole` draws it at full detail from any
+    /// distance, since the simpler levels skip vertices.
+    pub fn shape_chunk(&mut self, mesh: impl Into<MeshIndex>, chunk: usize, min: Vec3, max: Vec3, whole: bool) {
+        if let Some(m) = self.arena.meshes.get_mut(mesh.into().0) {
+            m.shape_chunk(chunk, min, max, whole);
+        }
+    }
+
     pub fn size(&self) -> (u32, u32) {
         self.size
     }
@@ -3480,7 +3495,7 @@ fn draw_terrain_chunks(
 /// Index ranges of the visible chunks, contiguous ones merged.
 fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl FnMut(std::ops::Range<u32>)) {
     let mut run: Option<std::ops::Range<u32>> = None;
-    for chunk in &mesh.chunks {
+    for (k, chunk) in mesh.chunks.iter().enumerate() {
         let center = (chunk.min + chunk.max) * 0.5;
         if !view.frustum.contains_sphere(center, chunk.max.distance(center)) {
             continue;
@@ -3489,7 +3504,8 @@ fn visible_terrain_ranges(mesh: &GpuMesh, view: &TerrainView<'_>, mut draw: impl
         if d2 < view.from2 || d2 >= view.to2 {
             continue;
         }
-        let range = chunk.lods[pick_lod(&chunk.lods, d2 * view.lod_slope * view.lod_slope)].range.clone();
+        let level = if mesh.is_whole(k) { 0 } else { pick_lod(&chunk.lods, d2 * view.lod_slope * view.lod_slope) };
+        let range = chunk.lods[level].range.clone();
         match &mut run {
             Some(r) if r.end == range.start => r.end = range.end,
             _ => {
