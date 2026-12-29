@@ -1,6 +1,11 @@
 # LASTCONTEXT.md — Latest Context (Wiel Engine)
 
-> **Last updated**: 2026-12-28
+> **Last updated**: 2026-12-29
+
+## Ground that changes while playing (`v0.1.22`, branch `feat/live-ground`)
+- `Renderer::write_vertices` writes vertices over those of a mesh already on the GPU, without sending the whole list again. Indices, levels of detail and cached occluders stay, so it is for grounds and pools of triangles, not for props.
+- `Renderer::shape_chunk` gives a terrain chunk its new box and can draw it at full detail from any distance, since the simpler levels skip vertices.
+- `set_meshes` brings the original back. The box of the whole mesh only grows until then.
 
 ## Smoke seen from above (`v0.1.21`, branch `feat/smoke-above`)
 - A sheet can hold pictures taken from above: the third number of the second `vec4` of a frame is 1. Those always face the camera, move toward it so that they do not sink into the ground, and are not cut at the foot. The game chooses which ones to submit.
