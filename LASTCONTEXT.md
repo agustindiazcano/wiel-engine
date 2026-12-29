@@ -154,3 +154,6 @@ CPU visibility testing is opt-in. The renderer defaults to disabled. The web pac
 
 ## Neutral static diffuse transport study (2026-12-26)
 - Offline tools/neutral-light-bake: bounded cosine BVH trace, reciprocal conservative exchange, explicit unresolved power, normalized RGB solve, cached geometry relight and scene-bound corner radiance. Eight tests and Blender neutral fixture/gallery exercised; no engine shader, runtime or default change. Reference comparison and limitations documented in the tool README.
+
+## Neutral baked-radiance viewer (2026-12-26)
+- Related to static diffuse bake PR: native standalone example reads scene-bound NLB1 mesh, exact indexed corners, half-float radiance, correct front/back, HDR audit or display-only. Actual neutral gallery 72.32% fewer vertex/index bytes; software native/CPU image controls, independent QA, no real GPU FPS or game integration. Reproduction and limits in tools/neutral-light-bake/README.md.
