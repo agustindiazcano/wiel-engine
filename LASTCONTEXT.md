@@ -2,6 +2,10 @@
 
 > **Last updated**: 2026-12-29
 
+## The shine of the soil no longer draws its tiles (`v0.1.24`, branch `fix/ground-shine`)
+- What still repeated on the grass was not its color: the polished patches in its roughness reflected the sun. `calm` (TOASTER) and `surface` (PHOTOREAL) fade them into matte, only for `MAT_TERRAIN`. Ice, rock and concrete keep their shine.
+- Main pass p50 on EARTH OUTPOST (UHD 620, 1280x720), `v0.1.23` / a copy of it / this: PHOTOREAL 14.4 / 15.8 / 14.4 ms, TOASTER 7.8 / 7.8 / 7.6. HIGH was not measured well: another program was using the PC.
+
 ## Grounds that mix, textures that do not repeat, frames apart (`v0.1.23`, branch `feat/ground-blend`)
 - `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
 - A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.

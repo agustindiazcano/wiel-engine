@@ -802,7 +802,9 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
         ar = mix(ar, t.ar, k);
         nh = mix(nh, t.nh, k);
     }
-    ar = vec4<f32>(quiet(ar.rgb, in.mat_id, dist), ar.a);
+    // The polished patches of the soil draw the tile under the sun, better than its color does.
+    let matte = select(ar.a, mix(ar.a, max(ar.a, 0.92), smoothstep(8.0, 30.0, dist)), in.mat_id == MAT_TERRAIN);
+    ar = vec4<f32>(quiet(ar.rgb, in.mat_id, dist), matte);
 
     var normal_strength = mix(0.45, 1.0, 1.0 - smoothstep(22.0, 62.0, dist));
     var slope = nh.rg * 2.0 - 1.0;
