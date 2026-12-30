@@ -74,7 +74,15 @@ fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(view_filter(glow), 0.0);
     }
-    let q = in.uv * 1.9 + in.params.xy * 61.0;
+    let time = scene.camera_pos.w;
+    let heat_k = clamp(in.params.z, 0.0, 1.0);
+    // Thermal convection rises faster in active flames than in cooling smoke.
+    let rise = time * (0.42 + 1.35 * heat_k);
+    let q_base = in.uv * 1.9 + in.params.xy * 61.0 + vec2<f32>(0.0, -rise);
+    // 1-step domain warping makes smoke curl and fire lick organically over time.
+    let warp_a = billow(q_base * 1.15 + vec2<f32>(time * 0.35, -time * 0.65)) - 0.5;
+    let warp_b = billow(q_base * 1.15 + vec2<f32>(-time * 0.28 + 7.3, -time * 0.52 + 3.1)) - 0.5;
+    let q = q_base + vec2<f32>(warp_a, warp_b) * (0.28 + 0.36 * heat_k);
     let noise = billow(q) * 0.62 + billow(q * 2.7 + 11.0) * 0.38;
     // Billows eat the edge, and the whole puff as it fades
     let body = (1.0 - r2) * 1.15 - (1.0 - noise) * 1.05 + 0.10 - in.params.w * 0.85;
