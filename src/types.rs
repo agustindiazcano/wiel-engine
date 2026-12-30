@@ -258,6 +258,12 @@ impl InstanceRaw {
         glam::Vec3::new(self.rows[0][3], self.rows[1][3], self.rows[2][3])
     }
 
+    /// Red, green and blue of its tint.
+    #[inline]
+    pub(crate) fn tint(&self) -> [f32; 3] {
+        [self.color[0], self.color[1], self.color[2]].map(f16_to_f32)
+    }
+
     #[inline]
     pub(crate) fn yaw(&self) -> f32 {
         self.rows[2][0].atan2(self.rows[0][0])
@@ -285,6 +291,14 @@ impl InstanceRaw {
             attributes: &Self::ATTRIBS,
         }
     }
+}
+
+/// IEEE binary16 to binary32, for the finite ones.
+#[inline]
+fn f16_to_f32(h: u16) -> f32 {
+    let (exp, frac) = ((h >> 10) & 31, (h & 1023) as f32 / 1024.0);
+    let v = if exp == 0 { frac * 2.0_f32.powi(-14) } else { (1.0 + frac) * 2.0_f32.powi(exp as i32 - 15) };
+    if h & 0x8000 != 0 { -v } else { v }
 }
 
 /// IEEE binary32 to binary16, round to nearest even.
@@ -523,6 +537,9 @@ mod tests {
 
     #[test]
     fn half_floats() {
+        for v in [0.0, 0.25, 0.7, 1.0, 1.15, -2.0, 60.0, 2.0_f32.powi(-20)] {
+            assert!((f16_to_f32(f32_to_f16(v)) - v).abs() <= v.abs() * 0.001, "{v}");
+        }
         assert_eq!(f32_to_f16(0.0), 0x0000);
         assert_eq!(f32_to_f16(1.0), 0x3c00);
         assert_eq!(f32_to_f16(0.5), 0x3800);

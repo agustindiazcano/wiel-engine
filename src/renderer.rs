@@ -601,6 +601,8 @@ pub struct Renderer {
     // Per-frame culling & mode state
     frustum: Frustum,
     camera_pos: Vec3,
+    /// Pixels that one radian takes at the center of the picture being drawn.
+    pixels_per_radian: f32,
     /// Geometric error allowed per meter of distance (see `LOD_ERROR_PX`).
     lod_slope: f32,
     shadow_center: Vec3,
@@ -1222,6 +1224,7 @@ impl Renderer {
             frustum: Frustum::from_view_proj(Mat4::IDENTITY),
             camera_pos: Vec3::ZERO,
             lod_slope: 0.0,
+            pixels_per_radian: 1.0,
             shadow_center: Vec3::ZERO,
             sun_dir: Vec3::Y,
             culled_count: 0,
@@ -1425,6 +1428,7 @@ impl Renderer {
         let cot = view_proj.row(1).truncate().length();
         let height = if self.advanced { self.post.drawn.1 } else { self.size.1 };
         let pixels_per_radian = cot * height as f32 * 0.5;
+        self.pixels_per_radian = pixels_per_radian;
         self.lod_slope = self.by_mode(LOD_ERROR_PX) / pixels_per_radian.max(1.0);
         self.min_angle = MIN_ANGULAR_RADIUS;
         self.detail2 = f32::MAX;
@@ -2281,7 +2285,7 @@ impl Renderer {
         let mesh_idx = mesh.0;
         if rigid && self.advanced && self.quality.impostors && radius > 0.0 {
             let scale = instance.max_scale();
-            if self.impostors.try_submit(mesh_idx, instance.translation(), scale, instance.yaw(), [1.0, 1.0, 1.0], d2) {
+            if self.impostors.try_submit(mesh_idx, instance.translation(), scale, instance.yaw(), instance.tint(), d2, self.pixels_per_radian) {
                 return None;
             }
         }

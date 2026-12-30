@@ -12,6 +12,8 @@ use crate::types::MeshIndex;
 const OCT_GRID: usize = 8;
 const CELL_PX: usize = 32;
 const ATLAS_SIZE: usize = OCT_GRID * CELL_PX; // 256x256 per registered mesh (512 KB total RGBA albedo+normal)
+/// How much a picture may be stretched on the screen. Beyond it the texels show and the mesh is drawn instead.
+const MOST_STRETCH: f32 = 1.25;
 const MAX_IMPOSTOR_MESHES: usize = 16;
 const MAX_IMPOSTOR_INSTANCES: usize = 4096;
 
@@ -96,8 +98,19 @@ impl ImpostorBank {
     }
 
     /// Attempts to substitute a distant static instance with an octahedral impostor quad.
-    /// Returns `true` if handled as an impostor (caller skips the full 3D mesh submission).
-    pub fn try_submit(&mut self, mesh_idx: usize, pos: Vec3, scale: f32, yaw: f32, tint: [f32; 3], dist2: f32) -> bool {
+    /// Returns `true` if handled as an impostor (caller skips the full 3D mesh submission). `pixels_per_radian` is that
+    /// of the picture being drawn: whatever looks larger than its cell of the atlas keeps its mesh.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_submit(
+        &mut self,
+        mesh_idx: usize,
+        pos: Vec3,
+        scale: f32,
+        yaw: f32,
+        tint: [f32; 3],
+        dist2: f32,
+        pixels_per_radian: f32,
+    ) -> bool {
         let Some(&Some(layer)) = self.lookup.get(mesh_idx) else {
             return false;
         };
@@ -106,6 +119,10 @@ impl ImpostorBank {
             return false;
         }
         let world_r = atlas.radius * scale;
+        let sharp = 2.0 * world_r * pixels_per_radian / (CELL_PX as f32 * MOST_STRETCH);
+        if dist2 < sharp * sharp {
+            return false;
+        }
         let center = Vec3::new(pos.x, pos.y + atlas.center_y * scale, pos.z);
         self.pending.push(ImpostorInstGpu {
             pos_r: [center.x, center.y, center.z, world_r],
@@ -421,5 +438,25 @@ mod tests {
         assert!(atlas.radius > 0.5);
         let covered = atlas.albedo.chunks_exact(4).filter(|px| px[3] > 0).count();
         assert!(covered > 100, "expected rasterized pixels, got {covered}");
+    }
+
+    #[test]
+    fn only_what_looks_small_becomes_a_picture() {
+        let vertices = vec![
+            Vertex::pack([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.2, 0.6, 0.15]),
+            Vertex::pack([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.2, 0.6, 0.15]),
+            Vertex::pack([0.0, 6.0, 0.0], [0.0, 0.0, 1.0], [0.3, 0.7, 0.2]),
+        ];
+        let mesh = optimize(MeshData { vertices, indices: vec![0, 1, 2] }, MeshTraits::default());
+        let mut bank = ImpostorBank::new(1);
+        bank.register(MeshIndex(0), &mesh, 50.0);
+        let radius = bank.atlases[0].radius;
+        let mut at = |d: f32, ppr: f32| bank.try_submit(0, Vec3::ZERO, 1.0, 0.0, [0.5, 0.6, 0.7], d * d, ppr);
+        for ppr in [300.0, 900.0, 3000.0] {
+            let limit = (2.0 * radius * ppr / (CELL_PX as f32 * MOST_STRETCH)).max(50.0);
+            assert!(!at(limit * 0.98, ppr), "{ppr}: stretched");
+            assert!(at(limit * 1.02, ppr), "{ppr}: small enough");
+        }
+        assert_eq!(bank.pending[0].tint_layer, [0.5, 0.6, 0.7, 0.0]);
     }
 }

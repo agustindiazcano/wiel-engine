@@ -74,6 +74,9 @@ fn fs_impostor(in: ImpOut) -> @location(0) vec4<f32> {
     }
     let n_pack = textureSample(imp_normal, imp_sampler, atlas_uv, layer);
     let ln = normalize(n_pack.xyz * 2.0 - 1.0);
+    // Around the mesh the atlas is empty (black, half a shade): take out of the filtered texel what came from there.
+    let base = alb.rgb / alb.a;
+    let shade = (n_pack.a - 0.5 * (1.0 - alb.a)) / alb.a;
     let c = cos(in.yaw);
     let s = sin(in.yaw);
     let n = normalize(vec3<f32>(ln.x * c - ln.z * s, ln.y, ln.x * s + ln.z * c));
@@ -83,7 +86,7 @@ fn fs_impostor(in: ImpOut) -> @location(0) vec4<f32> {
     let back_sss = max(dot(-n, l), 0.0) * 0.25;
     let direct = scene.sun_color.rgb * ((ndotl + back_sss) * 2.2 * cloud_shade(in.world_pos));
     let hemi = mix(scene.ground_color.rgb, scene.sky_color.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * scene.sun_dir.w;
-    var col = alb.rgb * in.tint_layer.rgb * (direct + hemi * n_pack.a);
+    var col = base * in.tint_layer.rgb * (direct + hemi * shade);
 
     let to_cam = scene.camera_pos.xyz - in.world_pos;
     let dist = length(to_cam);
