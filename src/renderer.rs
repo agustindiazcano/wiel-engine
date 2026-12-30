@@ -153,8 +153,8 @@ struct BloomResources {
 }
 
 /// Bits of `Renderer::skip`. `pixels` shrinks the scissor to one pixel: only vertex work is left.
-/// `prepass` keeps the image and only turns the optimization off.
-pub const SKIP_NAMES: [&str; 8] = ["terrain", "grass", "props", "characters", "creatures", "sky", "pixels", "prepass"];
+/// `prepass` and `order` keep the image and only turn the optimization off.
+pub const SKIP_NAMES: [&str; 9] = ["terrain", "grass", "props", "characters", "creatures", "sky", "pixels", "prepass", "order"];
 
 /// Milliseconds spent on the CPU in the steps of `render` that can block.
 #[derive(Copy, Clone, Debug, Default)]
@@ -3089,8 +3089,12 @@ impl Renderer {
                 main_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
                 let mut on_plain = false;
 
+                // Grounds go from the last mesh to the first: those that lie over another one hide it
+                // before its pixels are shaded.
+                let last = self.draw_batches.len();
                 for terrain_pass in [false, true] {
-                    for batch in &self.draw_batches {
+                    for k in 0..last {
+                        let batch = &self.draw_batches[if terrain_pass && !skips(8) { last - 1 - k } else { k }];
                         let mesh = &self.arena.meshes[batch.mesh_idx];
                         if mesh.chunks.is_empty() == terrain_pass || mesh.traits.water || culling.is_some() && !terrain_pass {
                             continue;

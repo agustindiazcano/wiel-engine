@@ -117,6 +117,20 @@ main pass time, prepass included:
 
 Between 4 and 59 pixels per capture change, where two surfaces share the same depth. The other modes and backends were not timed.
 
+## Grounds that lie over others go first (2026-12-29)
+
+Meshes with terrain chunks are drawn from the last one of the content to the first. A game that lays fine ground over a coarse
+one (craters) registers it later, so the coarse one used to be shaded whole and then covered. Console `omit order` goes back.
+
+SNOW TOWN of Wiel RTS with forty craters, LOW, 1280x720, UHD 620, both orders in turns (A B B A) in one process, main pass:
+
+| View | What the craters cost, before | Now |
+|---|---|---|
+| From above, craters all over the screen (6 blocks) | 19.1 ms (17.8 to 21.6) | 4.8 ms (3.4 to 5.2) |
+| From afar (8 blocks) | not conclusive: about 0.8 ms less, with a noise of 2 | |
+
+Without craters nothing changes. In TOASTER and the plain PHOTOREAL, 12 pixels at most change, by 1 or 2 levels of 255.
+
 ## Compared with Three.js
 
 Measured on one frame of the real map (UHD 620, 1920x1009, TOASTER, `bench/realmap`): engine 64 FPS, Three.js with
