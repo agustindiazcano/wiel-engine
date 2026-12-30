@@ -52,6 +52,16 @@ pub struct TacticalCamera {
     recoil: Vec2,
     /// Scripted `(eye, look_at)` override used by in-engine cinematics.
     pub cinematic: Option<(Vec3, Vec3)>,
+    /// Elapsed camera clock (seconds); transitions glide smoothly once ticking.
+    clock: f32,
+    /// Active perspective transition source `(eye, look_at, fov_y_rad, near)` and progress `0..1`.
+    blend_from: Option<(Vec3, Vec3, f32, f32)>,
+    blend_t: f32,
+    /// Squared-trauma shake accumulator (`0..1`) for punchy explosions with micro-roll.
+    trauma: f32,
+    /// Smoothed target velocity for subtle follow look-ahead inertia.
+    target_vel: Vec3,
+    prev_desired: Option<Vec3>,
 }
 
 impl TacticalCamera {
@@ -77,6 +87,80 @@ impl TacticalCamera {
             sight_fov: FPS_FOV_DEG,
             recoil: Vec2::ZERO,
             cinematic: None,
+            clock: 0.0,
+            blend_from: None,
+            blend_t: 1.0,
+            trauma: 0.0,
+            target_vel: Vec3::ZERO,
+            prev_desired: None,
+        }
+    }
+
+    fn begin_transition(&mut self) {
+        if self.clock <= 0.0 || self.cinematic.is_some() {
+            return;
+        }
+        let eye = self.eye_position();
+        let look = self.current_look_at(eye);
+        let (fov, near) = self.current_fov_near();
+        self.blend_from = Some((eye, look, fov, near));
+        self.blend_t = 0.0;
+    }
+
+    fn blend_weight(&self) -> f32 {
+        let t = self.blend_t.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        1.0 - inv * inv * inv
+    }
+
+    fn raw_eye_position(&self) -> Vec3 {
+        match self.mode {
+            CameraMode::FirstPerson => self.fps_eye,
+            _ => {
+                let cos_p = self.pitch.cos();
+                let offset = Vec3::new(
+                    cos_p * self.yaw.sin(),
+                    self.pitch.sin(),
+                    cos_p * self.yaw.cos(),
+                ) * self.distance;
+                self.target + offset
+            }
+        }
+    }
+
+    fn raw_look_at(&self, raw_eye: Vec3) -> Vec3 {
+        match self.mode {
+            CameraMode::FirstPerson => raw_eye + self.fps_forward() * 8.0,
+            _ => self.target,
+        }
+    }
+
+    fn raw_fov_near(&self) -> (f32, f32) {
+        match self.mode {
+            CameraMode::FirstPerson => (self.fps_fov().to_radians(), FPS_NEAR),
+            _ => (self.fov_y, self.near),
+        }
+    }
+
+    fn current_look_at(&self, eye: Vec3) -> Vec3 {
+        let raw_eye = self.raw_eye_position();
+        let dst = self.raw_look_at(raw_eye);
+        if let Some((_, from_look, _, _)) = self.blend_from {
+            from_look.lerp(dst, self.blend_weight())
+        } else if self.mode == CameraMode::FirstPerson {
+            eye + self.fps_forward()
+        } else {
+            self.target
+        }
+    }
+
+    fn current_fov_near(&self) -> (f32, f32) {
+        let (dst_fov, dst_near) = self.raw_fov_near();
+        if let Some((_, _, from_fov, from_near)) = self.blend_from {
+            let w = self.blend_weight();
+            (from_fov + (dst_fov - from_fov) * w, from_near + (dst_near - from_near) * w)
+        } else {
+            (dst_fov, dst_near)
         }
     }
 
@@ -85,6 +169,7 @@ impl TacticalCamera {
     }
 
     pub fn toggle_mode(&mut self, player_eye: Vec3, player_yaw: f32) {
+        self.begin_transition();
         match self.mode {
             CameraMode::Tactical3rd | CameraMode::Command => {
                 self.mode = CameraMode::FirstPerson;
@@ -145,12 +230,21 @@ impl TacticalCamera {
     }
 
     pub fn update(&mut self, dt: f32) {
-        let back = self.recoil * (1.0 - (-7.0 * dt.max(0.0)).exp());
+        let dt = dt.max(0.0);
+        self.clock += dt;
+        let back = self.recoil * (1.0 - (-7.0 * dt).exp());
         self.recoil -= back;
         self.fps_yaw -= back.x;
         self.fps_pitch -= back.y;
+        if self.blend_from.is_some() {
+            self.blend_t = (self.blend_t + dt / 0.28).min(1.0);
+            if self.blend_t >= 1.0 {
+                self.blend_from = None;
+            }
+        }
+        self.trauma = (self.trauma - dt * 2.2).max(0.0);
         if self.shake_time > 0.0 {
-            self.shake_time = (self.shake_time - dt.max(0.0)).max(0.0);
+            self.shake_time = (self.shake_time - dt).max(0.0);
             if self.shake_time == 0.0 {
                 self.shake_intensity = 0.0;
             }
@@ -158,17 +252,26 @@ impl TacticalCamera {
     }
 
     fn shake_offset(&self) -> Vec3 {
+        let mut out = Vec3::ZERO;
         if self.shake_time > 0.0 {
             let t = self.shake_time;
             let amp = self.shake_intensity * (t * 4.0).clamp(0.0, 1.0);
-            Vec3::new(
+            out += Vec3::new(
                 (t * 67.3).sin() * amp,
                 (t * 53.7).cos() * amp * 0.6,
                 (t * 43.1).sin() * amp,
-            )
-        } else {
-            Vec3::ZERO
+            );
         }
+        if self.trauma > 0.001 {
+            let sq = self.trauma * self.trauma;
+            let c = self.clock;
+            out += Vec3::new(
+                (c * 47.0).sin() * sq * 0.22,
+                (c * 59.0).cos() * sq * 0.16,
+                (c * 37.0).sin() * sq * 0.22,
+            );
+        }
+        out
     }
 
     pub fn eye_position(&self) -> Vec3 {
@@ -176,18 +279,13 @@ impl TacticalCamera {
         if let Some((eye, _)) = self.cinematic {
             return eye + shake;
         }
-        match self.mode {
-            CameraMode::FirstPerson => self.fps_eye + shake,
-            _ => {
-                let cos_p = self.pitch.cos();
-                let offset = Vec3::new(
-                    cos_p * self.yaw.sin(),
-                    self.pitch.sin(),
-                    cos_p * self.yaw.cos(),
-                ) * self.distance;
-                self.target + offset + shake
-            }
-        }
+        let dst = self.raw_eye_position();
+        let base = if let Some((from_eye, _, _, _)) = self.blend_from {
+            from_eye.lerp(dst, self.blend_weight())
+        } else {
+            dst
+        };
+        base + shake
     }
 
     /// Forward ground-plane movement vector (XZ mapped to Vec2 x, y).
@@ -217,27 +315,27 @@ impl TacticalCamera {
         if let Some((_, look_at)) = self.cinematic {
             return Mat4::look_at_rh(eye, look_at, Vec3::Y);
         }
-        match self.mode {
-            CameraMode::FirstPerson => Mat4::look_at_rh(eye, eye + self.fps_forward(), Vec3::Y),
-            _ => Mat4::look_at_rh(eye, self.target, Vec3::Y),
-        }
+        let look = self.current_look_at(eye);
+        let roll = if self.trauma > 0.001 {
+            self.trauma * self.trauma * 0.028 * (self.clock * 41.0).sin()
+        } else {
+            0.0
+        };
+        let up = if roll.abs() > 1e-5 {
+            let fwd = (look - eye).normalize_or(Vec3::Z);
+            glam::Quat::from_axis_angle(fwd, roll) * Vec3::Y
+        } else {
+            Vec3::Y
+        };
+        Mat4::look_at_rh(eye, look, up)
     }
 
     pub fn proj_matrix(&self) -> Mat4 {
         if self.cinematic.is_some() {
             return Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far);
         }
-        match self.mode {
-            CameraMode::FirstPerson => Mat4::perspective_rh(
-                self.fps_fov().to_radians(),
-                self.aspect.max(0.01),
-                FPS_NEAR,
-                self.far,
-            ),
-            _ => {
-                Mat4::perspective_rh(self.fov_y, self.aspect.max(0.01), self.near, self.far)
-            }
-        }
+        let (fov, near) = self.current_fov_near();
+        Mat4::perspective_rh(fov, self.aspect.max(0.01), near, self.far)
     }
 
     pub fn view_proj(&self) -> Mat4 {
@@ -249,8 +347,23 @@ impl TacticalCamera {
     }
 
     pub fn follow_target(&mut self, desired: Vec3, dt: f32) {
-        let alpha = 1.0 - (-8.0 * dt.max(0.0)).exp();
-        self.target = self.target.lerp(desired, alpha);
+        let dt = dt.max(0.0);
+        if dt > 1e-4 {
+            if let Some(prev) = self.prev_desired {
+                let raw_vel = (desired - prev) / dt;
+                // Ignore teleports (> 25 m/s) so velocity look-ahead never overshoots on respawn/map load.
+                if raw_vel.length_squared() < 625.0 {
+                    let v_alpha = 1.0 - (-6.0 * dt).exp();
+                    self.target_vel = self.target_vel.lerp(raw_vel, v_alpha);
+                } else {
+                    self.target_vel = Vec3::ZERO;
+                }
+            }
+            self.prev_desired = Some(desired);
+        }
+        let lead = Vec3::new(self.target_vel.x, 0.0, self.target_vel.z).clamp_length_max(1.8) * 0.16;
+        let alpha = 1.0 - (-8.5 * dt).exp();
+        self.target = self.target.lerp(desired + lead, alpha);
     }
 
     pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32) {
@@ -276,6 +389,7 @@ impl TacticalCamera {
 
     /// Enters or leaves the command view, centered on `player`.
     pub fn toggle_command(&mut self, player: Vec3) {
+        self.begin_transition();
         self.target = player;
         if self.is_command() {
             self.mode = CameraMode::Tactical3rd;
@@ -299,6 +413,7 @@ impl TacticalCamera {
             self.shake_intensity = intensity;
         }
         self.shake_time = self.shake_time.max(duration.max(0.0));
+        self.trauma = (self.trauma + intensity.clamp(0.0, 1.0) * 0.75).min(1.0);
     }
 
     /// Unprojects screen coordinates (top-left origin, in pixels) into a world-space ray.
@@ -331,5 +446,37 @@ impl TacticalCamera {
             return None;
         }
         Some(Vec2::new((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perspective_transitions_glide_smoothly_and_converge() {
+        let mut cam = TacticalCamera::new(1.6);
+        cam.update(0.016); // start clock
+        let start_eye = cam.eye_position();
+        cam.toggle_mode(Vec3::new(0.0, 1.6, 0.0), 0.0);
+        // Right after toggling, eye starts at previous eye instead of teleporting in 1 frame
+        assert!((cam.eye_position() - start_eye).length() < 1e-3);
+        cam.update(0.14);
+        let mid_eye = cam.eye_position();
+        assert!(mid_eye.distance(start_eye) > 1.0 && mid_eye.distance(cam.fps_eye) > 0.5);
+        cam.update(0.20);
+        assert!((cam.eye_position() - cam.fps_eye).length() < 1e-3);
+    }
+
+    #[test]
+    fn trauma_shake_decays_cleanly() {
+        let mut cam = TacticalCamera::new(1.6);
+        cam.update(0.016);
+        cam.add_shake(0.8, 0.25);
+        assert!(cam.trauma > 0.5);
+        for _ in 0..40 {
+            cam.update(0.02);
+        }
+        assert!(cam.trauma < 1e-4);
     }
 }
