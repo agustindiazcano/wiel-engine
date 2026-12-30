@@ -33,6 +33,9 @@ struct SceneUniform {
     fx: array<vec4<f32>, 10>,
     // Analytical soft grounding shadow capsules: [center.xyz, radius]
     capsules: array<vec4<f32>, 16>,
+    // Radial foliage shockwaves from explosions: [center.xyz, radius] and per-slot strength.
+    foliage_blasts: array<vec4<f32>, 4>,
+    foliage_blast_strength: vec4<f32>,
 };
 
 // The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the

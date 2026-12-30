@@ -33,7 +33,28 @@ fn grass_push_one(w: vec3<f32>, cap: vec4<f32>, bend: f32) -> vec3<f32> {
     return vec3<f32>(push.x, -strength * 0.28, push.y);
 }
 
-// Wind + actor grass collision: foliage stores its bend weight in the otherwise unused part id.
+// Radial foliage shockwave displacement from one active explosion (`[center.xyz, radius]`).
+fn foliage_blast_one(w: vec3<f32>, blast: vec4<f32>, strength: f32, bend: f32, t: f32) -> vec3<f32> {
+    let radius = blast.w;
+    if (strength <= 0.005 || radius <= 0.1) {
+        return vec3<f32>(0.0);
+    }
+    let rel = w.xz - blast.xz;
+    let dy = abs(w.y - blast.y);
+    let d2 = dot(rel, rel);
+    if (d2 >= radius * radius || dy > radius * 0.65 + 3.0) {
+        return vec3<f32>(0.0);
+    }
+    let inv_d = inverseSqrt(max(d2, 0.04));
+    let dist = d2 * inv_d;
+    let falloff = 1.0 - dist / radius;
+    let flutter = 1.0 + sin(t * 28.0 - dist * 3.2) * 0.18;
+    let amp = falloff * (0.55 + 0.45 * falloff) * strength * bend * flutter;
+    let push = rel * inv_d * (amp * 1.35);
+    return vec3<f32>(push.x, -amp * 0.52, push.y);
+}
+
+// Wind + actor grass collision + explosion shockwaves: foliage stores its bend weight in normal.w.
 fn apply_wind(w: vec3<f32>, bend: f32) -> vec3<f32> {
     if (bend <= 0.0) {
         return w;
@@ -71,6 +92,14 @@ fn apply_wind(w: vec3<f32>, bend: f32) -> vec3<f32> {
             delta += grass_push_one(w, scene.capsules[15], bend);
         }
         out = out + clamp(delta, vec3<f32>(-0.85, -0.45, -0.85), vec3<f32>(0.85, 0.0, 0.85));
+    }
+    if (dot(scene.foliage_blast_strength, vec4<f32>(1.0)) > 0.005) {
+        var bdelta = vec3<f32>(0.0);
+        bdelta += foliage_blast_one(w, scene.foliage_blasts[0], scene.foliage_blast_strength.x, bend, t);
+        bdelta += foliage_blast_one(w, scene.foliage_blasts[1], scene.foliage_blast_strength.y, bend, t);
+        bdelta += foliage_blast_one(w, scene.foliage_blasts[2], scene.foliage_blast_strength.z, bend, t);
+        bdelta += foliage_blast_one(w, scene.foliage_blasts[3], scene.foliage_blast_strength.w, bend, t);
+        out = out + clamp(bdelta, vec3<f32>(-1.45, -0.75, -1.45), vec3<f32>(1.45, 0.0, 1.45));
     }
     return out;
 }
