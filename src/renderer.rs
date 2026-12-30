@@ -33,7 +33,7 @@ use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRA
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_FOLIAGE_BLASTS, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -512,6 +512,10 @@ pub struct Renderer {
     capsules: [[f32; 4]; MAX_CAPSULES],
     capsule_dist2: [f32; MAX_CAPSULES],
     capsule_len: usize,
+    /// Radial foliage shockwaves queued this frame (`[x, y, z, radius]` + strength).
+    foliage_blasts: [[f32; 4]; MAX_FOLIAGE_BLASTS],
+    foliage_blast_strength: [f32; MAX_FOLIAGE_BLASTS],
+    foliage_blast_len: usize,
     /// Thermal/shockwave distortion sources queued during the frame (`pos, radius, strength`).
     heat_sources: Vec<([f32; 3], f32, f32)>,
     /// Whether this frame uses it.
@@ -1157,6 +1161,9 @@ impl Renderer {
             capsules: [[0.0; 4]; MAX_CAPSULES],
             capsule_dist2: [0.0; MAX_CAPSULES],
             capsule_len: 0,
+            foliage_blasts: [[0.0; 4]; MAX_FOLIAGE_BLASTS],
+            foliage_blast_strength: [0.0; MAX_FOLIAGE_BLASTS],
+            foliage_blast_len: 0,
             heat_sources: Vec::with_capacity(16),
             advanced: false,
             post,
@@ -1510,6 +1517,8 @@ impl Renderer {
             far_light_view_proj: [[0.0; 4]; 4],
             fx: [[0.0; 4]; 10],
             capsules: [[0.0; 4]; MAX_CAPSULES],
+            foliage_blasts: [[0.0; 4]; MAX_FOLIAGE_BLASTS],
+            foliage_blast_strength: [0.0; MAX_FOLIAGE_BLASTS],
         };
         self.far_key = None;
         if self.advanced {
@@ -1525,6 +1534,8 @@ impl Renderer {
         self.spot_lights.clear();
         self.spot_light_dist2.clear();
         self.capsule_len = 0;
+        self.foliage_blast_len = 0;
+        self.foliage_blast_strength = [0.0; MAX_FOLIAGE_BLASTS];
         self.heat_sources.clear();
         self.gi_occluders.clear();
         self.gi_occluder_dist2.clear();
@@ -1935,6 +1946,35 @@ impl Renderer {
         };
         self.capsule_dist2[slot] = d2;
         self.capsules[slot] = [center.x, center.y, center.z, radius];
+    }
+
+    /// Queues a radial shockwave that whips and flattens nearby foliage (`normal.w > 0`).
+    /// Keeps the 4 strongest active blasts within 90 m of the camera with zero heap allocations.
+    pub fn push_foliage_blast(&mut self, center: Vec3, radius: f32, strength: f32) {
+        if strength <= 0.01 || radius <= 0.25 {
+            return;
+        }
+        if center.distance_squared(self.camera_pos) > 90.0 * 90.0 {
+            return;
+        }
+        let s = strength.min(2.0);
+        let slot = if self.foliage_blast_len < MAX_FOLIAGE_BLASTS {
+            self.foliage_blast_len += 1;
+            self.foliage_blast_len - 1
+        } else {
+            let (weak, weak_s) = self
+                .foliage_blast_strength
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MAX), |best, (i, v)| if v < best.1 { (i, v) } else { best });
+            if s <= weak_s {
+                return;
+            }
+            weak
+        };
+        self.foliage_blasts[slot] = [center.x, center.y, center.z, radius];
+        self.foliage_blast_strength[slot] = s;
     }
 
     /// Queues a world-space thermal/shockwave distortion source (fires, explosions, VTOL jets).
@@ -2610,6 +2650,8 @@ impl Renderer {
         }
         self.uniform.fx[9][0] = self.capsule_len as f32;
         self.uniform.capsules[..self.capsule_len].copy_from_slice(&self.capsules[..self.capsule_len]);
+        self.uniform.foliage_blasts[..self.foliage_blast_len].copy_from_slice(&self.foliage_blasts[..self.foliage_blast_len]);
+        self.uniform.foliage_blast_strength = self.foliage_blast_strength;
         if self.advanced {
             let q = self.governor.adjust(self.quality);
             let drawn = self.post.drawn;

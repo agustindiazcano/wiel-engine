@@ -125,6 +125,8 @@ pub const GROUND_MATERIALS: [u8; 5] = [MAT_TERRAIN, MAT_CONCRETE, MAT_ROCK, MAT_
 pub const MAX_POINT_LIGHTS: usize = 12;
 /// Maximum analytical shadow capsules (nearby soldiers and vehicles) uploaded per frame.
 pub const MAX_CAPSULES: usize = 16;
+/// Maximum radial foliage shockwave blasts (explosions) uploaded per frame.
+pub const MAX_FOLIAGE_BLASTS: usize = 4;
 
 /// Vertex format for all 3D static and instanced meshes.
 /// Compact 20 bytes per vertex for cache-friendly toaster performance.
@@ -447,6 +449,10 @@ pub struct SceneUniform {
     pub fx: [[f32; 4]; 10],
     /// Analytical soft shadow capsules: `[center.x, center.y, center.z, radius]`.
     pub capsules: [[f32; 4]; MAX_CAPSULES],
+    /// Radial foliage shockwave blasts: `[center.x, center.y, center.z, radius]`.
+    pub foliage_blasts: [[f32; 4]; MAX_FOLIAGE_BLASTS],
+    /// Per-slot shockwave intensity (`0.0` = inactive).
+    pub foliage_blast_strength: [f32; MAX_FOLIAGE_BLASTS],
 }
 
 /// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.

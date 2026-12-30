@@ -9,7 +9,7 @@ struct DecalInstance {
     @location(2) norm_rot: vec4<f32>,
     // rgba = linear tint (a = opacity * fade)
     @location(3) color: vec4<f32>,
-    // x = kind (0 bullet, 1 scorch, 2 crater, 3 blood, 4 acid), y = thickness, zw = reserved
+    // x = kind (0 bullet, 1 scorch, 2 crater, 3 blood, 4 acid, 5 footprint, 6 tire), y = thickness, zw = reserved
     @location(4) kind_thick: vec4<f32>,
 };
 
@@ -115,12 +115,31 @@ fn fs_decal(in: DecalOut) -> @location(0) vec4<f32> {
         let edge = r + (n1 - 0.5) * 0.35 + (n2 - 0.5) * 0.18;
         alpha = (1.0 - smoothstep(0.45, 0.92, edge)) * 0.86;
         col = in.color.rgb * (light * 0.55 + vec3<f32>(0.04, 0.0, 0.0));
-    } else {
+    } else if (kind == 4u) {
         // Acid burn: glowing green xenomorph acid sizzle.
         let edge = r + (n1 - 0.5) * 0.30;
         let core = 1.0 - smoothstep(0.25, 0.85, edge);
         col = in.color.rgb * (1.25 + 1.4 * core * n2);
         alpha = core * 0.88;
+    } else if (kind == 5u) {
+        // Boot sole impression: elongated heel + forefoot with horizontal lug tread.
+        let ax = abs(p2.x);
+        let arch = 1.0 - 0.28 * exp(-pow((p2.y + 0.08) * 3.8, 2.0));
+        let half_w = 0.42 * arch * sqrt(max(1.0 - p2.y * p2.y * 1.18, 0.0));
+        let sole = (1.0 - smoothstep(half_w * 0.72, half_w + 0.06, ax)) * step(abs(p2.y), 0.90);
+        let lugs = 0.68 + 0.32 * smoothstep(-0.2, 0.45, sin(p2.y * 26.0));
+        let rim = smoothstep(half_w * 0.62, half_w, ax) * sole;
+        col = in.color.rgb * mix(0.65, 1.05, rim) * light;
+        alpha = sole * lugs * 0.72;
+    } else {
+        // Tire tread track: rectangular contact patch with chevron lug pattern.
+        let ax = abs(p2.x);
+        let ay = abs(p2.y);
+        let tread_box = (1.0 - smoothstep(0.46, 0.64, ax)) * (1.0 - smoothstep(0.76, 0.96, ay));
+        let chevron = 0.55 + 0.45 * smoothstep(-0.15, 0.45, sin(p2.y * 18.0 + ax * 10.0));
+        let center_groove = 1.0 - 0.35 * (1.0 - smoothstep(0.03, 0.11, ax));
+        col = in.color.rgb * (0.78 + 0.22 * n1) * light;
+        alpha = tread_box * chevron * center_groove * 0.68;
     }
 
     alpha = alpha * in.color.a * depth_fade;
