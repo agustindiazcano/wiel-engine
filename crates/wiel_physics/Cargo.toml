@@ -1,0 +1,18 @@
+[package]
+name = "wiel_physics"
+version = "0.1.0"
+edition = "2021"
+description = "SIMD C17 and pure-Rust physics kernels for Wiel Engine (rigid bodies, 8-wide ragdolls, structural support graphs, water sampling, blasts)"
+license = "MIT"
+repository = "https://github.com/agustindiazcano/wiel-engine"
+
+[features]
+default = ["c-kernels"]
+# Compiles the C17 SIMD kernels (Scalar, SSE2, AVX2) in `csrc/`. Ignored on wasm32.
+c-kernels = ["dep:cc"]
+
+[dependencies]
+glam = "0.29"
+
+[build-dependencies]
+cc = { version = "1", optional = true }

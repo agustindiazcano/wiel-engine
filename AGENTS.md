@@ -67,6 +67,7 @@ src/                         # Librería `wiel_engine`
     └── hud.wgsl         # Overlays 2D en 1 draw call: formas y letras desde el atlas de `src/hud.rs`
 assets/font/                 # Atlas de Rajdhani e íconos del HUD (OFL); lo genera tools/font/bake.py, junto con src/hud/glyphs.rs
 examples/hello.rs            # Escena mínima, sin nada del juego
+crates/wiel_physics/         # Librería de física independiente (`wiel_physics`, opcional en `wiel_engine` vía feature `physics` / `physics-c-kernels`): kernels C17 SIMD (`csrc/`), FFI (`ffi.rs`), ragdolls SoA de 8 carriles (`ragdoll.rs`) y grafo estructural (`struts.rs`)
 web/                         # wiel3d: el motor para la web, como paquete de npm
 ├── src/                     # Capa WASM (`Engine`): escena, lotes de instancias, formas y .glb
 ├── npm/                     # API en JavaScript, tipos de TypeScript, package.json y README del paquete

@@ -2,6 +2,11 @@
 
 > **Last updated**: 2026-12-30
 
+## Standalone `wiel_physics` workspace crate (`crates/wiel_physics/`)
+- Added `crates/wiel_physics` to the Cargo workspace of `wiel-engine` (`members = ["web", "crates/wiel_physics"]`), housing the C17 SIMD kernels (`csrc/`, compiled for `Scalar`, `SSE2`, and `AVX2` on x86_64 native targets and skipped automatically on `wasm32`), safe FFI wrapper (`ffi.rs`), 8-wide SoA ragdoll batch layout (`ragdoll.rs`), and structural support graph (`struts.rs`, including zero-alloc `hold_into` + pure-Rust fallback).
+- `wiel_physics` depends only on `glam` (and optional `cc` for `c-kernels`), with zero dependency on `wgpu`/`winit`.
+- `wiel_engine` optionally re-exports it as `wiel_engine::physics` behind `features = ["physics"]` and `features = ["physics-c-kernels"]`, with compile-time assertions guaranteeing `MAX_WAVES` and `MAX_WHIRLPOOLS` match `sea.rs`.
+
 ## Impostors only when they look small (`v0.1.28`, branch `fix/impostor-size`)
 - The distance of `register_impostor` was the only rule, so a tree 130 pixels tall was drawn with a picture of 32. `try_submit` now also asks its size on the screen: the picture is stretched 1.25 times at most (`MOST_STRETCH`), and until then the mesh is drawn. It counts the resolution and the zoom.
 - The tint of the instance reaches the picture: it was always white. The empty texels around the mesh no longer darken its borders.

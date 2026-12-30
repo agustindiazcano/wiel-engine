@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "wiel_engine"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "bytemuck",
  "cpal",
@@ -2466,8 +2466,17 @@ dependencies = [
  "rand",
  "web-time",
  "wgpu",
+ "wiel_physics",
  "windows-sys 0.52.0",
  "winit",
+]
+
+[[package]]
+name = "wiel_physics"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "glam",
 ]
 
 [[package]]

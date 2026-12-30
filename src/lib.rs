@@ -7,6 +7,15 @@
 
 pub use {glam, wgpu, winit};
 
+#[cfg(feature = "physics")]
+pub use wiel_physics as physics;
+
+#[cfg(feature = "physics")]
+const _: () = {
+    assert!(wiel_physics::MAX_WAVES == sea::MAX_WAVES);
+    assert!(wiel_physics::MAX_WHIRLPOOLS == sea::MAX_WHIRLPOOLS);
+};
+
 // Optional standalone visual-art studies; no renderer registration.
 pub mod art_birefringence;
 pub mod art_cloth_drape;
