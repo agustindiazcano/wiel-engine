@@ -2,6 +2,9 @@
 
 > **Last updated**: 2026-12-29
 
+## Grounds that lie over others go first (`v0.1.24`, branch `perf/ground-order`)
+- Meshes with terrain chunks are drawn from the last to the first (`Renderer::render`), so what a fine ground covers is not shaded. `omit order` turns it off. Register what lies over a ground after it. Numbers in `docs/PERFORMANCE_ARCHITECTURE.md`.
+
 ## Grounds that mix, textures that do not repeat, frames apart (`v0.1.23`, branch `feat/ground-blend`)
 - `Vertex::ground` makes the vertices of a ground of up to five materials (`GROUND_MATERIALS`): ids from 32 on are pairs, and the part id, under 0, is the share of the second. `ground_mix` in `common.wgsl` picks two materials per pixel with a border that wanders, so triangles no longer show. Each border reads one more texture (two in PHOTOREAL); the rest reads the same as before.
 - A part id under 0 also means a window with a room: `vs_main` tells them apart by the material.
