@@ -2,6 +2,9 @@
 
 > **Last updated**: 2026-12-29
 
+## Grounds that lie over others go first (`v0.1.25`, branch `perf/ground-order`)
+- Meshes with terrain chunks are drawn from the last to the first (`Renderer::render`), so what a fine ground covers is not shaded. `omit order` turns it off. Register what lies over a ground after it. Numbers in `docs/PERFORMANCE_ARCHITECTURE.md`.
+
 ## The shine of the soil no longer draws its tiles (`v0.1.24`, branch `fix/ground-shine`)
 - What still repeated on the grass was not its color: the polished patches in its roughness reflected the sun. `calm` (TOASTER) and `surface` (PHOTOREAL) fade them into matte, only for `MAT_TERRAIN`. Ice, rock and concrete keep their shine.
 - Main pass p50 on EARTH OUTPOST (UHD 620, 1280x720), `v0.1.23` / a copy of it / this: PHOTOREAL 14.4 / 15.8 / 14.4 ms, TOASTER 7.8 / 7.8 / 7.6. HIGH was not measured well: another program was using the PC.
