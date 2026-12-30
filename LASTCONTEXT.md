@@ -2,7 +2,7 @@
 
 > **Last updated**: 2026-12-30
 
-## Impostors only when they look small (`v0.1.27`, branch `fix/impostor-size`)
+## Impostors only when they look small (`v0.1.28`, branch `fix/impostor-size`)
 - The distance of `register_impostor` was the only rule, so a tree 130 pixels tall was drawn with a picture of 32. `try_submit` now also asks its size on the screen: the picture is stretched 1.25 times at most (`MOST_STRETCH`), and until then the mesh is drawn. It counts the resolution and the zoom.
 - The tint of the instance reaches the picture: it was always white. The empty texels around the mesh no longer darken its borders.
 - Seen on the pines of SNOW TOWN in HIGH: the same as without impostors. Not measured: what drawing more meshes costs on maps with many trees.
