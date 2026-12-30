@@ -121,14 +121,16 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
 }
 
 // From far away the tiles of a texture show more than its detail: it fades, and the colors of the vertices stay.
-fn calm(ar: vec4<f32>, lod: f32) -> vec4<f32> {
-    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), smoothstep(1.5, 4.5, lod) * 0.75), ar.a);
+// The polished patches of the soil go first: under the sun they draw the tile better than its color.
+fn calm(ar: vec4<f32>, lod: f32, id: u32) -> vec4<f32> {
+    let matte = select(ar.a, mix(ar.a, max(ar.a, 0.92), smoothstep(-0.5, 1.0, lod)), id == MAT_TERRAIN);
+    return vec4<f32>(mix(ar.rgb, vec3<f32>(0.5), smoothstep(1.5, 4.5, lod) * 0.75), matte);
 }
 
 fn ground_texel(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, id: u32, scale: f32) -> vec4<f32> {
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, scale);
     let ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * scale, i32(id), round(suv.lod));
-    return calm(ar, suv.lod);
+    return calm(ar, suv.lod, id);
 }
 
 @fragment
@@ -180,7 +182,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let suv = surface_uv(in.obj_pos.xyz, dpx, dpy, in.obj_n.xyz, mp.x);
     var ar = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv + refraction(in.world_pos.xyz) * mp.x, i32(plain_layer(in.mat_id)), round(suv.lod));
     if (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK) {
-        ar = calm(ar, suv.lod);
+        ar = calm(ar, suv.lod, in.mat_id);
     }
     return shade(in, ar, mp);
 }
