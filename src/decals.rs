@@ -17,6 +17,8 @@ pub enum DecalKind {
     Crater = 2,
     Blood = 3,
     Acid = 4,
+    Footprint = 5,
+    TireTrack = 6,
 }
 
 /// World-space projected decal submitted per frame.
