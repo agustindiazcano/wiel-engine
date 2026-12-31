@@ -7,8 +7,9 @@
 //! This crate has no dependency on `wgpu`, `winit`, or `wiel_engine`, so it can be used in
 //! headless simulations, dedicated servers, tools, or any game.
 
+pub mod bvh;
 pub mod crowd;
-#[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod pool;
 pub mod ragdoll;
 pub mod space;
