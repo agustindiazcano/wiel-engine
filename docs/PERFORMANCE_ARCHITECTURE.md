@@ -2,6 +2,12 @@
 
 Phase 4 of the optimization work. Phases 1 to 3 are in `OPTIMIZATION_PLAN.md`.
 
+## P0 upload accounting (2026-12-31)
+
+Build with `upload-meter`. Call `wiel_engine::uploads::take()` on the rendering thread immediately before the workload to discard setup, then after each render. Sum bytes and calls separately for staging, direct buffer and direct texture writes. The read resets the counters. The default build has no counter state.
+
+These are logical CPU payloads. Mapped initialization, GPU copies, readbacks, driver padding and actual DRAM traffic are outside the measurement. GPU time comes from timestamp queries and can lag submission by several frames. Warm up after scene changes before comparing averages.
+
 ## Where the cost was
 
 Triangles submitted per frame after the remodel (TOASTER, tactical view, 62 hostiles, counted, not timed):

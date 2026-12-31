@@ -2,6 +2,10 @@
 
 > **Last updated**: 2026-12-30
 
+## Shared-memory profiling (2026-12-31)
+
+PR #81 adds thread-local upload counters. The reset and accounting test passed with `upload-meter`. No renderer policy, engine tag or game dependency changed. The workspace lockfile recorded 0.1.29 at HEAD and now matches 0.1.33.
+
 ## Standalone `wiel_physics` workspace crate (`crates/wiel_physics/`)
 - Added `crates/wiel_physics` to the Cargo workspace of `wiel-engine` (`members = ["web", "crates/wiel_physics"]`), housing the C17 SIMD kernels (`csrc/`, compiled for `Scalar`, `SSE2`, and `AVX2` on x86_64 native targets and skipped automatically on `wasm32`), safe FFI wrapper (`ffi.rs`), 8-wide SoA ragdoll batch layout (`ragdoll.rs`), and structural support graph (`struts.rs`, including zero-alloc `hold_into` + pure-Rust fallback).
 - `wiel_physics` depends only on `glam` (and optional `cc` for `c-kernels`), with zero dependency on `wgpu`/`winit`.
