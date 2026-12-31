@@ -12,6 +12,8 @@ license = "MIT"
 repository = "https://github.com/agustindiazcano/wiel-engine"
 
 [features]
+# Per-thread byte and call counters for profiling CPU-to-GPU writes.
+upload-meter = []
 # Optional standalone physics crate (pure-Rust core; no C compiler required).
 physics = ["dep:wiel_physics"]
 # Enables the native C17 SIMD kernels (Scalar, SSE2, AVX2) inside `wiel_physics`.

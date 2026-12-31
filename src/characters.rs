@@ -378,7 +378,7 @@ impl Characters {
             self.uniforms = uniform_buffer(device, self.capacity);
             self.groups = bind_groups(device, &self.layout, &self.models, &self.sampler, &self.uniforms);
         }
-        queue.write_buffer(&self.uniforms, 0, &self.staging);
+        queue.write_buffer(&self.uniforms, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, &self.staging));
     }
 
     /// Instances submitted for the main pass.

@@ -70,6 +70,7 @@ pub mod spatial;
 pub mod targets;
 pub mod textures;
 pub mod types;
+pub mod uploads;
 
 pub use camera::TacticalCamera;
 pub use input::InputState;

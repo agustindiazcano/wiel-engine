@@ -249,12 +249,12 @@ impl Hiz {
             ready: ready as u32,
             levels: pyramid.levels.len() as u32,
         };
-        queue.write_buffer(&self.uniforms[0], 0, bytemuck::bytes_of(&cull(0, self.seen.unwrap_or_default(), self.seen.is_some())));
-        queue.write_buffer(&self.uniforms[1], 0, bytemuck::bytes_of(&cull(1, vp, true)));
-        queue.write_buffer(&self.drawn, 0, bytemuck::bytes_of(&[drawn.0, drawn.1, 0, 0]));
-        queue.write_buffer(&self.buffers.batches, 0, bytemuck::cast_slice(&self.list));
-        queue.write_buffer(&self.buffers.owners, 0, bytemuck::cast_slice(&self.owners));
-        queue.write_buffer(&self.buffers.args, 0, bytemuck::cast_slice(&self.args));
+        queue.write_buffer(&self.uniforms[0], 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&cull(0, self.seen.unwrap_or_default(), self.seen.is_some()))));
+        queue.write_buffer(&self.uniforms[1], 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&cull(1, vp, true))));
+        queue.write_buffer(&self.drawn, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&[drawn.0, drawn.1, 0, 0])));
+        queue.write_buffer(&self.buffers.batches, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.list)));
+        queue.write_buffer(&self.buffers.owners, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.owners)));
+        queue.write_buffer(&self.buffers.args, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.args)));
         encoder.clear_buffer(&self.buffers.flags, 0, Some(words as u64 * 8));
         self.seen = Some(vp);
     }

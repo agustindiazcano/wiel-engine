@@ -150,7 +150,7 @@ impl GeometryArena {
         let fits = (m.count.saturating_sub(first) as usize).min(vertices.len());
         if fits > 0 {
             let at = (m.base_vertex + first) as u64 * std::mem::size_of::<Vertex>() as u64;
-            queue.write_buffer(&self.vertex_buffer, at, bytemuck::cast_slice(&vertices[..fits]));
+            queue.write_buffer(&self.vertex_buffer, at, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&vertices[..fits])));
         }
     }
 

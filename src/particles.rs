@@ -307,7 +307,7 @@ impl GpuParticles {
         self.frame = self.frame.wrapping_add(1);
 
         if !self.bursts.is_empty() {
-            queue.write_buffer(&gpu.bursts_buf, 0, bytemuck::cast_slice(&self.bursts));
+            queue.write_buffer(&gpu.bursts_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.bursts)));
         }
         let params = ParticleSimParams {
             view_proj: view_proj.to_cols_array_2d(),
@@ -315,7 +315,7 @@ impl GpuParticles {
             screen_info: [half_dims.0 as f32, half_dims.1 as f32, self.frame as f32, has_depth as u32 as f32],
             counts: [MAX_GPU_PARTICLES, self.bursts.len() as u32, self.cursor, 0],
         };
-        queue.write_buffer(&gpu.params_buf, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&gpu.params_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&params)));
         self.cursor = (self.cursor + self.total_spawn) % MAX_GPU_PARTICLES;
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
