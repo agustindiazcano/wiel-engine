@@ -26,6 +26,9 @@ struct Pool {
 }
 
 static POOL: OnceLock<Pool> = OnceLock::new();
+// One published context and one completion counter. A competing caller must
+// never overwrite either while workers still borrow the previous context.
+static DISPATCH: Mutex<()> = Mutex::new(());
 
 fn pool() -> &'static Pool {
     POOL.get_or_init(|| {
@@ -96,6 +99,12 @@ pub(crate) fn run_parallel<T: Sync>(
         func(ctx as *const T as *const (), 0, total);
         return;
     }
+    // Hold ownership through the last worker's release. Running on the caller
+    // also handles nested dispatch without waiting for the parent job.
+    let Ok(_owner) = DISPATCH.try_lock() else {
+        func(ctx as *const T as *const (), 0, total);
+        return;
+    };
     let active_workers = ((total - 1) / chunk).min(use_threads - 1);
     p.shared.remaining.store(active_workers, Ordering::Release);
     {
@@ -114,4 +123,15 @@ pub(crate) fn run_parallel<T: Sync>(
     while p.shared.remaining.load(Ordering::Acquire) != 0 {
         std::hint::spin_loop();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn busy_dispatch_runs_the_whole_range_on_the_caller() {
+    thread_local!(static RANGE: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) });
+    let _owner = DISPATCH.lock().unwrap();
+    run_parallel(4, 513, 8, &(), |_, from, to| {
+        RANGE.set(Some((from, to)));
+    });
+    assert_eq!(RANGE.take(), Some((0, 513)));
 }
