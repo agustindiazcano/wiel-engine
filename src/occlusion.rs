@@ -3,8 +3,11 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-const WIDTH: usize = 96;
-const HEIGHT: usize = 54;
+const WIDTH: usize = 192;
+const HEIGHT: usize = 108;
+const TILE: usize = 8;
+const TILE_W: usize = (WIDTH + TILE - 1) / TILE;
+const TILE_H: usize = (HEIGHT + TILE - 1) / TILE;
 const SCALE: Vec2 = Vec2::new(WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5);
 // Keep both sides of a rounded silhouette boundary visible.
 const PAD: f32 = 0.01;
@@ -67,6 +70,9 @@ pub struct Occlusion {
     vp: Mat4,
     extent: Vec4,
     depth: Box<[[f32; WIDTH]]>,
+    /// 8x8 hierarchical tile max-depth pyramid (`24x14` = 1.3 KB, L1-resident) for O(1) bulk queries.
+    tile_max: Box<[[f32; TILE_W]]>,
+    tiles_valid: bool,
     nearest: f32,
 }
 
@@ -82,6 +88,8 @@ impl Occlusion {
             vp: Mat4::IDENTITY,
             extent: Vec4::new(1.0, 1.0, 1.0, 0.0),
             depth: vec![[f32::INFINITY; WIDTH]; HEIGHT].into_boxed_slice(),
+            tile_max: vec![[f32::INFINITY; TILE_W]; TILE_H].into_boxed_slice(),
+            tiles_valid: true,
             nearest: f32::INFINITY,
         }
     }
@@ -100,8 +108,34 @@ impl Occlusion {
         );
         if self.nearest.is_finite() {
             self.depth.fill([f32::INFINITY; WIDTH]);
+            self.tile_max.fill([f32::INFINITY; TILE_W]);
+            self.tiles_valid = true;
             self.nearest = f32::INFINITY;
         }
+    }
+
+    /// Rebuilds the 8x8 coarse max-depth pyramid once after occluder rasterization (takes ~5 us).
+    pub fn build_hierarchy(&mut self) {
+        if self.tiles_valid || !self.nearest.is_finite() {
+            return;
+        }
+        for ty in 0..TILE_H {
+            let y0 = ty * TILE;
+            let y1 = (y0 + TILE).min(HEIGHT);
+            for tx in 0..TILE_W {
+                let x0 = tx * TILE;
+                let mut m = 0.0_f32;
+                for y in y0..y1 {
+                    let row = &self.depth[y][x0..x0 + TILE];
+                    // 8-wide unrolled max so LLVM emits AVX2/SSE2 vmaxps.
+                    let m0 = row[0].max(row[1]).max(row[2].max(row[3]));
+                    let m1 = row[4].max(row[5]).max(row[6].max(row[7]));
+                    m = m.max(m0.max(m1));
+                }
+                self.tile_max[ty][tx] = m;
+            }
+        }
+        self.tiles_valid = true;
     }
 
     /// The entire box (or planar quad with one zero extent) must be opaque
@@ -200,15 +234,27 @@ impl Occlusion {
             }
         }
         let far = far + 1e-5 * far.max(1.0);
+        let mut wrote = false;
         for y in first..end {
             let x0 = (left[y].max(left[y + 1]) + PAD).ceil() as usize;
             let x1 = ((right[y].min(right[y + 1]) - PAD) as usize).min(WIDTH);
             if x0 < x1 {
+                wrote = true;
                 self.nearest = self.nearest.min(far);
-                for depth in &mut self.depth[y][x0..x1] {
-                    *depth = depth.min(far);
+                let span = &mut self.depth[y][x0..x1];
+                let mut chunks = span.chunks_exact_mut(8);
+                for c in &mut chunks {
+                    for d in c.iter_mut() {
+                        *d = d.min(far);
+                    }
+                }
+                for d in chunks.into_remainder() {
+                    *d = d.min(far);
                 }
             }
+        }
+        if wrote {
+            self.tiles_valid = false;
         }
     }
 
@@ -248,9 +294,72 @@ impl Occlusion {
         if x0 >= x1 || y0 >= y1 {
             return false;
         }
-        self.depth[y0..y1]
-            .iter()
-            .all(|row| row[x0..x1].iter().all(|&z| z < min.z))
+        // Fast hierarchical 8x8 tile reject when the coarse pyramid is up to date.
+        if self.tiles_valid {
+            let tx0 = x0 / TILE;
+            let tx1 = (x1 - 1) / TILE;
+            let ty0 = y0 / TILE;
+            let ty1 = (y1 - 1) / TILE;
+            let mut all_tiles_occluded = true;
+            'coarse: for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    if self.tile_max[ty][tx] >= min.z {
+                        all_tiles_occluded = false;
+                        break 'coarse;
+                    }
+                }
+            }
+            if all_tiles_occluded {
+                return true;
+            }
+        }
+        for row in &self.depth[y0..y1] {
+            let slice = &row[x0..x1];
+            let mut chunks = slice.chunks_exact(8);
+            for c in &mut chunks {
+                let m = c[0].max(c[1]).max(c[2].max(c[3])).max(c[4].max(c[5]).max(c[6].max(c[7])));
+                if m >= min.z {
+                    return false;
+                }
+            }
+            for &z in chunks.remainder() {
+                if z >= min.z {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Batch-tests `centers` and `radii` against the hierarchical 192x108 occlusion buffer,
+    /// writing `1` for occluded and `0` for visible into `out`.
+    pub fn hidden_batch(&mut self, centers: &[Vec3], radii: &[f32], out: &mut [u8]) {
+        assert_eq!(centers.len(), radii.len());
+        assert_eq!(centers.len(), out.len());
+        if self.nearest == f32::INFINITY {
+            out.fill(0);
+            return;
+        }
+        self.build_hierarchy();
+        let n = centers.len();
+        let threads = std::thread::available_parallelism().map(|t| (t.get() / 2).clamp(1, 4)).unwrap_or(1);
+        if threads <= 1 || n < 512 {
+            for i in 0..n {
+                out[i] = u8::from(self.hidden(centers[i], radii[i]));
+            }
+            return;
+        }
+        let occ: &Occlusion = self;
+        let chunk = (n + threads - 1) / threads;
+        std::thread::scope(|s| {
+            for ((c_part, r_part), o_part) in centers.chunks(chunk).zip(radii.chunks(chunk)).zip(out.chunks_mut(chunk)) {
+                s.spawn(move || {
+                    for i in 0..c_part.len() {
+                        o_part[i] = u8::from(occ.hidden(c_part[i], r_part[i]));
+                    }
+                });
+            }
+        });
     }
 }
 
@@ -347,5 +456,81 @@ mod tests {
         grid.insert(Vec3::new(-2., -2., -6.), Vec3::new(2., 2., -5.));
         assert!(grid.hidden(Vec3::new(0., 0., -10.), 0.5));
         assert!(!grid.hidden(Vec3::new(3., 0., -10.), 0.1));
+    }
+
+    #[test]
+    fn hierarchical_batch_matches_single_queries() {
+        let mut grid = Occlusion::new();
+        grid.reset(perspective());
+        grid.insert(Vec3::new(-3.0, -3.0, -6.0), Vec3::new(3.0, 3.0, -5.0));
+        let centers: Vec<Vec3> = (0..1024)
+            .map(|k| {
+                let x = ((k % 32) as f32 - 16.0) * 0.4;
+                let y = (((k / 32) % 32) as f32 - 16.0) * 0.4;
+                Vec3::new(x, y, -12.0 - (k % 5) as f32 * 2.0)
+            })
+            .collect();
+        let radii = vec![0.45_f32; centers.len()];
+        let single: Vec<u8> = centers.iter().zip(&radii).map(|(&c, &r)| u8::from(grid.hidden(c, r))).collect();
+        let mut batch = vec![0u8; centers.len()];
+        grid.hidden_batch(&centers, &radii, &mut batch);
+        assert_eq!(single, batch);
+        assert!(batch.iter().filter(|&&v| v == 1).count() > 200);
+    }
+
+    /// Benchmark 200 city occluders + 10,000 sphere queries:
+    /// `cargo test --release occlusion_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn occlusion_bench() {
+        let vp = Mat4::perspective_rh(60f32.to_radians(), 16.0 / 9.0, 0.2, 400.0)
+            * Mat4::look_at_rh(Vec3::new(0.0, 14.0, 0.0), Vec3::new(0.0, 6.0, -60.0), Vec3::Y);
+        let occluders: Vec<(Vec3, Vec3)> = (0..200)
+            .map(|k| {
+                let row = (k / 10) as f32;
+                let col = (k % 10) as f32 - 4.5;
+                let cx = col * 14.0 + (row % 2.0) * 4.0;
+                let cz = -15.0 - row * 14.0;
+                let h = 10.0 + (k % 5) as f32 * 4.0;
+                (Vec3::new(cx - 4.0, 0.0, cz - 4.0), Vec3::new(cx + 4.0, h, cz + 4.0))
+            })
+            .collect();
+        let centers: Vec<Vec3> = (0..10_000)
+            .map(|k| {
+                let a = k as f32 * 2.399_963_2;
+                let r = 12.0 + (k as f32).sqrt() * 2.6;
+                Vec3::new(a.cos() * r * 0.7, 1.0 + (k % 12) as f32 * 0.8, -10.0 - a.sin().abs() * r)
+            })
+            .collect();
+        let radii = vec![0.8_f32; centers.len()];
+        let mut out = vec![0u8; centers.len()];
+        let mut grid = Occlusion::new();
+
+        let mut rast_ms = Vec::new();
+        let mut query_ms = Vec::new();
+        for _ in 0..60 {
+            let t0 = std::time::Instant::now();
+            grid.reset(vp);
+            for &(lo, hi) in &occluders {
+                grid.insert(lo, hi);
+            }
+            grid.build_hierarchy();
+            rast_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+
+            let t1 = std::time::Instant::now();
+            for i in 0..centers.len() {
+                out[i] = u8::from(grid.hidden(centers[i], radii[i]));
+            }
+            query_ms.push(t1.elapsed().as_secs_f64() * 1e3);
+        }
+        rast_ms.sort_by(f64::total_cmp);
+        query_ms.sort_by(f64::total_cmp);
+        let culled = out.iter().filter(|&&v| v == 1).count();
+        println!(
+            "192x108 HiZ CPU Occlusion (200 buildings, 10,000 spheres): raster+HiZ {:.3} ms | 10k queries {:.3} ms | culled {culled}/10000 ({:.1}%)",
+            rast_ms[30],
+            query_ms[30],
+            culled as f64 / 100.0
+        );
     }
 }

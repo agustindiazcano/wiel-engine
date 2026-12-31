@@ -2250,9 +2250,12 @@ impl Renderer {
     }
 
     fn occluded(&mut self, center: Vec3, radius: f32) -> bool {
-        if self.assist && radius > 0.0 && self.occlusion.hidden(center, radius) {
-            self.occluded += 1;
-            return true;
+        if self.assist && radius > 0.0 {
+            self.occlusion.build_hierarchy();
+            if self.occlusion.hidden(center, radius) {
+                self.occluded += 1;
+                return true;
+            }
         }
         false
     }
