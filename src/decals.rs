@@ -182,7 +182,7 @@ impl DecalRenderer {
 
     pub fn upload(&self, queue: &wgpu::Queue) {
         if !self.pending.is_empty() {
-            queue.write_buffer(&self.inst_buf, 0, bytemuck::cast_slice(&self.pending));
+            queue.write_buffer(&self.inst_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.pending)));
         }
     }
 

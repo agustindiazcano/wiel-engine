@@ -231,6 +231,7 @@ impl Uploader<'_> {
         let Some(size) = wgpu::BufferSize::new((len * std::mem::size_of::<T>()) as u64) else {
             return;
         };
+        crate::uploads::record(crate::uploads::Kind::Staging, size.get());
         let mut view = self.belt.write_buffer(self.encoder, target, 0, size, self.device);
         let mut at = 0;
         for part in parts {

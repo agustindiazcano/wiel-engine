@@ -257,7 +257,7 @@ impl ImpostorBank {
                             origin: wgpu::Origin3d { x: 0, y: 0, z: i as u32 },
                             aspect: wgpu::TextureAspect::All,
                         },
-                        data_fn(a),
+                        crate::uploads::payload(crate::uploads::Kind::Texture, data_fn(a)),
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some((ATLAS_SIZE * 4) as u32),
@@ -288,7 +288,7 @@ impl ImpostorBank {
     pub fn upload(&self, queue: &wgpu::Queue) {
         if let Some(gpu) = &self.gpu {
             if !self.pending.is_empty() {
-                queue.write_buffer(&gpu.inst_buf, 0, bytemuck::cast_slice(&self.pending));
+                queue.write_buffer(&gpu.inst_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.pending)));
             }
         }
     }

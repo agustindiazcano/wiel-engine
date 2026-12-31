@@ -962,7 +962,7 @@ impl PbrAssetRenderer {
             let off = item.offset as usize;
             self.staging[off..off + bytes.len()].copy_from_slice(bytes);
         }
-        queue.write_buffer(&self.draw_buf, 0, &self.staging);
+        queue.write_buffer(&self.draw_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, &self.staging));
     }
 
     pub fn draw_opaque<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, is_hdr: bool) -> (u32, u32) {
@@ -1065,7 +1065,7 @@ fn upload_rgba_tex(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        rgba,
+        crate::uploads::payload(crate::uploads::Kind::Texture, rgba),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(w * 4),

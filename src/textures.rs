@@ -825,7 +825,7 @@ fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: usize, mips: &Mip
                 origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
                 aspect: wgpu::TextureAspect::All,
             },
-            data,
+            crate::uploads::payload(crate::uploads::Kind::Texture, data),
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row as u32), rows_per_image: Some(rows as u32) },
             wgpu::Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: 1 },
         );

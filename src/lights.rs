@@ -354,7 +354,7 @@ impl LocalLights {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&data[..texels]),
+            crate::uploads::payload(crate::uploads::Kind::Texture, bytemuck::cast_slice(&data[..texels])),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(LIGHT_DATA_W * 16),
@@ -575,7 +575,7 @@ impl LocalLights {
             screen_size: [drawn.0 as f32, drawn.1 as f32, half_w, half_h],
             tiles: [tiles.dims.0, tiles.dims.1, 0, 0],
         };
-        queue.write_buffer(&self.tile_params_buf, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&self.tile_params_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&params)));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("lights_tile_cull"),
             timestamp_writes: None,
@@ -619,7 +619,7 @@ impl LocalLights {
             dims: [frox.dims.0, frox.dims.1, frox.dims.2, v.plain as u32],
             fog_color: [v.fog_color[0], v.fog_color[1], v.fog_color[2], 0.08],
         };
-        queue.write_buffer(&self.froxel_params_buf, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&self.froxel_params_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&params)));
 
         let turn = self.froxel_turn & 1;
         let gx = frox.dims.0.div_ceil(8);

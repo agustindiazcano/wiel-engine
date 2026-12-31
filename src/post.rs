@@ -761,7 +761,7 @@ impl Post {
             flash_dir: v.flash_dir,
             heat: v.heat,
         };
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
+        queue.write_buffer(&self.buffer, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&uniform)));
         (shift * v.view_proj, prev, self.valid)
     }
 

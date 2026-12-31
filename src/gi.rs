@@ -339,7 +339,7 @@ impl WorldGi {
             };
         }
         if count > 0 {
-            queue.write_buffer(&self.occluders_buf, 0, bytemuck::cast_slice(&self.gpu_occluders[..count]));
+            queue.write_buffer(&self.occluders_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.gpu_occluders[..count])));
         }
 
         let inv = view.view_proj.inverse();
@@ -364,7 +364,7 @@ impl WorldGi {
             dims: [view.half_dims.0, view.half_dims.1, target.dims.0, target.dims.1],
             depth: [1.2, 3.6, if view.plain { 0.0 } else { 0.85 }, 0.92],
         };
-        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&self.params_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&params)));
 
         let bg = &target.bg[turn & 1];
         {

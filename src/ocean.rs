@@ -392,7 +392,7 @@ impl OceanFft {
                         origin: wgpu::Origin3d::ZERO,
                         aspect: wgpu::TextureAspect::All,
                     },
-                    bytemuck::cast_slice(&h0_data),
+                    crate::uploads::payload(crate::uploads::Kind::Texture, bytemuck::cast_slice(&h0_data)),
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some((N * 16) as u32),
@@ -422,8 +422,8 @@ impl OceanFft {
             patch_sizes: [PATCH_SIZES[0], PATCH_SIZES[1], PATCH_SIZES[2], c.foam_scale.clamp(0.0, 2.0)],
             params: [c.choppiness.clamp(0.0, 1.5), c.water_depth.max(1.5), c.caustic_strength.clamp(0.0, 2.0), 1.0],
         };
-        queue.write_buffer(&gpu.compute_buf, 0, bytemuck::bytes_of(&cu));
-        queue.write_buffer(&gpu.render_buf, 0, bytemuck::bytes_of(&ru));
+        queue.write_buffer(&gpu.compute_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&cu)));
+        queue.write_buffer(&gpu.render_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&ru)));
 
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ocean_fft_pass"),

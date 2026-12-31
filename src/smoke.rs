@@ -162,7 +162,7 @@ impl SmokeRenderer {
 
     pub(crate) fn upload(&self, queue: &wgpu::Queue) {
         if let Some(g) = self.gpu.as_ref().filter(|_| !self.packed.is_empty()) {
-            queue.write_buffer(&g.instances, 0, bytemuck::cast_slice(&self.packed));
+            queue.write_buffer(&g.instances, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::cast_slice(&self.packed)));
         }
     }
 

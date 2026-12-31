@@ -2,6 +2,10 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [x] P0 instrumentation in PR #81. Meter logical writes by path with the optional `upload-meter` feature.
+- [ ] P3. Compare unchanged and partial buffer writes with full writes in real scenes. Retain only measured improvements.
+- [ ] P4/P5. Measure worker imbalance before changing partitioning or concurrency.
+
 - [x] **`wiel_physics` workspace crate (`crates/wiel_physics/`)**: extracted the C17 SIMD kernels (`Scalar`, `SSE2`, `AVX2`) and game-agnostic Rust physics core (`ffi`, `ragdoll::Batch`/`Motion`, `struts::Struts`) into a standalone workspace crate with zero `wgpu`/`winit` dependency, re-exported optionally by `wiel_engine` behind the `physics` and `physics-c-kernels` features (with pure-Rust / `wasm32` fallback).
 - [ ] 🟡 **Probar los suelos mezclados de `v0.1.23` en la web y con GL**, y medir el costo de sus bordes en un mapa muy pintado.
 - [ ] 🟡 **Pase 2D nuevo, `v0.1.9`** (`src/hud.rs`, `assets/font/`): falta probarlo en el navegador y con GL.
