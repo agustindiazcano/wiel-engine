@@ -846,6 +846,10 @@ impl PbrAssetRenderer {
             });
             let normal_view_owned = m.normal_tex.as_ref().map(|t| {
                 flags |= 2;
+                // Height map packed in normal texture alpha channel enables Steep POM + self-shadowing.
+                if t.rgba.chunks_exact(4).step_by(7).any(|px| px[3] < 245) {
+                    flags |= 16;
+                }
                 upload_rgba_tex(device, queue, &format!("pbr_nrm_{slot}_{pi}"), t.width, t.height, &t.rgba, false)
             });
             let orm_view_owned = m.orm_tex.as_ref().map(|t| {

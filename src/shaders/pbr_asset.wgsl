@@ -92,7 +92,13 @@ fn pbr_fresnel(cos_t: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_t, 0.0, 1.0), 5.0);
 }
 
-fn pbr_perturb_normal(world_pos: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, map_n: vec3<f32>) -> vec3<f32> {
+struct PbrTbn {
+    t: vec3<f32>,
+    b: vec3<f32>,
+    n: vec3<f32>,
+};
+
+fn pbr_cotangent_frame(world_pos: vec3<f32>, n: vec3<f32>, uv: vec2<f32>) -> PbrTbn {
     let dp1 = dpdx(world_pos);
     let dp2 = dpdy(world_pos);
     let duv1 = dpdx(uv);
@@ -102,9 +108,88 @@ fn pbr_perturb_normal(world_pos: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, map_n: 
     let t = dp2perp * duv1.x + dp1perp * duv2.x;
     let b = dp2perp * duv1.y + dp1perp * duv2.y;
     let invmax = inverseSqrt(max(dot(t, t), dot(b, b)) + 1e-8);
-    let tn = t * invmax;
-    let bn = b * invmax;
-    return normalize(tn * map_n.x + bn * map_n.y + n * map_n.z);
+    return PbrTbn(t * invmax, b * invmax, n);
+}
+
+// Steep Parallax Occlusion Mapping (POM) with adaptive layer count and secant refinement.
+// Returns vec3(displaced_uv.x, displaced_uv.y, surface_height).
+fn pbr_parallax_pom(
+    uv: vec2<f32>,
+    ddx: vec2<f32>,
+    ddy: vec2<f32>,
+    v_ts: vec3<f32>,
+    height_scale: f32,
+) -> vec3<f32> {
+    let ndotv = clamp(abs(v_ts.z), 0.12, 1.0);
+    let layers = mix(32.0, 12.0, ndotv);
+    let layer_step = 1.0 / layers;
+    // Limit extreme grazing stretch so silhouettes never swim
+    let p_dir = (v_ts.xy / max(ndotv, 0.30)) * height_scale;
+    let duv = p_dir * layer_step;
+
+    var cur_uv = uv;
+    var cur_depth = 0.0;
+    var cur_h = textureSampleGrad(pbr_normal_tex, pbr_sampler, cur_uv, ddx, ddy).a;
+    var prev_uv = cur_uv;
+    var prev_h = cur_h;
+    var prev_depth = 0.0;
+
+    let max_steps = u32(layers);
+    for (var i = 0u; i < 32u; i = i + 1u) {
+        if i >= max_steps || cur_depth >= (1.0 - cur_h) {
+            break;
+        }
+        prev_uv = cur_uv;
+        prev_h = cur_h;
+        prev_depth = cur_depth;
+        cur_uv -= duv;
+        cur_depth += layer_step;
+        cur_h = textureSampleGrad(pbr_normal_tex, pbr_sampler, cur_uv, ddx, ddy).a;
+    }
+
+    // Secant root interpolation between previous and current raymarch layers
+    let after_d = (1.0 - cur_h) - cur_depth;
+    let before_d = (1.0 - prev_h) - prev_depth;
+    let weight = clamp(after_d / min(after_d - before_d, -1e-5), 0.0, 1.0);
+    let final_uv = mix(cur_uv, prev_uv, weight);
+    let final_h = mix(cur_h, prev_h, weight);
+    return vec3<f32>(final_uv, final_h);
+}
+
+// Soft POM self-shadowing: marches from the displaced surface point toward the light in tangent space.
+fn pbr_pom_self_shadow(
+    uv: vec2<f32>,
+    start_h: f32,
+    ddx: vec2<f32>,
+    ddy: vec2<f32>,
+    l_ts: vec3<f32>,
+    height_scale: f32,
+) -> f32 {
+    if l_ts.z <= 0.04 {
+        return 0.0;
+    }
+    let steps = 10u;
+    let step_h = (1.0 - start_h) / f32(steps);
+    if step_h <= 1e-4 {
+        return 1.0;
+    }
+    let l_dir = (l_ts.xy / max(l_ts.z, 0.25)) * height_scale;
+    let duv = l_dir / f32(steps);
+
+    var cur_uv = uv + duv;
+    var ray_h = start_h + step_h;
+    var occ = 0.0;
+    for (var i = 1u; i <= steps; i = i + 1u) {
+        let sample_h = textureSampleGrad(pbr_normal_tex, pbr_sampler, cur_uv, ddx, ddy).a;
+        let diff = sample_h - ray_h;
+        if diff > 0.0 {
+            let weight = 1.0 - f32(i - 1u) / f32(steps);
+            occ = max(occ, diff * weight * 5.2);
+        }
+        cur_uv += duv;
+        ray_h += step_h;
+    }
+    return clamp(1.0 - occ, 0.06, 1.0);
 }
 
 fn pbr_eval_light(
@@ -146,26 +231,60 @@ fn pbr_shadow_factor(shadow_pos: vec4<f32>) -> f32 {
 @fragment
 fn fs_pbr_opaque(in: PbrVsOut) -> @location(0) vec4<f32> {
     let flags = u32(pbr_mat.rough_trans_ior_flags.w + 0.5);
-    let tex_col = textureSample(pbr_base_tex, pbr_sampler, in.uv);
-    let orm = textureSample(pbr_orm_tex, pbr_sampler, in.uv);
-    let map_n = textureSample(pbr_normal_tex, pbr_sampler, in.uv).xyz * 2.0 - vec3<f32>(1.0);
+    let ddx_uv = dpdx(in.uv);
+    let ddy_uv = dpdy(in.uv);
+    let geom_n = normalize(in.world_normal);
+    let to_cam = scene.camera_pos.xyz - in.world_pos;
+    let dist_cam = length(to_cam);
+    let v = to_cam / max(dist_cam, 1e-5);
+    let tbn = pbr_cotangent_frame(in.world_pos, geom_n, in.uv);
+
+    var sample_uv = in.uv;
+    var pom_h = 1.0;
+    let has_pom = (flags & 16u) != 0u;
+    let pom_fade = smoothstep(42.0, 7.0, dist_cam);
+    let pom_scale = 0.105 * pom_fade;
+    if has_pom && pom_scale > 0.001 {
+        let v_ts = vec3<f32>(dot(v, tbn.t), dot(v, tbn.b), dot(v, tbn.n));
+        let pom = pbr_parallax_pom(in.uv, ddx_uv, ddy_uv, v_ts, pom_scale);
+        sample_uv = pom.xy;
+        pom_h = pom.z;
+    }
+
+    let tex_col = textureSampleGrad(pbr_base_tex, pbr_sampler, sample_uv, ddx_uv, ddy_uv);
+    let orm = textureSampleGrad(pbr_orm_tex, pbr_sampler, sample_uv, ddx_uv, ddy_uv);
+    let nrm_sample = textureSampleGrad(pbr_normal_tex, pbr_sampler, sample_uv, ddx_uv, ddy_uv);
+    let map_n = nrm_sample.xyz * 2.0 - vec3<f32>(1.0);
 
     let albedo = tex_col.rgb * pbr_mat.base_color.rgb * in.color.rgb * pbr_draw.tint.rgb;
-    let ao = select(1.0, orm.r, (flags & 4u) != 0u);
+    let ao_raw = select(1.0, orm.r, (flags & 4u) != 0u);
+    let ao = select(ao_raw, pow(ao_raw, 1.75) * mix(0.42, 1.08, pom_h), has_pom);
     let roughness = clamp(pbr_mat.rough_trans_ior_flags.x * select(1.0, orm.g, (flags & 4u) != 0u), 0.04, 1.0);
     let metallic = clamp(pbr_mat.emissive_metallic.w * select(1.0, orm.b, (flags & 4u) != 0u), 0.0, 1.0);
 
-    var n = normalize(in.world_normal);
+    var n = geom_n;
     if (flags & 2u) != 0u {
-        n = pbr_perturb_normal(in.world_pos, n, in.uv, map_n);
+        n = normalize(tbn.t * map_n.x + tbn.b * map_n.y + tbn.n * map_n.z);
     }
 
-    let v = normalize(scene.camera_pos.xyz - in.world_pos);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
 
-    let shadow = pbr_shadow_factor(in.shadow_pos);
     let sun_l = normalize(scene.sun_dir.xyz);
-    var lit = pbr_eval_light(n, v, sun_l, scene.sun_color.rgb * 2.2 * shadow, albedo, metallic, roughness, f0);
+    var shadow = pbr_shadow_factor(in.shadow_pos);
+    if has_pom && pom_scale > 0.001 {
+        let l_ts = vec3<f32>(dot(sun_l, tbn.t), dot(sun_l, tbn.b), dot(sun_l, tbn.n));
+        let pom_sh = pbr_pom_self_shadow(sample_uv, pom_h, ddx_uv, ddy_uv, l_ts, pom_scale);
+        shadow *= pom_sh;
+    }
+    var lit = pbr_eval_light(n, v, sun_l, scene.sun_color.rgb * 2.35 * shadow, albedo, metallic, roughness, f0);
+    // Wet resin / sculpted ridge clearcoat sheen on raised POM crests (matches MAT_RESIN pop)
+    if has_pom {
+        let crest = smoothstep(0.35, 0.88, pom_h) * (1.0 - roughness * 0.65);
+        let h_sun = normalize(v + sun_l);
+        let coat_d = pbr_ggx_dist(max(dot(n, h_sun), 0.0), 0.16);
+        let coat_f = pbr_fresnel(max(dot(h_sun, v), 0.0), vec3<f32>(0.06));
+        lit += coat_d * coat_f * 0.18 * crest * max(dot(n, sun_l), 0.0) * scene.sun_color.rgb * shadow;
+    }
 
     // Dynamic point lights (studio 3-point rig, sirens, lamps)
     let pl_count = min(u32(scene.light_count.x + 0.5), MAX_POINT_LIGHTS);
@@ -191,7 +310,6 @@ fn fs_pbr_opaque(in: PbrVsOut) -> @location(0) vec4<f32> {
     var color = (lit + (amb_diff + amb_spec) * ao) + pbr_mat.emissive_metallic.rgb;
 
     // Distance fog
-    let dist_cam = length(scene.camera_pos.xyz - in.world_pos);
     let fog_t = clamp((dist_cam - scene.sun_color.w) / max(scene.fog_color.w - scene.sun_color.w, 1.0), 0.0, 1.0);
     color = mix(color, scene.fog_color.rgb, fog_t);
 
