@@ -5,7 +5,7 @@
 #[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
 use crate::ffi::{self, Isa};
 
-const CROWD_GRID: usize = 64;
+const CROWD_GRID: usize = 128;
 const CROWD_CELLS: usize = CROWD_GRID * CROWD_GRID;
 
 /// Repulsion law used when two units overlap (`d < r_i + r_j`).
@@ -113,8 +113,14 @@ pub fn crowd_sep_rust(
     for &r in radius {
         max_r = max_r.max(r);
     }
-    let search_r = params.crowd_radius.max(params.pack_radius).max(2.5 * max_r);
-    let inv_cell = 1.0 / search_r.max(1.0);
+    let mut search_r = 2.2 * max_r;
+    if params.crowd_radius > search_r {
+        search_r = params.crowd_radius;
+    }
+    if params.pack_radius > search_r {
+        search_r = params.pack_radius;
+    }
+    let inv_cell = 1.0 / search_r.max(0.9);
 
     scratch.cells.fill(0);
     for i in 0..n {
@@ -211,6 +217,47 @@ pub fn crowd_sep_rust(
         out.crowd_x[i] = cx_sum;
         out.crowd_z[i] = cz_sum;
         out.pack_near[i] = pack;
+    }
+}
+
+/// Runs crowd separation in parallel across `threads` (bit-for-bit identical to 1 thread).
+#[allow(clippy::too_many_arguments)]
+pub fn crowd_sep_parallel(
+    threads: usize,
+    params: &CrowdParams,
+    pos_x: &[f32],
+    pos_z: &[f32],
+    lift: &[f32],
+    radius: &[f32],
+    active: &[u8],
+    out: &mut CrowdOut<'_>,
+    scratch: &mut CrowdScratch,
+) {
+    #[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
+    {
+        let n = pos_x.len();
+        if n == 0 {
+            return;
+        }
+        scratch.ensure(n);
+        ffi::crowd_sep_parallel_raw(
+            ffi::best_isa(),
+            threads,
+            params,
+            pos_x,
+            pos_z,
+            lift,
+            radius,
+            active,
+            out,
+            scratch,
+        );
+        return;
+    }
+    #[cfg(not(all(feature = "c-kernels", not(target_arch = "wasm32"))))]
+    {
+        let _ = threads;
+        crowd_sep_rust(params, pos_x, pos_z, lift, radius, active, out, scratch);
     }
 }
 
@@ -337,14 +384,44 @@ mod tests {
         }
     }
 
-    /// Benchmark living-unit collisions at 100 / 500 / 1000 / 5000 / 10000:
+    #[test]
+    fn crowd_parallel_matches_single_thread_bit_for_bit() {
+        let (px, pz, lift, rad, active) = make_horde(1024);
+        let params = CrowdParams { mode: CrowdMode::InverseArchimedes, crowd_radius: 0.0, pack_radius: 0.0, ..CrowdParams::default() };
+        let mut s1 = CrowdScratch::with_capacity(px.len());
+        let (mut sx1, mut sz1, mut cx1, mut cz1, mut pk1) =
+            (vec![0.0; px.len()], vec![0.0; px.len()], vec![0.0; px.len()], vec![0.0; px.len()], vec![0u32; px.len()]);
+        crowd_sep(
+            &params, &px, &pz, &lift, &rad, &active,
+            &mut CrowdOut { sep_x: &mut sx1, sep_z: &mut sz1, crowd_x: &mut cx1, crowd_z: &mut cz1, pack_near: &mut pk1 },
+            &mut s1,
+        );
+        let mut s4 = CrowdScratch::with_capacity(px.len());
+        let (mut sx4, mut sz4, mut cx4, mut cz4, mut pk4) =
+            (vec![0.0; px.len()], vec![0.0; px.len()], vec![0.0; px.len()], vec![0.0; px.len()], vec![0u32; px.len()]);
+        crowd_sep_parallel(
+            4, &params, &px, &pz, &lift, &rad, &active,
+            &mut CrowdOut { sep_x: &mut sx4, sep_z: &mut sz4, crowd_x: &mut cx4, crowd_z: &mut cz4, pack_near: &mut pk4 },
+            &mut s4,
+        );
+        assert_eq!(sx1, sx4);
+        assert_eq!(sz1, sz4);
+        assert_eq!(pk1, pk4);
+    }
+
+    /// Benchmark living-unit collisions at 100 / 500 / 1000 / 5000 / 10000 (1T vs MT):
     /// `cargo test -p wiel_physics --release crowd_sep_bench -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn crowd_sep_bench() {
-        for mode in [CrowdMode::Linear, CrowdMode::InverseArchimedes] {
-            println!("=== CROWD SEPARATION ({mode:?}) ===");
-            let params = CrowdParams { mode, ..CrowdParams::default() };
+        let threads = crate::default_threads();
+        let configs = [
+            ("PURE COLLISION fine-grid (Linear)", CrowdParams { mode: CrowdMode::Linear, crowd_radius: 0.0, pack_radius: 0.0, ..CrowdParams::default() }),
+            ("PURE COLLISION fine-grid (InverseArchimedes)", CrowdParams { mode: CrowdMode::InverseArchimedes, crowd_radius: 0.0, pack_radius: 0.0, ..CrowdParams::default() }),
+            ("FULL TACTICAL 5m-pack (InverseArchimedes)", CrowdParams { mode: CrowdMode::InverseArchimedes, ..CrowdParams::default() }),
+        ];
+        for (label, params) in configs {
+            println!("=== CROWD: {label} (threads={threads}) ===");
             for n in [100usize, 500, 1000, 5000, 10_000] {
                 let (px, pz, lift, rad, active) = make_horde(n);
                 let mut s_r = CrowdScratch::with_capacity(n);
@@ -353,10 +430,12 @@ mod tests {
                 let mut s_c = CrowdScratch::with_capacity(n);
                 let (mut csx, mut csz, mut ccx, mut ccz, mut cpk) =
                     (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0u32; n]);
+                let mut s_m = CrowdScratch::with_capacity(n);
+                let (mut msx, mut msz, mut mcx, mut mcz, mut mpk) =
+                    (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0u32; n]);
 
-                let iters = if n >= 5000 { 40 } else { 120 };
-                let mut ms_r = Vec::with_capacity(iters);
-                let mut ms_c = Vec::with_capacity(iters);
+                let iters = if n >= 5000 { 40 } else { 100 };
+                let (mut ms_r, mut ms_c, mut ms_m) = (Vec::with_capacity(iters), Vec::with_capacity(iters), Vec::with_capacity(iters));
                 for _ in 0..iters {
                     let t = std::time::Instant::now();
                     crowd_sep_rust(
@@ -373,16 +452,22 @@ mod tests {
                         &mut s_c,
                     );
                     ms_c.push(t.elapsed().as_secs_f64() * 1e3);
+
+                    let t = std::time::Instant::now();
+                    crowd_sep_parallel(
+                        threads, &params, &px, &pz, &lift, &rad, &active,
+                        &mut CrowdOut { sep_x: &mut msx, sep_z: &mut msz, crowd_x: &mut mcx, crowd_z: &mut mcz, pack_near: &mut mpk },
+                        &mut s_m,
+                    );
+                    ms_m.push(t.elapsed().as_secs_f64() * 1e3);
                 }
                 ms_r.sort_by(f64::total_cmp);
                 ms_c.sort_by(f64::total_cmp);
-                let r50 = ms_r[iters / 2];
-                let r99 = ms_r[iters * 99 / 100];
-                let c50 = ms_c[iters / 2];
-                let c99 = ms_c[iters * 99 / 100];
+                ms_m.sort_by(f64::total_cmp);
+                let (r50, c50, m50) = (ms_r[iters / 2], ms_c[iters / 2], ms_m[iters / 2]);
                 println!(
-                    "{n:>5} units: Rust {r50:.3} ms (p99 {r99:.3}), C17 {c50:.3} ms (p99 {c99:.3}): {:.2}x faster",
-                    r50 / c50
+                    "{n:>5} units: Rust 1T {r50:.3} ms | C17 1T {c50:.3} ms ({:.2}x) | C17 {threads}T {m50:.3} ms ({:.2}x vs Rust)",
+                    r50 / c50, r50 / m50
                 );
             }
         }

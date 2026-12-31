@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define WK_ABI 5u
+#define WK_ABI 6u
 #define WK_WAVES 8
 #define WK_WHIRLPOOLS 2
 
@@ -129,9 +129,12 @@ typedef struct {
 typedef struct {
     uint32_t *cell_of, *cells, *sorted_id;
     float *sx, *sz, *slift, *sr, *sactive;
+    float inv_cell;
 } WkCrowdScratch;
 
 void wk_crowd_sep(uint32_t isa, const WkCrowd *crowd, WkCrowdScratch *scratch);
+void wk_crowd_build(uint32_t isa, const WkCrowd *crowd, WkCrowdScratch *scratch);
+void wk_crowd_sep_range(uint32_t isa, const WkCrowd *crowd, const WkCrowdScratch *scratch, uint32_t from, uint32_t to);
 
 /* 6-DoF Zero-G / Tunable-Gravity Spacecraft & Flying Units. */
 typedef struct {
@@ -165,8 +168,12 @@ typedef struct {
 typedef struct {
     uint32_t *cell_of, *cells, *sorted_id;
     float *sx, *sy, *sz, *sr;
+    float inv_cell;
 } WkSpaceScratch;
 
 void wk_space_step(uint32_t isa, const WkSpaceParams *params, WkSpaceBodies *bodies, WkSpaceScratch *scratch);
+void wk_space_integrate_range(uint32_t isa, const WkSpaceParams *params, WkSpaceBodies *bodies, uint32_t from, uint32_t to);
+void wk_space_grid_build(uint32_t isa, const WkSpaceParams *params, const WkSpaceBodies *bodies, WkSpaceScratch *scratch);
+void wk_space_collide_range(uint32_t isa, const WkSpaceParams *params, WkSpaceBodies *bodies, const WkSpaceScratch *scratch, uint32_t from, uint32_t to);
 
 #endif

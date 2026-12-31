@@ -113,7 +113,12 @@ void wk_ragdolls_scalar(const WkRagdollStep *step, WkRagdoll8 *r, uint32_t count
 void wk_step_scalar(WkPhys *p, const WkStep *step, WkBodies *b);
 void wk_water_scalar(const WkWater *w, uint32_t count, const float *pos, float *out);
 void wk_crowd_sep_scalar(const WkCrowd *c, WkCrowdScratch *s);
+void wk_crowd_build_scalar(const WkCrowd *c, WkCrowdScratch *s);
+void wk_crowd_sep_range_scalar(const WkCrowd *c, const WkCrowdScratch *s, uint32_t from, uint32_t to);
 void wk_space_step_scalar(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s);
+void wk_space_integrate_range_scalar(const WkSpaceParams *p, WkSpaceBodies *b, uint32_t from, uint32_t to);
+void wk_space_grid_build_scalar(const WkSpaceParams *p, const WkSpaceBodies *b, WkSpaceScratch *s);
+void wk_space_collide_range_scalar(const WkSpaceParams *p, WkSpaceBodies *b, const WkSpaceScratch *s, uint32_t from, uint32_t to);
 #ifndef WK_ONLY_SCALAR
 void wk_ragdolls_sse2(const WkRagdollStep *step, WkRagdoll8 *r, uint32_t count);
 void wk_ragdolls_avx2(const WkRagdollStep *step, WkRagdoll8 *r, uint32_t count);
@@ -123,8 +128,18 @@ void wk_water_sse2(const WkWater *w, uint32_t count, const float *pos, float *ou
 void wk_water_avx2(const WkWater *w, uint32_t count, const float *pos, float *out);
 void wk_crowd_sep_sse2(const WkCrowd *c, WkCrowdScratch *s);
 void wk_crowd_sep_avx2(const WkCrowd *c, WkCrowdScratch *s);
+void wk_crowd_build_sse2(const WkCrowd *c, WkCrowdScratch *s);
+void wk_crowd_build_avx2(const WkCrowd *c, WkCrowdScratch *s);
+void wk_crowd_sep_range_sse2(const WkCrowd *c, const WkCrowdScratch *s, uint32_t from, uint32_t to);
+void wk_crowd_sep_range_avx2(const WkCrowd *c, const WkCrowdScratch *s, uint32_t from, uint32_t to);
 void wk_space_step_sse2(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s);
 void wk_space_step_avx2(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s);
+void wk_space_integrate_range_sse2(const WkSpaceParams *p, WkSpaceBodies *b, uint32_t from, uint32_t to);
+void wk_space_integrate_range_avx2(const WkSpaceParams *p, WkSpaceBodies *b, uint32_t from, uint32_t to);
+void wk_space_grid_build_sse2(const WkSpaceParams *p, const WkSpaceBodies *b, WkSpaceScratch *s);
+void wk_space_grid_build_avx2(const WkSpaceParams *p, const WkSpaceBodies *b, WkSpaceScratch *s);
+void wk_space_collide_range_sse2(const WkSpaceParams *p, WkSpaceBodies *b, const WkSpaceScratch *s, uint32_t from, uint32_t to);
+void wk_space_collide_range_avx2(const WkSpaceParams *p, WkSpaceBodies *b, const WkSpaceScratch *s, uint32_t from, uint32_t to);
 #endif
 
 #endif

@@ -228,6 +228,28 @@ void wk_crowd_sep(uint32_t isa, const WkCrowd *c, WkCrowdScratch *s) {
     wk_crowd_sep_scalar(c, s);
 }
 
+void wk_crowd_build(uint32_t isa, const WkCrowd *c, WkCrowdScratch *s) {
+#ifndef WK_ONLY_SCALAR
+    uint32_t best = wk_best_isa();
+    isa = isa < best ? isa : best;
+    if (isa == WK_ISA_AVX2) { wk_crowd_build_avx2(c, s); return; }
+    if (isa == WK_ISA_SSE2) { wk_crowd_build_sse2(c, s); return; }
+#endif
+    (void)isa;
+    wk_crowd_build_scalar(c, s);
+}
+
+void wk_crowd_sep_range(uint32_t isa, const WkCrowd *c, const WkCrowdScratch *s, uint32_t from, uint32_t to) {
+#ifndef WK_ONLY_SCALAR
+    uint32_t best = wk_best_isa();
+    isa = isa < best ? isa : best;
+    if (isa == WK_ISA_AVX2) { wk_crowd_sep_range_avx2(c, s, from, to); return; }
+    if (isa == WK_ISA_SSE2) { wk_crowd_sep_range_sse2(c, s, from, to); return; }
+#endif
+    (void)isa;
+    wk_crowd_sep_range_scalar(c, s, from, to);
+}
+
 void wk_space_step(uint32_t isa, const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s) {
 #ifndef WK_ONLY_SCALAR
     uint32_t best = wk_best_isa();
@@ -237,6 +259,39 @@ void wk_space_step(uint32_t isa, const WkSpaceParams *p, WkSpaceBodies *b, WkSpa
 #endif
     (void)isa;
     wk_space_step_scalar(p, b, s);
+}
+
+void wk_space_integrate_range(uint32_t isa, const WkSpaceParams *p, WkSpaceBodies *b, uint32_t from, uint32_t to) {
+#ifndef WK_ONLY_SCALAR
+    uint32_t best = wk_best_isa();
+    isa = isa < best ? isa : best;
+    if (isa == WK_ISA_AVX2) { wk_space_integrate_range_avx2(p, b, from, to); return; }
+    if (isa == WK_ISA_SSE2) { wk_space_integrate_range_sse2(p, b, from, to); return; }
+#endif
+    (void)isa;
+    wk_space_integrate_range_scalar(p, b, from, to);
+}
+
+void wk_space_grid_build(uint32_t isa, const WkSpaceParams *p, const WkSpaceBodies *b, WkSpaceScratch *s) {
+#ifndef WK_ONLY_SCALAR
+    uint32_t best = wk_best_isa();
+    isa = isa < best ? isa : best;
+    if (isa == WK_ISA_AVX2) { wk_space_grid_build_avx2(p, b, s); return; }
+    if (isa == WK_ISA_SSE2) { wk_space_grid_build_sse2(p, b, s); return; }
+#endif
+    (void)isa;
+    wk_space_grid_build_scalar(p, b, s);
+}
+
+void wk_space_collide_range(uint32_t isa, const WkSpaceParams *p, WkSpaceBodies *b, const WkSpaceScratch *s, uint32_t from, uint32_t to) {
+#ifndef WK_ONLY_SCALAR
+    uint32_t best = wk_best_isa();
+    isa = isa < best ? isa : best;
+    if (isa == WK_ISA_AVX2) { wk_space_collide_range_avx2(p, b, s, from, to); return; }
+    if (isa == WK_ISA_SSE2) { wk_space_collide_range_sse2(p, b, s, from, to); return; }
+#endif
+    (void)isa;
+    wk_space_collide_range_scalar(p, b, s, from, to);
 }
 
 void wk_blast(uint32_t count, const float *pos, const float *share, const float at[3], float reach, float power, float lift, float max_speed, float *kick) {

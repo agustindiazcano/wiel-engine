@@ -1,11 +1,8 @@
 /* 6-DoF Zero-G / Tunable-Gravity Spacecraft & Flying Unit Physics in C17 SIMD (8 units at a time).
- * Supports:
- *   - Continuous tunable 3D gravity vector (0.0 = pure 0-G, Moon, Mars, Earth, or antigravity)
- *   - Technique 8 radial gravity wells: strength * fade / (d + 0.25) with infinite reach (reach<=0)
- *     and negative strength (repulsor)
- *   - Full 6-DoF quaternion orientation (zero gimbal lock), 3-axis inertia, gyroscopic Euler term
- *   - Tunable Flight Assist / RCS (assist in [0, 1]), physically clamped to real thruster limits
- *   - Optional 3D CSR spatial grid collisions (linear or Inverse-Archimedes volumetric pressure)
+ * Split into lock-free parallelizable stages:
+ *   1) wk_space_integrate_range(p, b, from, to)  (parallel across threads)
+ *   2) wk_space_grid_build(p, b, s)              (fast single-thread CSR build)
+ *   3) wk_space_collide_range(p, b, s, from, to) (parallel across threads, bit-for-bit identical)
  */
 #ifndef WIEL_PHYS_ZERO_G_H
 #define WIEL_PHYS_ZERO_G_H
@@ -25,14 +22,15 @@ WK_INLINE v8 quat_inv_rot8(f8 qx, f8 qy, f8 qz, f8 qw, v8 v) {
     return quat_rot8(f8_neg(qx), f8_neg(qy), f8_neg(qz), qw, v);
 }
 
-static void space_collide_3d(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s) {
+void WK_FN(wk_space_grid_build)(const WkSpaceParams *p, const WkSpaceBodies *b, WkSpaceScratch *s) {
     uint32_t n = b->count;
-    if (n < 2 || p->collision_mode == 0) return;
+    if (n < 2 || p->collision_mode == 0 || s == NULL) return;
     float max_r = 0.5f;
     for (uint32_t i = 0; i < n; i++) {
         if (b->radius[i] > max_r) max_r = b->radius[i];
     }
     float inv_cell = 1.0f / wk_max(2.2f * max_r, 1.0f);
+    s->inv_cell = inv_cell;
     memset(s->cells, 0, (SPACE_CELLS + 1) * sizeof(uint32_t));
     for (uint32_t i = 0; i < n; i++) {
         uint32_t cx = (uint32_t)wk_floor(b->px[i] * inv_cell) & (SPACE_GRID - 1);
@@ -55,13 +53,20 @@ static void space_collide_3d(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceSc
         s->sr[k] = b->radius[i];
         s->sorted_id[k] = i;
     }
+}
+
+void WK_FN(wk_space_collide_range)(const WkSpaceParams *p, WkSpaceBodies *b, const WkSpaceScratch *s, uint32_t from_i, uint32_t to_i) {
+    uint32_t n = b->count;
+    if (n < 2 || p->collision_mode == 0 || s == NULL || from_i >= to_i) return;
+    if (to_i > n) to_i = n;
+    const float inv_cell = s->inv_cell;
 
     const f8 zero = f8_set(0.0f), one = f8_set(1.0f), eps = f8_set(1e-6f);
     const f8 stiff = f8_set(p->repel_stiffness > 0.0f ? p->repel_stiffness : 40.0f);
     const f8 dt = f8_set(p->dt);
     const uint32_t mode = p->collision_mode;
 
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = from_i; i < to_i; i++) {
         float px = b->px[i], py = b->py[i], pz = b->pz[i], r = b->radius[i];
         int32_t gx = wk_floor(px * inv_cell), gy = wk_floor(py * inv_cell), gz = wk_floor(pz * inv_cell);
         f8 fpx = f8_set(px), fpy = f8_set(py), fpz = f8_set(pz), fr = f8_set(r);
@@ -83,7 +88,7 @@ static void space_collide_3d(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceSc
                     uint32_t from = runs[q][0], to = runs[q][1];
                     for (uint32_t k = from; k < to; k += 8) {
                         uint32_t rem = to - k;
-                        f8 mask = one;
+                        f8 mask;
                         if (rem < 8) {
                             float tail[8] = {0};
                             for (uint32_t l = 0; l < rem; l++) tail[l] = 1.0f;
@@ -104,7 +109,7 @@ static void space_collide_3d(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceSc
                         f8 h = f8_max(f8_sub(min_d, d), zero);
                         f8 push;
                         if (mode == 2) {
-                            /* Inverse-Archimedes 3D volumetric overlap cap: V_share = h^2*(3*re - h)/(4*re^3). */
+                            /* Diaz-Cano Inverse-Archimedes 3D volumetric overlap cap. */
                             f8 re = f8_mul(min_d, f8_set(0.5f));
                             f8 re3 = f8_max(f8_mul(f8_set(4.0f), f8_mul(re, f8_mul(re, re))), eps);
                             f8 v_cap = f8_div(f8_mul(f8_mul(h, h), f8_max(f8_nmad(one, h, f8_mul(f8_set(3.0f), re)), zero)), re3);
@@ -130,9 +135,10 @@ static void space_collide_3d(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceSc
     }
 }
 
-void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s) {
+void WK_FN(wk_space_integrate_range)(const WkSpaceParams *p, WkSpaceBodies *b, uint32_t from_i, uint32_t to_i) {
     uint32_t n = b->count;
-    if (n == 0) return;
+    if (n == 0 || from_i >= to_i) return;
+    if (to_i > n) to_i = n;
 
     const f8 zero = f8_set(0.0f), one = f8_set(1.0f), half = f8_set(0.5f), eps = f8_set(1e-6f);
     const f8 dt = f8_set(p->dt);
@@ -147,8 +153,8 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
     const f8 b_half = f8_set(p->bounds_half);
     const f8 bounce = f8_set(p->bounce);
 
-    for (uint32_t i = 0; i < n; i += 8) {
-        uint32_t lanes = n - i < 8 ? n - i : 8;
+    for (uint32_t i = from_i; i < to_i; i += 8) {
+        uint32_t lanes = to_i - i < 8 ? to_i - i : 8;
         float t_px[8]={0}, t_py[8]={0}, t_pz[8]={0};
         float t_vx[8]={0}, t_vy[8]={0}, t_vz[8]={0};
         float t_qx[8]={0}, t_qy[8]={0}, t_qz[8]={0}, t_qw[8]={1,1,1,1,1,1,1,1};
@@ -185,11 +191,9 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
         v8 cmd_l = v8_of(f8_load(t_cx), f8_load(t_cy), f8_load(t_cz));
         v8 cmd_r = v8_of(f8_load(t_crx), f8_load(t_cry), f8_load(t_crz));
 
-        /* Local velocity and angular velocity for Flight Assist (RCS). */
         v8 v_loc = quat_inv_rot8(qx, qy, qz, qw, vel);
         v8 w_loc = quat_inv_rot8(qx, qy, qz, qw, omega);
 
-        /* RCS linear counter-thrust (physically clamped to real thruster authority). */
         f8 lin_k = f8_mul(f8_mul(assist, lin_damp), mass);
         v8 f_loc = v8_of(
             f8_clamp(f8_nmad(v_loc.x, lin_k, f8_mul(cmd_l.x, max_t.x)), f8_neg(max_t.x), max_t.x),
@@ -198,7 +202,6 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
         );
         v8 f_world = quat_rot8(qx, qy, qz, qw, f_loc);
 
-        /* Acceleration = thrust/mass + tunable 3D gravity + Technique 8 radial wells. */
         v8 acc = v8_of(
             f8_mad(f_world.x, im, gx),
             f8_mad(f_world.y, im, gy),
@@ -221,7 +224,6 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
         }
         pos = v8_mad(vel, dt, pos);
 
-        /* RCS rotational torque + Euler gyroscopic term in body frame. */
         v8 I_loc = v8_of(f8_div(one, f8_max(inv_i.x, eps)), f8_div(one, f8_max(inv_i.y, eps)), f8_div(one, f8_max(inv_i.z, eps)));
         f8 ang_k = f8_mul(assist, ang_damp);
         v8 tau_loc = v8_of(
@@ -239,7 +241,6 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
         w_loc = v8_mul(v8_mad(w_dot_loc, dt, w_loc), air);
         omega = quat_rot8(qx, qy, qz, qw, w_loc);
 
-        /* Integrate quaternion: q' = norm(q + 0.5 * dt * (omega, 0) * q). */
         f8 hdt = f8_mul(dt, half);
         f8 ox = f8_mul(omega.x, hdt), oy = f8_mul(omega.y, hdt), oz = f8_mul(omega.z, hdt);
         f8 nqx = f8_add(qx, f8_sub(f8_mad(ox, qw, f8_mul(oy, qz)), f8_mul(oz, qy)));
@@ -276,9 +277,14 @@ void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScrat
         ST8(b->wx, t_wx); ST8(b->wy, t_wy); ST8(b->wz, t_wz);
         #undef ST8
     }
+}
 
+void WK_FN(wk_space_step)(const WkSpaceParams *p, WkSpaceBodies *b, WkSpaceScratch *s) {
+    if (b->count == 0) return;
+    WK_FN(wk_space_integrate_range)(p, b, 0, b->count);
     if (p->collision_mode != 0 && s != NULL) {
-        space_collide_3d(p, b, s);
+        WK_FN(wk_space_grid_build)(p, b, s);
+        WK_FN(wk_space_collide_range)(p, b, s, 0, b->count);
     }
 }
 

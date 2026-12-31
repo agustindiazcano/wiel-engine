@@ -9,7 +9,7 @@ use glam::{Quat, Vec3};
 use crate::ragdoll::{Batch, Motion};
 use crate::{MAX_WAVES, MAX_WHIRLPOOLS};
 
-const ABI: u32 = 5;
+const ABI: u32 = 6;
 
 /// Instruction sets of the kernels, from the slowest. A processor without the requested one uses
 /// the best it supports.
@@ -201,11 +201,40 @@ extern "C" {
         out: *mut f32,
     );
     fn wk_crowd_sep(isa: u32, crowd: *const RawCrowd, scratch: *mut RawCrowdScratch);
+    fn wk_crowd_build(isa: u32, crowd: *const RawCrowd, scratch: *mut RawCrowdScratch);
+    fn wk_crowd_sep_range(
+        isa: u32,
+        crowd: *const RawCrowd,
+        scratch: *const RawCrowdScratch,
+        from: u32,
+        to: u32,
+    );
     fn wk_space_step(
         isa: u32,
         params: *const RawSpaceParams,
         bodies: *mut RawSpaceBodies,
         scratch: *mut RawSpaceScratch,
+    );
+    fn wk_space_integrate_range(
+        isa: u32,
+        params: *const RawSpaceParams,
+        bodies: *mut RawSpaceBodies,
+        from: u32,
+        to: u32,
+    );
+    fn wk_space_grid_build(
+        isa: u32,
+        params: *const RawSpaceParams,
+        bodies: *const RawSpaceBodies,
+        scratch: *mut RawSpaceScratch,
+    );
+    fn wk_space_collide_range(
+        isa: u32,
+        params: *const RawSpaceParams,
+        bodies: *mut RawSpaceBodies,
+        scratch: *const RawSpaceScratch,
+        from: u32,
+        to: u32,
     );
 }
 
@@ -239,6 +268,7 @@ struct RawCrowdScratch {
     slift: *mut f32,
     sr: *mut f32,
     sactive: *mut f32,
+    inv_cell: f32,
 }
 
 #[repr(C)]
@@ -302,7 +332,24 @@ struct RawSpaceScratch {
     sy: *mut f32,
     sz: *mut f32,
     sr: *mut f32,
+    inv_cell: f32,
 }
+
+struct SendPtr<T>(*mut T);
+impl<T> Copy for SendPtr<T> {}
+impl<T> Clone for SendPtr<T> {
+    fn clone(&self) -> Self { *self }
+}
+unsafe impl<T> Send for SendPtr<T> {}
+unsafe impl<T> Sync for SendPtr<T> {}
+
+struct SendConstPtr<T>(*const T);
+impl<T> Copy for SendConstPtr<T> {}
+impl<T> Clone for SendConstPtr<T> {
+    fn clone(&self) -> Self { *self }
+}
+unsafe impl<T> Send for SendConstPtr<T> {}
+unsafe impl<T> Sync for SendConstPtr<T> {}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn crowd_sep_raw(
@@ -343,11 +390,82 @@ pub(crate) fn crowd_sep_raw(
         slift: scratch.slift.as_mut_ptr(),
         sr: scratch.sr.as_mut_ptr(),
         sactive: scratch.sactive.as_mut_ptr(),
+        inv_cell: 0.0,
     };
     // SAFETY: all slices have `count` entries and scratch buffers are padded by +8.
     unsafe {
         debug_assert_eq!(wk_abi(), ABI);
         wk_crowd_sep(isa as u32, &raw, &mut raw_s);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn crowd_sep_parallel_raw(
+    isa: Isa,
+    threads: usize,
+    params: &crate::crowd::CrowdParams,
+    pos_x: &[f32],
+    pos_z: &[f32],
+    lift: &[f32],
+    radius: &[f32],
+    active: &[u8],
+    out: &mut crate::crowd::CrowdOut<'_>,
+    scratch: &mut crate::crowd::CrowdScratch,
+) {
+    let n = pos_x.len();
+    let threads = threads.max(1);
+    if threads <= 1 || n < 256 {
+        crowd_sep_raw(isa, params, pos_x, pos_z, lift, radius, active, out, scratch);
+        return;
+    }
+    let raw = RawCrowd {
+        count: n as u32,
+        mode: params.mode as u32,
+        crowd_radius: params.crowd_radius,
+        pack_radius: params.pack_radius,
+        height_limit: params.height_limit,
+        stiffness: params.stiffness,
+        pos_x: pos_x.as_ptr(),
+        pos_z: pos_z.as_ptr(),
+        lift: lift.as_ptr(),
+        radius: radius.as_ptr(),
+        active: active.as_ptr(),
+        sep_x: out.sep_x.as_mut_ptr(),
+        sep_z: out.sep_z.as_mut_ptr(),
+        crowd_x: out.crowd_x.as_mut_ptr(),
+        crowd_z: out.crowd_z.as_mut_ptr(),
+        pack_near: out.pack_near.as_mut_ptr(),
+    };
+    let mut raw_s = RawCrowdScratch {
+        cell_of: scratch.cell_of.as_mut_ptr(),
+        cells: scratch.cells.as_mut_ptr(),
+        sorted_id: scratch.sorted_id.as_mut_ptr(),
+        sx: scratch.sx.as_mut_ptr(),
+        sz: scratch.sz.as_mut_ptr(),
+        slift: scratch.slift.as_mut_ptr(),
+        sr: scratch.sr.as_mut_ptr(),
+        sactive: scratch.sactive.as_mut_ptr(),
+        inv_cell: 0.0,
+    };
+    // SAFETY: `wk_crowd_build` initializes the read-only CSR grid once; then each thread calls
+    // `wk_crowd_sep_range` on a disjoint `[from..to]` output range with zero shared writes.
+    unsafe {
+        debug_assert_eq!(wk_abi(), ABI);
+        wk_crowd_build(isa as u32, &raw, &mut raw_s);
+        struct Ctx {
+            isa: u32,
+            rc: SendConstPtr<RawCrowd>,
+            rs: SendConstPtr<RawCrowdScratch>,
+        }
+        let ctx = Ctx {
+            isa: isa as u32,
+            rc: SendConstPtr(&raw as *const RawCrowd),
+            rs: SendConstPtr(&raw_s as *const RawCrowdScratch),
+        };
+        crate::pool::run_parallel(threads, n, 1, &ctx, |ptr, from, to| {
+            let c = &*(ptr as *const Ctx);
+            wk_crowd_sep_range(c.isa, c.rc.0, c.rs.0, from as u32, to as u32);
+        });
     }
 }
 
@@ -413,12 +531,151 @@ pub(crate) fn space_step_raw(
         sy: fleet.scratch.sy.as_mut_ptr(),
         sz: fleet.scratch.sz.as_mut_ptr(),
         sr: fleet.scratch.sr.as_mut_ptr(),
+        inv_cell: 0.0,
     };
     // SAFETY: all SoA arrays have `count` entries and scratch buffers are padded by +8.
     unsafe {
         debug_assert_eq!(wk_abi(), ABI);
         wk_space_step(isa as u32, &raw_p, &mut raw_b, &mut raw_s);
     }
+}
+
+pub(crate) fn space_step_parallel_raw(
+    isa: Isa,
+    threads: usize,
+    params: &crate::space::SpaceParams,
+    wells: &[crate::space::SpaceWell],
+    fleet: &mut crate::space::SpaceFleet,
+) {
+    let n = fleet.len();
+    let threads = threads.max(1);
+    if threads <= 1 || n < 256 {
+        space_step_raw(isa, params, wells, fleet);
+        return;
+    }
+    let raw_p = RawSpaceParams {
+        dt: params.dt,
+        gravity: params.gravity.to_array(),
+        air_drag: params.air_drag,
+        assist: params.assist,
+        lin_damp: params.lin_damp,
+        ang_damp: params.ang_damp,
+        max_speed: params.max_speed,
+        bounds_half: params.bounds_half,
+        bounce: params.bounce,
+        wells: wells.as_ptr(),
+        well_count: wells.len() as u32,
+        collision_mode: params.collision_mode as u32,
+        repel_stiffness: params.repel_stiffness,
+    };
+    let mut raw_b = RawSpaceBodies {
+        count: n as u32,
+        px: fleet.px.as_mut_ptr(),
+        py: fleet.py.as_mut_ptr(),
+        pz: fleet.pz.as_mut_ptr(),
+        vx: fleet.vx.as_mut_ptr(),
+        vy: fleet.vy.as_mut_ptr(),
+        vz: fleet.vz.as_mut_ptr(),
+        qx: fleet.qx.as_mut_ptr(),
+        qy: fleet.qy.as_mut_ptr(),
+        qz: fleet.qz.as_mut_ptr(),
+        qw: fleet.qw.as_mut_ptr(),
+        wx: fleet.wx.as_mut_ptr(),
+        wy: fleet.wy.as_mut_ptr(),
+        wz: fleet.wz.as_mut_ptr(),
+        inv_mass: fleet.inv_mass.as_ptr(),
+        inv_ix: fleet.inv_ix.as_ptr(),
+        inv_iy: fleet.inv_iy.as_ptr(),
+        inv_iz: fleet.inv_iz.as_ptr(),
+        thrust_x: fleet.thrust_x.as_ptr(),
+        thrust_y: fleet.thrust_y.as_ptr(),
+        thrust_z: fleet.thrust_z.as_ptr(),
+        torque_x: fleet.torque_x.as_ptr(),
+        torque_y: fleet.torque_y.as_ptr(),
+        torque_z: fleet.torque_z.as_ptr(),
+        cmd_x: fleet.cmd_x.as_ptr(),
+        cmd_y: fleet.cmd_y.as_ptr(),
+        cmd_z: fleet.cmd_z.as_ptr(),
+        cmd_rx: fleet.cmd_rx.as_ptr(),
+        cmd_ry: fleet.cmd_ry.as_ptr(),
+        cmd_rz: fleet.cmd_rz.as_ptr(),
+        radius: fleet.radius.as_ptr(),
+    };
+    let mut raw_s = RawSpaceScratch {
+        cell_of: fleet.scratch.cell_of.as_mut_ptr(),
+        cells: fleet.scratch.cells.as_mut_ptr(),
+        sorted_id: fleet.scratch.sorted_id.as_mut_ptr(),
+        sx: fleet.scratch.sx.as_mut_ptr(),
+        sy: fleet.scratch.sy.as_mut_ptr(),
+        sz: fleet.scratch.sz.as_mut_ptr(),
+        sr: fleet.scratch.sr.as_mut_ptr(),
+        inv_cell: 0.0,
+    };
+    // SAFETY: chunks are aligned to 8 lanes (except the last) so SIMD stores never overlap.
+    unsafe {
+        debug_assert_eq!(wk_abi(), ABI);
+        struct IntCtx {
+            isa: u32,
+            rp: SendConstPtr<RawSpaceParams>,
+            rb: SendPtr<RawSpaceBodies>,
+        }
+        let ictx = IntCtx {
+            isa: isa as u32,
+            rp: SendConstPtr(&raw_p as *const RawSpaceParams),
+            rb: SendPtr(&mut raw_b as *mut RawSpaceBodies),
+        };
+        crate::pool::run_parallel(threads, n, 8, &ictx, |ptr, from, to| {
+            let c = &*(ptr as *const IntCtx);
+            wk_space_integrate_range(c.isa, c.rp.0, c.rb.0, from as u32, to as u32);
+        });
+        if params.collision_mode != crate::space::SpaceCollision::None && n >= 2 {
+            wk_space_grid_build(isa as u32, &raw_p, &raw_b, &mut raw_s);
+            struct ColCtx {
+                isa: u32,
+                rp: SendConstPtr<RawSpaceParams>,
+                rb: SendPtr<RawSpaceBodies>,
+                rs: SendConstPtr<RawSpaceScratch>,
+            }
+            let cctx = ColCtx {
+                isa: isa as u32,
+                rp: SendConstPtr(&raw_p as *const RawSpaceParams),
+                rb: SendPtr(&mut raw_b as *mut RawSpaceBodies),
+                rs: SendConstPtr(&raw_s as *const RawSpaceScratch),
+            };
+            crate::pool::run_parallel(threads, n, 8, &cctx, |ptr, from, to| {
+                let c = &*(ptr as *const ColCtx);
+                wk_space_collide_range(c.isa, c.rp.0, c.rb.0, c.rs.0, from as u32, to as u32);
+            });
+        }
+    }
+}
+
+/// Steps 8-wide ragdoll batches in parallel across `threads` using the persistent worker pool.
+pub fn ragdolls_parallel(isa: Isa, threads: usize, step: &Motion, batches: &mut [Batch]) {
+    let n = batches.len();
+    let threads = threads.max(1);
+    if threads <= 1 || n < 4 {
+        ragdolls(isa, step, batches);
+        return;
+    }
+    assert!(batches.iter().all(|b| b.fits()));
+    struct RagCtx {
+        isa: u32,
+        step: SendConstPtr<Motion>,
+        ptr: SendPtr<Batch>,
+    }
+    let ctx = RagCtx {
+        isa: isa as u32,
+        step: SendConstPtr(step as *const Motion),
+        ptr: SendPtr(batches.as_mut_ptr()),
+    };
+    crate::pool::run_parallel(threads, n, 1, &ctx, |p, from, to| {
+        // SAFETY: each worker owns a disjoint `[from..to]` slice of `batches`.
+        unsafe {
+            let c = &*(p as *const RagCtx);
+            wk_ragdoll_step(c.isa, c.step.0, c.ptr.0.add(from), (to - from) as u32);
+        }
+    });
 }
 
 /// The best instruction set supported by this processor.

@@ -442,6 +442,24 @@ impl SpaceFleet {
         }
     }
 
+    /// Steps the fleet in parallel across `threads` (bit-for-bit identical to 1 thread).
+    pub fn step_parallel(&mut self, threads: usize, params: &SpaceParams, wells: &[SpaceWell]) {
+        #[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
+        {
+            if self.is_empty() {
+                return;
+            }
+            self.scratch.ensure(self.len());
+            ffi::space_step_parallel_raw(ffi::best_isa(), threads, params, wells, self);
+            return;
+        }
+        #[cfg(not(all(feature = "c-kernels", not(target_arch = "wasm32"))))]
+        {
+            let _ = threads;
+            self.step_rust(params, wells);
+        }
+    }
+
     /// Steps the fleet using C17 SIMD when available, or pure Rust otherwise.
     pub fn step(&mut self, params: &SpaceParams, wells: &[SpaceWell]) {
         #[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
@@ -546,21 +564,40 @@ mod tests {
         }
     }
 
-    /// Benchmark 6-DoF Zero-G spacecraft/units at 100 / 500 / 1000 / 5000 / 10000:
+    #[test]
+    fn zero_g_parallel_matches_single_thread_bit_for_bit() {
+        let wells = [SpaceWell { at: Vec3::ZERO, strength: 60.0, reach: 0.0 }];
+        let params = SpaceParams { collision_mode: SpaceCollision::InverseArchimedes3D, ..SpaceParams::default() };
+        let mut f1 = make_fleet(512);
+        let mut f4 = make_fleet(512);
+        for _ in 0..5 {
+            f1.step(&params, &wells);
+            f4.step_parallel(4, &params, &wells);
+        }
+        assert_eq!(f1.px, f4.px);
+        assert_eq!(f1.py, f4.py);
+        assert_eq!(f1.pz, f4.pz);
+        assert_eq!(f1.vx, f4.vx);
+        assert_eq!(f1.vy, f4.vy);
+        assert_eq!(f1.vz, f4.vz);
+    }
+
+    /// Benchmark 6-DoF Zero-G spacecraft/units at 100 / 500 / 1000 / 5000 / 10000 (1T vs MT):
     /// `cargo test -p wiel_physics --release zero_g_bench -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn zero_g_bench() {
+        let threads = crate::default_threads();
         let wells = [SpaceWell { at: Vec3::ZERO, strength: 60.0, reach: 0.0 }];
         for mode in [SpaceCollision::Linear3D, SpaceCollision::InverseArchimedes3D] {
-            println!("=== ZERO-G 6-DoF FLEET ({mode:?}) ===");
+            println!("=== ZERO-G 6-DoF FLEET ({mode:?}, threads={threads}) ===");
             let params = SpaceParams { collision_mode: mode, ..SpaceParams::default() };
             for n in [100usize, 500, 1000, 5000, 10_000] {
                 let mut fr = make_fleet(n);
                 let mut fc = make_fleet(n);
+                let mut fm = make_fleet(n);
                 let iters = if n >= 5000 { 30 } else { 100 };
-                let mut ms_r = Vec::with_capacity(iters);
-                let mut ms_c = Vec::with_capacity(iters);
+                let (mut ms_r, mut ms_c, mut ms_m) = (Vec::with_capacity(iters), Vec::with_capacity(iters), Vec::with_capacity(iters));
                 for _ in 0..iters {
                     let t = std::time::Instant::now();
                     fr.step_rust(&params, &wells);
@@ -569,16 +606,18 @@ mod tests {
                     let t = std::time::Instant::now();
                     fc.step(&params, &wells);
                     ms_c.push(t.elapsed().as_secs_f64() * 1e3);
+
+                    let t = std::time::Instant::now();
+                    fm.step_parallel(threads, &params, &wells);
+                    ms_m.push(t.elapsed().as_secs_f64() * 1e3);
                 }
                 ms_r.sort_by(f64::total_cmp);
                 ms_c.sort_by(f64::total_cmp);
-                let r50 = ms_r[iters / 2];
-                let r99 = ms_r[iters * 99 / 100];
-                let c50 = ms_c[iters / 2];
-                let c99 = ms_c[iters * 99 / 100];
+                ms_m.sort_by(f64::total_cmp);
+                let (r50, c50, m50) = (ms_r[iters / 2], ms_c[iters / 2], ms_m[iters / 2]);
                 println!(
-                    "{n:>5} ships: Rust {r50:.3} ms (p99 {r99:.3}), C17 {c50:.3} ms (p99 {c99:.3}): {:.2}x faster",
-                    r50 / c50
+                    "{n:>5} ships: Rust 1T {r50:.3} ms | C17 1T {c50:.3} ms ({:.2}x) | C17 {threads}T {m50:.3} ms ({:.2}x vs Rust)",
+                    r50 / c50, r50 / m50
                 );
             }
         }

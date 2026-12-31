@@ -8,6 +8,8 @@
 //! headless simulations, dedicated servers, tools, or any game.
 
 pub mod crowd;
+#[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
+pub(crate) mod pool;
 pub mod ragdoll;
 pub mod space;
 pub mod struts;
@@ -25,8 +27,14 @@ pub const MAX_WHIRLPOOLS: usize = 2;
 /// True when the native C17 SIMD kernels were compiled into this binary.
 pub const HAS_C_KERNELS: bool = cfg!(all(feature = "c-kernels", not(target_arch = "wasm32")));
 
+/// Recommended worker count targeting physical cores (avoids starving an iGPU's shared 15W TDP).
+pub fn default_threads() -> usize {
+    let logical = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    (logical / 2).clamp(1, 8)
+}
+
 #[cfg(all(feature = "c-kernels", not(target_arch = "wasm32")))]
 pub use ffi::{
-    best_isa, blast, hold, hold_into, ragdolls, sample_water, Blast, Bodies, Box3, Isa, Phys, Step,
-    WaterShape, WellAt, Whirl,
+    best_isa, blast, hold, hold_into, ragdolls, ragdolls_parallel, sample_water, Blast, Bodies,
+    Box3, Isa, Phys, Step, WaterShape, WellAt, Whirl,
 };
