@@ -2,6 +2,12 @@
 
 > **Last updated**: 2026-12-30
 
+## Water optics and refraction (2027-01-01)
+
+`OceanConfig::palette` sets global ocean optics independently of the wave spectrum. `Renderer::submit_water_body` assigns a circular surface its own elevation, footprint and palette, including on the analytic path. Legacy optics remain the default. High and Ultra can sample a current-frame HDR snapshot and read-only opaque depth for opt-in palettes. OpenGL and the classic modes use the premultiplied blend path.
+
+The all-targets check and WGSL layout validation passed. A Vulkan headless smoke test covered analytic refraction, FFT refraction, the blend fallback, and resizing the color and depth inputs. The tag remains unchanged.
+
 ## Shared-memory profiling (2026-12-31)
 
 PR #81 adds thread-local upload counters. The reset and accounting test passed with `upload-meter`. No renderer policy, engine tag or game dependency changed. The workspace lockfile recorded 0.1.29 at HEAD and now matches 0.1.33.
