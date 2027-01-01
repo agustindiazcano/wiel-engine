@@ -227,6 +227,11 @@ pub struct InstanceRaw {
 const _: () = assert!(std::mem::size_of::<InstanceRaw>() == 56);
 
 impl InstanceRaw {
+    /// Negative alpha is reserved for one-based water body indices on water meshes.
+    pub(crate) fn set_water_index(&mut self, index: usize) {
+        self.color[3] = f32_to_f16(-(index as f32));
+    }
+
     pub(crate) fn transform_point(&self, point: glam::Vec3) -> glam::Vec3 {
         let p = point.extend(1.0);
         glam::Vec3::from_array(self.rows.map(|row| glam::Vec4::from_array(row).dot(p)))
@@ -467,6 +472,12 @@ pub struct SceneUniform {
     pub foliage_blasts: [[f32; 4]; MAX_FOLIAGE_BLASTS],
     /// Per-slot shockwave intensity (`0.0` = inactive).
     pub foliage_blast_strength: [f32; MAX_FOLIAGE_BLASTS],
+    pub water_extinction: [f32; 4],
+    pub water_scatter: [f32; 4],
+    pub water_sss: [f32; 4],
+    pub water_foam: [f32; 4],
+    /// Local water count and highest elevation, reserved ZW.
+    pub water_bodies: [f32; 4],
 }
 
 /// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.

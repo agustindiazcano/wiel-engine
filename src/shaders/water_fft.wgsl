@@ -6,6 +6,7 @@ struct OceanRenderUniform {
     patch_sizes: vec4<f32>,
     // x = choppiness, y = water_depth, z = caustic_strength, w = active
     params: vec4<f32>,
+    optics: WaterOptics,
 };
 
 @group(1) @binding(0) var<uniform> ocean_r: OceanRenderUniform;
@@ -37,7 +38,8 @@ fn ocean_static_normal(n: vec3<f32>, inst: OceanInstIn) -> vec3<f32> {
 fn vs_water_fft(vert: VertexInput, inst: OceanInstIn) -> VertexOutput {
     var world = ocean_static_world(vert.pos, inst);
     let mat_id = unpack_mat(vert.color.a);
-    if (mat_id == MAT_WATER && scene.light_count.y > 0.5 && ocean_r.params.w > 0.5 && !golden_optics()) {
+    let local = mat_id == MAT_WATER && inst.inst_color.a < 0.0;
+    if (!local && mat_id == MAT_WATER && scene.light_count.y > 0.5 && ocean_r.params.w > 0.5 && !golden_optics()) {
         let dist = distance(world.xz, scene.camera_pos.xz);
         let fade0 = 1.0 - smoothstep(140.0, 420.0, dist);
         let fade1 = 1.0 - smoothstep(70.0, 220.0, dist);
@@ -46,12 +48,14 @@ fn vs_water_fft(vert: VertexInput, inst: OceanInstIn) -> VertexOutput {
         // Blend FFT displacement smoothly with any explicit map wave height (e.g. whirlpools).
         let base_w = waves(world.xz).x;
         world = world + vec3<f32>(d0.x + d1.x, d0.y + d1.y + base_w * 0.35, d0.z + d1.z);
-    } else if (scene.light_count.w > 0.0 && mat_id == MAT_WATER) {
+    } else if (!local && scene.light_count.w > 0.0 && mat_id == MAT_WATER) {
         world.y = world.y + waves(world.xz).x;
     }
     let obj_scale = sqrt(inst.row_0.xyz * inst.row_0.xyz + inst.row_1.xyz * inst.row_1.xyz + inst.row_2.xyz * inst.row_2.xyz);
     let glow = select(0.0, inst.inst_color.a, inst.inst_color.a > 1.0);
-    return surface_output(world, ocean_static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
+    var out = surface_output(world, ocean_static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
+    out.mat_params.w = select(0.0, -inst.inst_color.a, local);
+    return out;
 }
 
 @fragment
@@ -61,11 +65,16 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
         let g = glass_surface(in.world_pos.xyz, normalize(in.world_normal.xyz), in.tint.rgb, shadow, in.clip_pos.xy);
         return vec4<f32>(view_filter(g.rgb), g.a);
     }
-    if (golden_optics() || ocean_r.params.w < 0.5 || scene.light_count.y < 0.5) {
-        let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
+    if (in.mat_params.w > 0.0 || golden_optics() || ocean_r.params.w < 0.5 || scene.light_count.y < 0.5) {
+        let w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy, u32(in.mat_params.w));
         return vec4<f32>(view_filter(w.rgb), w.a);
     }
 
+    let w = fft_water(in, shadow, false).layer;
+    return vec4<f32>(view_filter(w.rgb), w.a);
+}
+
+fn fft_water(in: VertexOutput, shadow: f32, current_foam: bool) -> WaterSurface {
     let p = in.world_pos.xyz;
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
@@ -122,7 +131,7 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
     // Wave-crest subsurface scattering (emerald/teal backlit glow through thin FFT crests).
     let crest_h = clamp((d0.y + d1.y * 0.7) * 0.65 + (g1.w - 0.5) * 0.5, 0.0, 1.2);
     let back_sun = pow(max(dot(-v, l), 0.0), 3.0);
-    let thin_glow = sea_scatter_color() * vec3<f32>(0.65, 2.35, 2.05);
+    let thin_glow = select(ocean_r.optics.scatter.rgb * vec3<f32>(0.65, 2.35, 2.05), ocean_r.optics.sss.rgb, ocean_r.optics.sss.w > 0.5);
     let crest_sss = thin_glow * scene.sun_color.rgb * (crest_h * (0.38 + 1.55 * back_sun) * shadow);
 
     var col = mirror_sky * fres + crest_sss;
@@ -137,7 +146,7 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
     // Jacobian folding whitecaps (det(J) < 0) + persistent foam streaks from FFT compute.
     let jacobian_foam = clamp(max(d0.a * 0.75, max(d1.a * fade1, d2.a * 0.85 * fade2)), 0.0, 1.0);
     let lacy_whitecap = jacobian_foam * smoothstep(0.28, 0.78, foam_tex + jacobian_foam * 0.45);
-    let foam = clamp(max(lacy_whitecap, shore_foam) * ocean_r.patch_sizes.w, 0.0, 1.0);
+    let foam = clamp(max(lacy_whitecap, select(shore_foam, 0.0, current_foam)) * ocean_r.patch_sizes.w, 0.0, 1.0);
 
     // Shadow darkening on clear water.
     let dim = (1.0 - shadow) * 0.28;
@@ -151,7 +160,7 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
     a = max(a, clamp(glint, 0.0, 1.0));
 
     // Blend crisp foam over water.
-    let foam_lit = light * 0.92 + scene.sky_color.rgb * (scene.sun_dir.w * 0.25);
+    let foam_lit = (light * 0.92 + scene.sky_color.rgb * (scene.sun_dir.w * 0.25)) * ocean_r.optics.foam.rgb;
     col = mix(col, foam_lit, foam * 0.78);
     a = mix(a, 1.0, foam * 0.78);
 
@@ -162,5 +171,5 @@ fn fs_water_fft(in: VertexOutput) -> @location(0) vec4<f32> {
     a = max(a, clamp(mirror_l.r + mirror_l.g + mirror_l.b, 0.0, 1.0));
 
     let fog = fog_factor(dist);
-    return vec4<f32>(view_filter(mix(col, scene.fog_color.rgb, fog)), mix(a, 1.0, fog));
+    return WaterSurface(vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog)), n, foam_tex);
 }

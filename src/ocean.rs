@@ -16,6 +16,77 @@ const CASCADES: usize = 3;
 const GRAVITY: f32 = 9.81;
 const PATCH_SIZES: [f32; CASCADES] = [140.0, 34.0, 9.0];
 
+/// Optical properties of water. Colors are linear RGB and extinction is in inverse meters.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct WaterPalette {
+    pub extinction: [f32; 3],
+    pub scatter: [f32; 3],
+    pub sss: [f32; 3],
+    pub foam_tint: [f32; 3],
+    pub turbidity: f32,
+    pub refraction: f32,
+}
+
+impl WaterPalette {
+    pub const LEGACY: Self = Self::new(
+        [0.290, 0.066, 0.050], [0.010, 0.115, 0.170], [0.004, 0.060, 0.055], [1.0; 3], 0.0, 0.0,
+    );
+    pub const CLEAR: Self = Self::new([0.24, 0.05, 0.03], [0.012, 0.180, 0.220], [0.06, 0.50, 0.55], [0.98, 0.99, 1.00], 0.03, 0.055);
+    pub const TROPICAL: Self = Self::new([0.38, 0.06, 0.04], [0.008, 0.140, 0.190], [0.05, 0.45, 0.42], [0.96, 0.99, 1.00], 0.05, 0.055);
+    pub const ATLANTIC: Self = Self::new([0.48, 0.19, 0.16], [0.014, 0.042, 0.052], [0.03, 0.14, 0.16], [0.88, 0.92, 0.93], 0.30, 0.045);
+    pub const TURBID: Self = Self::new([0.95, 0.55, 0.85], [0.025, 0.075, 0.032], [0.08, 0.22, 0.06], [0.82, 0.85, 0.74], 0.72, 0.030);
+    pub const GLACIAL: Self = Self::new([0.32, 0.09, 0.05], [0.010, 0.065, 0.115], [0.04, 0.28, 0.38], [0.92, 0.96, 1.00], 0.12, 0.050);
+    pub const MINERAL: Self = Self::new([0.65, 0.18, 0.55], [0.022, 0.110, 0.085], [0.12, 0.55, 0.32], [0.82, 0.98, 0.90], 0.25, 0.050);
+
+    pub const fn new(extinction: [f32; 3], scatter: [f32; 3], sss: [f32; 3], foam_tint: [f32; 3], turbidity: f32, refraction: f32) -> Self {
+        Self { extinction, scatter, sss, foam_tint, turbidity, refraction }
+    }
+
+    pub(crate) fn lanes(self, custom: bool) -> [[f32; 4]; 4] {
+        let lane = |[r, g, b]: [f32; 3], w| [r, g, b, w];
+        [
+            lane(self.extinction, self.turbidity.clamp(0.0, 1.0)),
+            lane(self.scatter, self.refraction.max(0.0)),
+            lane(self.sss, u8::from(custom) as f32),
+            lane(self.foam_tint, 0.0),
+        ]
+    }
+}
+
+impl Default for WaterPalette {
+    fn default() -> Self {
+        Self::LEGACY
+    }
+}
+
+/// Bounded water with a flat surface and circular horizontal footprint.
+#[derive(Copy, Clone, Debug)]
+pub struct WaterBody {
+    pub center: glam::Vec3,
+    pub radius: f32,
+    pub palette: WaterPalette,
+}
+
+pub const MAX_WATER_BODIES: usize = 128;
+
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub(crate) struct WaterBodyUniform {
+    pub bounds: [f32; 4],
+    pub optics: [[f32; 4]; 4],
+}
+
+impl From<WaterBody> for WaterBodyUniform {
+    fn from(body: WaterBody) -> Self {
+        Self {
+            bounds: [body.center.x, body.center.y, body.center.z, body.radius],
+            optics: body.palette.lanes(true),
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<WaterBodyUniform>() == 80);
+
 /// Physical oceanographic parameters for the JONSWAP / TMA FFT spectrum.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct OceanConfig {
@@ -33,6 +104,7 @@ pub struct OceanConfig {
     pub foam_scale: f32,
     /// Chromatic RGB underwater caustic strength (`0.0..2.0`).
     pub caustic_strength: f32,
+    pub palette: WaterPalette,
 }
 
 impl Default for OceanConfig {
@@ -52,6 +124,7 @@ impl OceanConfig {
             choppiness: 1.05,
             foam_scale: 1.0,
             caustic_strength: 1.0,
+            palette: WaterPalette::LEGACY,
         }
     }
 
@@ -65,6 +138,7 @@ impl OceanConfig {
             choppiness: 1.22,
             foam_scale: 1.25,
             caustic_strength: 0.85,
+            palette: WaterPalette::LEGACY,
         }
     }
 
@@ -78,6 +152,7 @@ impl OceanConfig {
             choppiness: 0.72,
             foam_scale: 0.90,
             caustic_strength: 1.25,
+            palette: WaterPalette::LEGACY,
         }
     }
 }
@@ -95,7 +170,10 @@ struct OceanComputeUniform {
 struct OceanRenderUniform {
     patch_sizes: [f32; 4],
     params: [f32; 4],
+    optics: [[f32; 4]; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<OceanRenderUniform>() == 96);
 
 struct OceanGpu {
     rows_pipe: wgpu::ComputePipeline,
@@ -116,7 +194,7 @@ pub struct OceanFft {
     sampler: wgpu::Sampler,
     gpu: Option<OceanGpu>,
     config: OceanConfig,
-    uploaded_config: Option<OceanConfig>,
+    uploaded_spectrum: Option<[f32; 4]>,
     turn: usize,
     last_time: f32,
 }
@@ -168,7 +246,7 @@ impl OceanFft {
             sampler,
             gpu: None,
             config: OceanConfig::default(),
-            uploaded_config: None,
+            uploaded_spectrum: None,
             turn: 0,
             last_time: 0.0,
         }
@@ -188,7 +266,7 @@ impl OceanFft {
 
     pub fn release(&mut self) {
         self.gpu = None;
-        self.uploaded_config = None;
+        self.uploaded_spectrum = None;
     }
 
     pub fn bytes(&self) -> u64 {
@@ -379,10 +457,12 @@ impl OceanFft {
                 render_bg,
                 bytes,
             });
-            self.uploaded_config = None;
+            self.uploaded_spectrum = None;
         }
 
-        if self.uploaded_config != Some(self.config) {
+        let c = self.config;
+        let spectrum = [c.wind_speed, c.wind_dir, c.fetch_km, c.water_depth];
+        if self.uploaded_spectrum != Some(spectrum) {
             if let Some(gpu) = &self.gpu {
                 let h0_data = build_jonswap_tma_h0(&self.config);
                 queue.write_texture(
@@ -400,13 +480,18 @@ impl OceanFft {
                     },
                     wgpu::Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: CASCADES as u32 },
                 );
-                self.uploaded_config = Some(self.config);
+                self.uploaded_spectrum = Some(spectrum);
             }
         }
     }
 
     /// Advances the 3-cascade JONSWAP/TMA FFT ocean to `elapsed_time` (zero CPU heap allocations).
     pub fn dispatch(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, elapsed_time: f32) {
+        let palette = self.config.palette;
+        self.dispatch_with_optics(queue, encoder, elapsed_time, palette.lanes(palette != WaterPalette::LEGACY));
+    }
+
+    pub(crate) fn dispatch_with_optics(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, elapsed_time: f32, optics: [[f32; 4]; 4]) {
         let Some(gpu) = &self.gpu else { return };
         self.turn ^= 1;
         let dt = (elapsed_time - self.last_time).clamp(0.0, 0.1);
@@ -421,6 +506,7 @@ impl OceanFft {
         let ru = OceanRenderUniform {
             patch_sizes: [PATCH_SIZES[0], PATCH_SIZES[1], PATCH_SIZES[2], c.foam_scale.clamp(0.0, 2.0)],
             params: [c.choppiness.clamp(0.0, 1.5), c.water_depth.max(1.5), c.caustic_strength.clamp(0.0, 2.0), 1.0],
+            optics,
         };
         queue.write_buffer(&gpu.compute_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&cu)));
         queue.write_buffer(&gpu.render_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&ru)));

@@ -183,9 +183,11 @@ impl Set<TargetRequest> {
         // The two largest are rounded up, as `half` does, to fit in textures of the passes before them.
         let side = |v: u32, i: usize| if i < 2 { v.div_ceil(1 << (first + i)) } else { v >> (first + i) };
         let level = |i: usize| (side(n.screen.0, i), side(n.screen.1, i));
+        let mut hdr = image("scene_hdr", n.drawn, hdr_format, step::SCENE..=after_scene);
+        hdr.key.usage |= wgpu::TextureUsages::COPY_SRC;
         Self {
             depth: image("scene_depth", n.drawn, wgpu::TextureFormat::Depth32Float, step::DEPTH..=step::COMPOSITE),
-            hdr: image("scene_hdr", n.drawn, hdr_format, step::SCENE..=after_scene),
+            hdr,
             half_depth: n.half_depth.then(|| image("half_depth", small, HALF_DEPTH_FORMAT, step::HALF_DEPTH..=step::SHAFTS_BLUR)),
             light: n.light.then(|| {
                 [step::OCCLUSION..=step::OCCLUSION_BLUR, step::OCCLUSION_BLUR..=step::SCENE].map(|life| image("screen_light", small, LIGHT_FORMAT, life))
@@ -225,6 +227,7 @@ impl Set<TargetRequest> {
 struct Images {
     needs: Needs,
     views: Set<wgpu::TextureView>,
+    hdr_texture: wgpu::Texture,
     half_depth_in: Option<wgpu::BindGroup>,
     /// Reads `history[old]` for SSILVB indirect color bounce (`tex_a`) + `half_depth` (`tex_raw`).
     occlusion_in: [wgpu::BindGroup; 2],
@@ -567,6 +570,7 @@ impl Post {
         }
         let wanted = Set::wanted(&needs, self.hdr_format);
         let raw_textures = pool.arrange(&wanted.list(), |t| t.key.create(device, t.label));
+        let hdr_texture = raw_textures[1].clone();
         let mut textures = raw_textures.into_iter();
         let mut history_texs = Vec::with_capacity(wanted.history.len());
         let mut idx = 0usize;
@@ -634,6 +638,7 @@ impl Post {
             down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
             up_in: v.bloom.iter().skip(1).map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
             views: v,
+            hdr_texture,
         });
         true
     }
@@ -656,6 +661,10 @@ impl Post {
 
     pub fn depth(&self) -> &wgpu::TextureView {
         &self.images().views.depth
+    }
+
+    pub fn hdr_texture(&self) -> &wgpu::Texture {
+        &self.images().hdr_texture
     }
 
     pub fn hdr(&self) -> &wgpu::TextureView {

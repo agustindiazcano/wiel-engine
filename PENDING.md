@@ -2,6 +2,10 @@
 
 > **Regla**: leer este archivo al inicio de cada sesión y actualizarlo al completar o agregar tareas. Lo que es del juego va en el `PENDING.md` de `wiel-rts`.
 
+- [x] Add six optical water palettes and per-body optics for analytic water and FFT oceans.
+- [x] Resolve opt-in water refraction from current opaque HDR color and guard displaced samples with full-resolution scene depth.
+- [ ] Measure the optional opaque copy and refraction pass. Extend underwater exit-ray integration and implement interactive wakes and splashes.
+
 - [x] P0 instrumentation in PR #81. Meter logical writes by path with the optional `upload-meter` feature.
 - [ ] P3. Compare unchanged and partial buffer writes with full writes in real scenes. Retain only measured improvements.
 - [ ] P4/P5. Measure worker imbalance before changing partitioning or concurrency.
