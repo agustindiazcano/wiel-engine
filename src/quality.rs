@@ -137,6 +137,8 @@ pub struct Quality {
     pub wet_ripples: bool,
     /// Multi-scale GPU JONSWAP/TMA FFT ocean with Jacobian folding whitecaps & RGB caustics.
     pub fft_ocean: bool,
+    /// Resolve opt-in water palettes against the current opaque HDR color and depth.
+    pub water_refraction: bool,
 
     /// Steps of the light shafts, or 0.
     pub light_shafts: u32,
@@ -237,6 +239,7 @@ impl Default for Quality {
             wet_surfaces: false,
             wet_ripples: false,
             fft_ocean: false,
+            water_refraction: false,
             light_shafts: 0,
             volumetric_fog: FroxelMode::Off,
             srs_lights: 0,
@@ -306,6 +309,7 @@ impl Quality {
             wet_surfaces: true,
             wet_ripples: false,
             fft_ocean: false,
+            water_refraction: false,
             light_shafts: 12,
             volumetric_fog: FroxelMode::Off,
             srs_lights: 0,
@@ -359,6 +363,7 @@ impl Quality {
             wet_surfaces: true,
             wet_ripples: false,
             fft_ocean: false,
+            water_refraction: false,
             srs_lights: 3,
             area_lights: false,
             volumetric_fog: FroxelMode::Off,
@@ -434,6 +439,7 @@ impl Quality {
             local_probes: true,
             wet_ripples: true,
             fft_ocean: true,
+            water_refraction: true,
             light_shafts: 12,
             volumetric_fog: FroxelMode::Low,
             srs_lights: 4,

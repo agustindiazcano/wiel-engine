@@ -36,6 +36,11 @@ struct SceneUniform {
     // Radial foliage shockwaves from explosions: [center.xyz, radius] and per-slot strength.
     foliage_blasts: array<vec4<f32>, 4>,
     foliage_blast_strength: vec4<f32>,
+    water_extinction: vec4<f32>,
+    water_scatter: vec4<f32>,
+    water_sss: vec4<f32>,
+    water_foam: vec4<f32>,
+    water_bodies: vec4<f32>,
 };
 
 // The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the
@@ -96,6 +101,30 @@ var froxel_vol: texture_3d<f32>;
 // Packed L1-cached local light payloads: row 0 = 128 point lights, row 1 = 24 LTC area + 16 spotlights.
 @group(0) @binding(18)
 var light_data: texture_2d<f32>;
+
+struct WaterOptics {
+    extinction: vec4<f32>, // alpha = turbidity
+    scatter: vec4<f32>,    // alpha = refraction strength
+    sss: vec4<f32>,        // alpha = optical preset enabled
+    foam: vec4<f32>,
+};
+
+struct WaterBody {
+    bounds: vec4<f32>, // center XYZ, radius
+    optics: WaterOptics,
+};
+
+@group(0) @binding(19)
+var<uniform> water_bodies: array<WaterBody, 128>;
+
+fn ocean_optics() -> WaterOptics {
+    return WaterOptics(scene.water_extinction, scene.water_scatter, scene.water_sss, scene.water_foam);
+}
+
+fn body_contains(bounds: vec4<f32>, xz: vec2<f32>) -> bool {
+    let d = xz - bounds.xz;
+    return dot(d, d) <= bounds.w * bounds.w;
+}
 
 const PI: f32 = 3.14159265359;
 // Must match SHADOW_MAP_SIZE in renderer.rs.
@@ -822,14 +851,8 @@ fn waves(p: vec2<f32>) -> vec3<f32> {
     return out;
 }
 
-// Light scattered back by deep clear water.
-const SCATTER: vec3<f32> = vec3<f32>(0.010, 0.115, 0.170);
-
 fn sea_scatter_color() -> vec3<f32> {
-    if (FX) {
-        return scene.fx[7].rgb;
-    }
-    return SCATTER;
+    return scene.water_scatter.rgb;
 }
 
 // Shadows on the water fade out at the edge of the shadow map instead of ending in a straight line.
@@ -988,31 +1011,82 @@ fn golden_surface(p: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog));
 }
 
+// Highest surface above the hit that the view ray crosses within its footprint.
+fn local_water_at(p: vec3<f32>) -> u32 {
+    if (p.y >= scene.water_bodies.y) {
+        return 0u;
+    }
+    let eye = scene.camera_pos.xyz;
+    var best = 0u;
+    var level = select(p.y, max(p.y, 0.0), scene.light_count.y > 0.5);
+    for (var i = 0u; i < u32(scene.water_bodies.x); i++) {
+        let bounds = water_bodies[i].bounds;
+        if (bounds.y < level || bounds.y <= p.y || !body_contains(bounds, p.xz)) {
+            continue;
+        }
+        let q = (bounds.y - p.y) / max(eye.y - p.y, 1e-4);
+        if (body_contains(bounds, mix(p.xz, eye.xz, min(q, 1.0)))) {
+            best = i + 1u;
+            level = bounds.y;
+        }
+    }
+    return best;
+}
+
+fn water_transmittance(optics: WaterOptics, path: f32) -> vec3<f32> {
+    return exp(-max(path, 0.0) * optics.extinction.rgb);
+}
+
+fn water_scatter_lit(optics: WaterOptics, light: vec3<f32>, path: f32) -> vec3<f32> {
+    let sediment = optics.scatter.rgb * vec3<f32>(1.45, 1.18, 0.78);
+    let tint = mix(optics.scatter.rgb, sediment, optics.extinction.w * exp(-path * 0.35));
+    return tint * light;
+}
+
+fn defers_water_view(optics: WaterOptics, level: f32) -> bool {
+    return scene.water_bodies.z > 0.5 && optics.scatter.w > 0.0 && scene.camera_pos.y > level;
+}
+
 // Color of a surface seen through the water above it.
 fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
-    // The waves never reach their nominal height.
-    if (p.y >= scene.light_count.w || scene.light_count.y == 0.0) {
+    let local_id = local_water_at(p);
+    var optics = ocean_optics();
+    var depth = 0.0;
+    var level = 0.0;
+    if (local_id > 0u) {
+        let body = water_bodies[local_id - 1u];
+        optics = body.optics;
+        level = body.bounds.y;
+        depth = level - p.y;
+    } else if (p.y < scene.light_count.w && scene.light_count.y > 0.0) {
+        depth = waves(p.xz).x - p.y;
+    } else {
         return lit;
     }
-    let depth = waves(p.xz).x - p.y;
     if (depth <= 0.0) {
         return lit;
     }
-    if (golden_optics()) {
+    if (local_id == 0u && golden_optics()) {
         return light_brake(lit, p, depth, shadow);
     }
     let t = scene.camera_pos.w;
     let vy = normalize(scene.camera_pos.xyz - p).y;
     // Down for the light, up along the refracted ray for the eye.
-    let path = depth * (1.0 + inverseSqrt(1.0 - 0.565 * (1.0 - vy * vy)));
-    let clear = exp(-path * vec3<f32>(0.290, 0.066, 0.050));
+    let view_factor = inverseSqrt(1.0 - 0.565 * (1.0 - vy * vy));
+    let path = depth * (1.0 + view_factor);
+    let defer_view = defers_water_view(optics, level);
+    let clear = water_transmittance(optics, select(path, depth, defer_view));
     let env_atten = (1.0 - exp(-depth * 1.6)) * exp(-depth * 0.16) * shadow;
     var caustic_col = vec3<f32>(caustics(p.xz, t)) * env_atten;
     if (FX && (local_lights.extra.z & 4u) != 0u) {
         caustic_col = caustics_rgb(p.xz, depth, t) * (env_atten * 1.35);
     }
+    caustic_col *= 1.0 - optics.extinction.w;
     var col = lit * clear * (vec3<f32>(0.86) + caustic_col * (1.25 * max(scene.sun_dir.y, 0.0)));
-    col = col + sea_scatter_color() * water_light(0.35 + 0.65 * shadow) * (1.0 - clear);
+    if (defer_view) {
+        return col;
+    }
+    col += water_scatter_lit(optics, water_light(0.35 + 0.65 * shadow), path) * (1.0 - clear);
     // Foam where the waves run up a beach or lap a hull.
     let run = 0.34 + 0.16 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.10 * sin(p.x * 1.3 + p.z * 1.7 + t * 1.3);
     if (depth < run) {
@@ -1021,7 +1095,7 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
         let b = textureSampleLevel(mat_normal_height, mat_sampler, p.zx * 0.31 - t * 0.017, i32(MAT_RIPPLE), near).a;
         // Solid at the edge of the water, broken into threads further out.
         let foam = smoothstep(0.0, 0.35, (a + b) * 0.5 - 0.35 - 0.45 * depth / run);
-        col = mix(col, water_light(shadow) * 0.85, foam * 0.80);
+        col = mix(col, water_light(shadow) * optics.foam.rgb * 0.85, foam * 0.80);
     }
     return col;
 }
@@ -1069,16 +1143,30 @@ fn glass_surface(p: vec3<f32>, side: vec3<f32>, body: vec3<f32>, shadow: f32, pi
     return vec4<f32>(mix(col, scene.fog_color.rgb * a, fog), a);
 }
 
-// Surface of the sea and rivers: premultiplied color and coverage. `body` only colors rivers.
-fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
-    if (golden_optics()) {
+struct WaterSurface {
+    layer: vec4<f32>, // premultiplied reflection, glints and foam
+    normal: vec3<f32>,
+    foam_noise: f32,
+};
+
+fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>, local_id: u32) -> vec4<f32> {
+    if (local_id == 0u && golden_optics()) {
         return golden_surface(p, shadow, pixel);
     }
+    return analytic_water(p, body, shadow, pixel, local_id).layer;
+}
+
+fn analytic_water(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>, local_id: u32) -> WaterSurface {
     let to_cam = scene.camera_pos.xyz - p;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 1e-4);
     let t = scene.camera_pos.w;
-    let clear = scene.light_count.y;
+    let local = local_id > 0u;
+    let clear = select(scene.light_count.y, 1.0, local);
+    var optics = ocean_optics();
+    if (local) {
+        optics = water_bodies[local_id - 1u].optics;
+    }
 
     // Three layers of wind waves of different size and heading. The mips flatten them far away.
     let r1 = textureSample(mat_normal_height, mat_sampler, p.xz * 0.017 + t * vec2<f32>(0.0070, 0.0045), i32(MAT_RIPPLE));
@@ -1091,15 +1179,15 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -
     let slope = (r1.xy - 0.5) * 0.62
         + vec2<f32>(s2.x * 0.80 + s2.y * 0.60, s2.y * 0.80 - s2.x * 0.60) * 0.20
         + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12;
-    let wave = waves(p.xz).yz;
-    let bend = slope - swell(p.xz, t) * clear - wave;
-    let n = normalize(vec3<f32>(bend.x, 1.0, bend.y));
+    let wave = select(waves(p.xz).yz, vec2<f32>(0.0), local);
+    let bend = slope - swell(p.xz, t) * select(clear, 0.0, local) - wave;
+    let n = normalize(vec3<f32>(bend.x, 1.0, bend.y)) * select(1.0, -1.0, local && v.y < 0.0);
 
     let l = scene.sun_dir.xyz;
     var r = reflect(-v, n);
     r.y = abs(r.y);
     // Crests seen edge-on would shine as thin lines.
-    let f = 1.0 - clamp(dot(n, v), min(scene.light_count.w, 0.16), 1.0);
+    let f = 1.0 - clamp(dot(n, v), select(min(scene.light_count.w, 0.16), 0.04, local), 1.0);
     let f2 = f * f;
     // A rough sea mirrors less than flat water at grazing angles.
     let fres = 0.022 + 0.72 * f2 * f2 * f;
@@ -1110,10 +1198,10 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -
     var col = mix(body * light, mirror_sky, fres);
     // Light through the crests that lean toward the viewer (wave-crest subsurface scattering).
     let crest = max(r1.a * 0.65 + r2.a * 0.35 - 0.55, 0.0);
-    var crest_sss = vec3<f32>(0.004, 0.060, 0.055) * light * crest;
+    var crest_sss = optics.sss.rgb * light * crest;
     if (FX) {
         let back_sun = pow(max(dot(-v, l), 0.0), 3.0);
-        let thin_glow = sea_scatter_color() * vec3<f32>(0.6, 2.2, 1.9);
+        let thin_glow = select(optics.scatter.rgb * vec3<f32>(0.6, 2.2, 1.9), optics.sss.rgb, optics.sss.w > 0.5);
         crest_sss = crest_sss + thin_glow * scene.sun_color.rgb * (crest * (0.35 + 1.45 * back_sun) * shadow);
     }
     col = mix(col, mirror_sky * fres + crest_sss, clear);
@@ -1133,11 +1221,11 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -
     // Steep water breaks.
     let breaking = smoothstep(0.45, 1.0, length(wave)) * smoothstep(0.30, 0.62, r3.a * 0.6 + r2.a * 0.4) * clear;
     var foam = max(cap, breaking);
-    if (scene.sea[10].z > 0.0) {
+    if (!local && scene.sea[10].z > 0.0) {
         let arms = whirlpool_foam(p.xz, scene.sea[8], scene.sea[10].x) + whirlpool_foam(p.xz, scene.sea[9], scene.sea[10].y);
         foam = max(foam, arms * smoothstep(0.22, 0.60, r3.a * 0.5 + r2.a * 0.5) * clear);
     }
-    col = mix(col, light * 0.90, foam * 0.60);
+    col = mix(col, light * optics.foam.rgb * 0.90, foam * 0.60);
     a = mix(a, 1.0, foam * 0.60);
     col = col + mix(body, vec3<f32>(0.05), clear) * eval_point_lights(p, n);
     if (scene.light_count.w > 0.0) {
@@ -1147,7 +1235,7 @@ fn water_surface(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>) -
     }
 
     let fog = fog_factor(dist);
-    return vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog));
+    return WaterSurface(vec4<f32>(mix(col, scene.fog_color.rgb, fog), mix(a, 1.0, fog)), n, (r2.a + r3.a) * 0.5);
 }
 
 // The loops over the point lights are written out in groups of four, with constant indices: some

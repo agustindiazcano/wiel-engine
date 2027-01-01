@@ -117,7 +117,9 @@ fn static_normal(n: vec3<f32>, inst: InstanceInput) -> vec3<f32> {
 @vertex
 fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     var world = apply_wind(static_world(vert.pos, inst), vert.normal.w);
-    if (scene.light_count.w > 0.0 && unpack_mat(vert.color.a) == MAT_WATER) {
+    let mat_id = unpack_mat(vert.color.a);
+    let water_id = select(0.0, -inst.inst_color.a, mat_id == MAT_WATER && inst.inst_color.a < 0.0);
+    if (water_id == 0.0 && scene.light_count.w > 0.0 && mat_id == MAT_WATER) {
         world.y = world.y + waves(world.xz).x;
     }
 
@@ -126,6 +128,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     // Alpha above 1 marks emissive instances.
     let glow = select(0.0, inst.inst_color.a, inst.inst_color.a > 1.0);
     var out = surface_output(world, static_normal(vert.normal.xyz, inst), vert.pos * obj_scale, vert, inst.inst_color.rgb, glow);
+    out.mat_params.w = select(out.mat_params.w, water_id, mat_id == MAT_WATER);
     // Negative part id: window with a room behind it, except on a ground, where it is its mix.
     let code = round(-vert.normal.w * 127.0);
     if (code >= 1.0 && out.mat_id != MAT_GROUND) {

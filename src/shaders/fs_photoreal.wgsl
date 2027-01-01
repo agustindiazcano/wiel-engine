@@ -908,7 +908,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow = water_shadow(sample_shadow_pcf(vec3<f32>(in.tint.w, in.obj_pos.w, in.obj_n.w), 1.0), vec2<f32>(in.tint.w, in.obj_pos.w));
     // Outside the condition: its texture reads need derivatives.
-    var w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy);
+    var w = water_surface(in.world_pos.xyz, in.tint.rgb, shadow, in.clip_pos.xy, u32(in.mat_params.w));
     if (in.mat_id == MAT_GLASS) {
         w = glass_surface(in.world_pos.xyz, normalize(in.world_normal.xyz), in.tint.rgb, shadow, in.clip_pos.xy);
     }

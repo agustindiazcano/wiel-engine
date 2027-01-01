@@ -19,7 +19,7 @@ use crate::smoke::{Plume, SmokeRenderer, SmokeSheet};
 use crate::geometry::{GeometryArena, GpuMesh};
 use crate::gi::{EnvProbe, GiOccluder, GiView, WorldGi, MAX_ENV_PROBES, MAX_GI_OCCLUDERS};
 use crate::impostors::ImpostorBank;
-use crate::ocean::{OceanConfig, OceanFft};
+use crate::ocean::{OceanConfig, OceanFft, WaterBody, WaterBodyUniform, WaterPalette, MAX_WATER_BODIES};
 use crate::particles::{GpuParticles, ParticleBurst};
 use crate::characters::{Characters, Frame, Targets, BONES};
 use crate::content::{fragment_stage, CharacterIndex, Content, Creature, CreatureIndex, Rig};
@@ -91,6 +91,20 @@ struct ShadowBox {
 }
 
 /// What the advanced renderer adds to the pipelines of a scene.
+struct WaterRefraction {
+    analytic: wgpu::RenderPipeline,
+    fft: wgpu::RenderPipeline,
+    empty_group: wgpu::BindGroup,
+    inputs: wgpu::BindGroupLayout,
+    snapshot: Option<OpaqueWaterSource>,
+}
+
+struct OpaqueWaterSource {
+    color: wgpu::Texture,
+    depth: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
 struct Advanced {
     near: ScenePipelines,
     /// Without sky, water nor sprites, which are the ones of `near`.
@@ -508,7 +522,11 @@ pub struct Renderer {
     /// Adaptive RAM cache budget (decoupled from GPU presets).
     memory: crate::memory::MemoryBudget,
     /// Jerlov deep-water scatter tint (linear RGB).
-    sea_scatter: [f32; 3],
+    sea_scatter: Option<[f32; 3]>,
+    water_buffer: wgpu::Buffer,
+    water_refraction: Option<WaterRefraction>,
+    can_refract_water: bool,
+    water_bodies: Vec<WaterBodyUniform>,
     /// Analytical soft shadow capsules queued this frame (`[x, y, z, radius]`).
     capsules: [[f32; 4]; MAX_CAPSULES],
     capsule_dist2: [f32; MAX_CAPSULES],
@@ -796,6 +814,13 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
+        let water_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("water_bodies"),
+            size: (std::mem::size_of::<WaterBodyUniform>() * MAX_WATER_BODIES) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         // Shadow pass bind group: binding 0 = SceneUniform (VERTEX)
         let shadow_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow_bgl"),
@@ -941,6 +966,12 @@ impl Renderer {
                     count: None,
                 },
                 flat_texture(18, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
             ],
         });
         let post = Post::new(&device, &queue, hdr_format);
@@ -952,6 +983,7 @@ impl Renderer {
         let gpu_particles = GpuParticles::new(can_compute);
         let plain = SceneInputs {
             buffer: &scene_buffer,
+            water_buffer: &water_buffer,
             shadow: &shadow_view,
             shadow_sampler: &shadow_sampler,
             materials: &materials,
@@ -1160,7 +1192,11 @@ impl Renderer {
             uniform: bytemuck::Zeroable::zeroed(),
             quality: Quality::default(),
             memory: crate::memory::MemoryBudget::default(),
-            sea_scatter: [0.010, 0.115, 0.170],
+            sea_scatter: None,
+            water_buffer,
+            water_refraction: None,
+            can_refract_water: info.backend != wgpu::Backend::Gl,
+            water_bodies: Vec::with_capacity(MAX_WATER_BODIES),
             capsules: [[0.0; 4]; MAX_CAPSULES],
             capsule_dist2: [0.0; MAX_CAPSULES],
             capsule_len: 0,
@@ -1377,7 +1413,12 @@ impl Renderer {
             self.far_shadow.as_ref().map(|_| shadow("far_shadow_map", FAR_SHADOW_SIZE)),
         ];
         let pyramid = self.hiz.as_ref().and_then(|h| h.target()).map(|key| TargetInfo { label: "depth_pyramid", key, images: 1 });
-        self.targets.textures().copied().chain(self.post.sky_target()).chain(pyramid).chain(shadows.into_iter().flatten())
+        let opaque = self.water_refraction.as_ref().and_then(|state| state.snapshot.as_ref()).map(|source| TargetInfo {
+            label: "opaque_water_color",
+            key: TargetKey::new((source.color.width(), source.color.height()), self.hdr_format),
+            images: 1,
+        });
+        self.targets.textures().copied().chain(self.post.sky_target()).chain(pyramid).chain(shadows.into_iter().flatten()).chain(opaque)
     }
 
     /// Bytes of `render_targets`. The driver may take a little more to align them.
@@ -1524,7 +1565,13 @@ impl Renderer {
             capsules: [[0.0; 4]; MAX_CAPSULES],
             foliage_blasts: [[0.0; 4]; MAX_FOLIAGE_BLASTS],
             foliage_blast_strength: [0.0; MAX_FOLIAGE_BLASTS],
+            water_extinction: [0.0; 4],
+            water_scatter: [0.0; 4],
+            water_sss: [0.0; 4],
+            water_foam: [0.0; 4],
+            water_bodies: [0.0, f32::MIN, 0.0, 0.0],
         };
+        self.water_bodies.clear();
         self.far_key = None;
         if self.advanced {
             self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail, (cot / 2.0).max(1.0));
@@ -1609,7 +1656,7 @@ impl Renderer {
 
     /// Sets the deep-water Jerlov optical scatter color (`None` restores classic ocean scatter).
     pub fn set_sea_scatter(&mut self, scatter: Option<[f32; 3]>) {
-        self.sea_scatter = scatter.unwrap_or([0.010, 0.115, 0.170]);
+        self.sea_scatter = scatter;
     }
 
     /// Configures the JONSWAP / TMA FFT ocean parameters (`None` restores default open-sea swells).
@@ -1655,6 +1702,7 @@ impl Renderer {
         let post = &self.post;
         let plain = SceneInputs {
             buffer: &self.scene_buffer,
+            water_buffer: &self.water_buffer,
             shadow: &self.shadow_view,
             shadow_sampler: &self.shadow_sampler,
             materials: &self.materials,
@@ -1673,6 +1721,61 @@ impl Renderer {
             light_data: &self.local_lights.data_view,
         };
         self.scene_bind_group = create_scene_group(&self.device, &self.scene_bgl, &plain);
+    }
+
+    fn prepare_water_refraction(&mut self) {
+        let device = &self.device;
+        let dir = self.shader_dir.as_deref();
+        let state = self.water_refraction.get_or_insert_with(|| {
+            let binding = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                count: None,
+            };
+            let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("water_refraction_inputs"),
+                entries: &[
+                    binding(0, wgpu::TextureSampleType::Float { filterable: false }),
+                    binding(1, wgpu::TextureSampleType::Depth),
+                ],
+            });
+            let empty = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("water_analytic_empty_layout"), entries: &[],
+            });
+            let empty_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water_analytic_empty_group"), layout: &empty, entries: &[],
+            });
+            let layout = |ocean| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("water_refraction_layout"),
+                bind_group_layouts: &[&self.scene_bgl, ocean, &inputs],
+                push_constant_ranges: &[],
+            });
+            let analytic_module = shaders::module(device, "water_refraction_analytic",
+                wgsl!(in dir; "common.wgsl", "vs_static.wgsl", "fs_photoreal.wgsl", "water_refraction.wgsl"));
+            let fft_module = shaders::module(device, "water_refraction_fft",
+                wgsl!(in dir; "common.wgsl", "fs_photoreal.wgsl", "water_fft.wgsl", "water_refraction.wgsl", "water_refraction_fft.wgsl"));
+            let analytic = create_water_pipeline(device, &layout(&empty), &analytic_module, self.hdr_format, ("vs_main", "fs_refract_analytic"));
+            let fft = create_water_pipeline(device, &layout(&self.ocean.render_bgl), &fft_module, self.hdr_format, ("vs_water_fft", "fs_refract_fft"));
+            WaterRefraction { analytic, fft, empty_group, inputs, snapshot: None }
+        });
+        if state.snapshot.as_ref().is_some_and(|source| source.depth == *self.post.depth()) {
+            return;
+        }
+        let depth = self.post.depth().clone();
+        let mut key = TargetKey::new(self.post.allocated(), self.hdr_format);
+        key.usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let color = key.create(device, "opaque_water_color");
+        let color_view = color.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("water_refraction_group"),
+            layout: &state.inputs,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&color_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&depth) },
+            ],
+        });
+        state.snapshot = Some(OpaqueWaterSource { color, depth, bind_group });
     }
 
     /// Makes the images and shaders that the settings need.
@@ -1729,7 +1832,7 @@ impl Renderer {
                 bind_group_layouts: &[&self.scene_bgl, &self.ocean.render_bgl],
                 push_constant_ranges: &[],
             });
-            let water_fft = create_water_fft_pipeline(&self.device, &water_fft_layout, &water_fft_mod, self.hdr_format);
+            let water_fft = create_water_pipeline(&self.device, &water_fft_layout, &water_fft_mod, self.hdr_format, ("vs_water_fft", "fs_water_fft"));
             self.fancy = Some(Advanced {
                 near: build(Shading::Near),
                 far: build(Shading::Far),
@@ -1794,6 +1897,7 @@ impl Renderer {
             self.fancy_groups = Some([b, a].map(|last_frame| {
                 create_scene_group(&self.device, &self.scene_bgl, &SceneInputs {
                     buffer: &self.scene_buffer,
+                    water_buffer: &self.water_buffer,
                     shadow: &self.shadow_view,
                     shadow_sampler: &self.shadow_sampler,
                     materials: &self.materials,
@@ -1911,6 +2015,7 @@ impl Renderer {
         let clouds = q.cloud_shadows && !space && !look.sky.alien && look.sky.scorched < 0.3 && look.sky.time_of_day != crate::types::TimeOfDay::Night;
         let taa = q.uses_taa();
         let ao_active = q.ao_taps > 0 || q.gi_mode != crate::quality::GiMode::Off;
+        let scatter = self.sea_scatter.unwrap_or(WaterPalette::LEGACY.scatter);
         u.fx = [
             [self.shadow_size as f32, on(self.far_shadow.is_some()) * FAR_SHADOW_SIZE as f32, q.shadow_filter as f32, detail],
             [on(ao_active), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
@@ -1919,7 +2024,7 @@ impl Renderer {
             [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(taa), q.anisotropy as f32],
             [if taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],
             [on(q.physical_sky && !space && !goggles), on(q.terrain_blend), on(q.shader_twins), on(q.wet_ripples)],
-            [self.sea_scatter[0], self.sea_scatter[1], self.sea_scatter[2], zoom],
+            [scatter[0], scatter[1], scatter[2], zoom],
             [q.gi_mode as u32 as f32, on(q.skylighting), on(q.capsule_shadows), q.cloud_mode as u32 as f32],
             [0.0, 0.0, on(q.grass_collision), on(q.grass_collision)],
         ];
@@ -2269,6 +2374,23 @@ impl Renderer {
             let caster = self.shadow_mesh(mesh);
             self.dynamic_casters[caster].push(instance);
         }
+    }
+
+    /// Submits a bounded water surface. The mesh must be marked as water.
+    /// The transform places its flat surface at the body's level.
+    pub fn submit_water_body(&mut self, mesh: impl Into<MeshIndex>, mut instance: InstanceRaw, body: WaterBody) {
+        let mesh = mesh.into();
+        if self.water_bodies.len() == MAX_WATER_BODIES
+            || !self.arena.meshes[mesh.0].traits.water
+            || !body.center.is_finite() || !body.radius.is_finite() || body.radius <= 0.0
+        {
+            return;
+        }
+        self.water_bodies.push(body.into());
+        instance.set_water_index(self.water_bodies.len());
+        self.submit_visible(mesh, instance, body.center, body.radius, false);
+        self.uniform.water_bodies[0] = self.water_bodies.len() as f32;
+        self.uniform.water_bodies[1] = self.uniform.water_bodies[1].max(body.center.y);
     }
 
     /// Submits a moving instance together with its previous-frame transform so TAA and motion blur
@@ -2650,6 +2772,26 @@ impl Renderer {
             self.ensure_hud_capacity(self.hud_vertices.len());
         }
 
+        let mut palette = self.ocean.config().palette;
+        let custom_palette = palette != WaterPalette::LEGACY;
+        if self.advanced || custom_palette {
+            palette.scatter = self.sea_scatter.unwrap_or(palette.scatter);
+        }
+        let optics = palette.lanes(custom_palette);
+        [self.uniform.water_extinction, self.uniform.water_scatter, self.uniform.water_sss, self.uniform.water_foam] = optics;
+        let has_refractive_water = (self.uniform.light_count[1] > 0.5
+            && self.uniform.sea[13][2] == 0.0 && palette.refraction > 0.0)
+            || self.water_bodies.iter().any(|body| body.optics[1][3] > 0.0);
+        let refract_water = self.can_refract_water && self.advanced && self.quality.water_refraction
+            && has_refractive_water && self.uniform.light_count[2] == 0.0
+            && self.draw_batches.iter().any(|b| self.arena.meshes[b.mesh_idx].traits.water)
+            && self.skip & ((1 << 6) | 1) == 0;
+        if refract_water {
+            self.prepare_water_refraction();
+        } else if let Some(state) = &mut self.water_refraction {
+            state.snapshot = None;
+        }
+        self.uniform.water_bodies[2] = u8::from(refract_water) as f32;
         self.uniform.light_count[0] = self.light_len as f32;
         self.uniform.fx[9][1] = self.materials.extra_mips() as f32;
         for (i, l) in self.lights[..self.light_len].iter().enumerate() {
@@ -2786,6 +2928,9 @@ impl Renderer {
             uploader.write(self.velocity_buffer.as_ref().unwrap(), vel_packed as usize, vel_buckets);
         }
         uploader.write(&self.scene_buffer, 1, [std::slice::from_ref(&self.uniform)]);
+        if !self.water_bodies.is_empty() {
+            uploader.write(&self.water_buffer, self.water_bodies.len(), [self.water_bodies.as_slice()]);
+        }
         if self.advanced {
             uploader.write(&self.local_lights.buffer, 1, [std::slice::from_ref(&self.local_lights_uniform)]);
         }
@@ -2985,7 +3130,7 @@ impl Renderer {
             }
             let q_now = self.governor.adjust(self.quality);
             if q_now.fft_ocean && self.ocean.is_active() && self.uniform.light_count[1] > 0.5 && self.uniform.sea[13][2] == 0.0 {
-                self.ocean.dispatch(&self.queue, &mut encoder, self.uniform.camera_pos[3]);
+                self.ocean.dispatch_with_optics(&self.queue, &mut encoder, self.uniform.camera_pos[3], optics);
             }
             if q_now.gpu_particles && self.gpu_particles.is_active() {
                 let alloc = self.post.allocated();
@@ -3018,7 +3163,7 @@ impl Renderer {
             };
             let depth_view = if fancy.is_some() { self.post.depth() } else { &self.plain.as_ref().expect("made by begin_frame").depth };
             // In two halves when what is hidden is left out and the depth is not known yet.
-            let begin = |encoder: &mut wgpu::CommandEncoder, first: bool, last: bool| {
+            let begin = |encoder: &mut wgpu::CommandEncoder, first: bool, last: bool, read_only: bool| {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(pass_label),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3036,7 +3181,7 @@ impl Renderer {
                     })],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth_view,
-                        depth_ops: Some(wgpu::Operations {
+                        depth_ops: (!read_only).then_some(wgpu::Operations {
                             load: if depth_first || !first { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(1.0) },
                             store: if fancy.is_some() || !last { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                         }),
@@ -3053,7 +3198,7 @@ impl Renderer {
                 pass
             };
             let split = culling.is_some() && !depth_first;
-            let mut main_pass = begin(&mut encoder, true, !split);
+            let mut main_pass = begin(&mut encoder, true, !split && !refract_water, false);
 
             // Shaders for what is far away
             let cheap = fancy.map_or(pipes, |f| &f.far);
@@ -3075,7 +3220,7 @@ impl Renderer {
                     draw_calls += h.draw(&mut main_pass, 0, true, true);
                     drop(main_pass);
                     h.test_second(&self.device, &mut encoder, depth_view);
-                    main_pass = begin(&mut encoder, false, true);
+                    main_pass = begin(&mut encoder, false, !refract_water, false);
                     self.arena.bind(&mut main_pass);
                     main_pass.set_pipeline(&p.depth);
                     draw_calls += h.draw(&mut main_pass, 1, true, true);
@@ -3127,7 +3272,7 @@ impl Renderer {
                     if halves.end == 1 {
                         drop(main_pass);
                         h.test_second(&self.device, &mut encoder, depth_view);
-                        main_pass = begin(&mut encoder, false, true);
+                        main_pass = begin(&mut encoder, false, !refract_water, false);
                         self.arena.bind(&mut main_pass);
                         for (pipe, near) in [(full, true), (plain, false)] {
                             main_pass.set_pipeline(pipe);
@@ -3200,6 +3345,19 @@ impl Renderer {
                 draw_calls += 1;
             }
 
+            let refraction = self.water_refraction.as_ref().and_then(|state| state.snapshot.as_ref().map(|source| (state, source)));
+            if let Some((_, source)) = refraction {
+                drop(main_pass);
+                let (width, height) = self.post.drawn;
+                encoder.copy_texture_to_texture(
+                    self.post.hdr_texture().as_image_copy(),
+                    source.color.as_image_copy(),
+                    wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                );
+                main_pass = begin(&mut encoder, false, true, true);
+                self.arena.bind(&mut main_pass);
+            }
+
             // Water lets everything already drawn show through.
             let use_fft_water = fancy.is_some()
                 && self.governor.adjust(self.quality).fft_ocean
@@ -3209,7 +3367,16 @@ impl Renderer {
             for batch in self.draw_batches.iter().filter(|b| self.arena.meshes[b.mesh_idx].traits.water && !skips(0)) {
                 let mesh = &self.arena.meshes[batch.mesh_idx];
                 let range = mesh.lods[batch.lod % MAX_LODS].range.clone();
-                if use_fft_water {
+                if let Some((state, source)) = refraction {
+                    if use_fft_water {
+                        main_pass.set_pipeline(&state.fft);
+                        main_pass.set_bind_group(1, self.ocean.render_bind_group().unwrap(), &[]);
+                    } else {
+                        main_pass.set_pipeline(&state.analytic);
+                        main_pass.set_bind_group(1, &state.empty_group, &[]);
+                    }
+                    main_pass.set_bind_group(2, &source.bind_group, &[]);
+                } else if use_fft_water {
                     let f = fancy.unwrap();
                     main_pass.set_pipeline(&f.water_fft);
                     main_pass.set_bind_group(1, self.ocean.render_bind_group().unwrap(), &[]);
@@ -3809,6 +3976,7 @@ fn flat_texture(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
 
 /// Everything that the shaders of a scene read.
 struct SceneInputs<'a> {
+    water_buffer: &'a wgpu::Buffer,
     buffer: &'a wgpu::Buffer,
     shadow: &'a wgpu::TextureView,
     shadow_sampler: &'a wgpu::Sampler,
@@ -3855,6 +4023,7 @@ fn create_scene_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, i: 
             view(16, i.ltc_lut),
             view(17, i.froxel_vol),
             view(18, i.light_data),
+            wgpu::BindGroupEntry { binding: 19, resource: i.water_buffer.as_entire_binding() },
         ],
     })
 }
@@ -4173,25 +4342,26 @@ fn create_sky_image_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayou
     create_fullscreen(device, layout, module, "sky_image_pipeline", ("vs_sky", "fs_sky_image"), format)
 }
 
-fn create_water_fft_pipeline(
+fn create_water_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
+    entries: (&str, &str),
 ) -> wgpu::RenderPipeline {
     let constants = Shading::Near.constants();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("water_fft_pipeline"),
+        label: Some(entries.1),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module,
-            entry_point: Some("vs_water_fft"),
+            entry_point: Some(entries.0),
             buffers: &[Vertex::desc(), InstanceRaw::desc()],
             compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
         },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_water_fft"),
+            entry_point: Some(entries.1),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),

@@ -309,6 +309,10 @@ fn fs_pbr_opaque(in: PbrVsOut) -> @location(0) vec4<f32> {
 
     var color = (lit + (amb_diff + amb_spec) * ao) + pbr_mat.emissive_metallic.rgb;
 
+    if (local_water_at(in.world_pos) > 0u || scene.water_sss.w > 0.5) {
+        color = submerge(color, in.world_pos, shadow);
+    }
+
     // Distance fog
     let fog_t = clamp((dist_cam - scene.sun_color.w) / max(scene.fog_color.w - scene.sun_color.w, 1.0), 0.0, 1.0);
     color = mix(color, scene.fog_color.rgb, fog_t);
