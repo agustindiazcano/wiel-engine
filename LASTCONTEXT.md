@@ -1,6 +1,10 @@
 # LASTCONTEXT.md — Latest Context (Wiel Engine)
 
-> **Last updated**: 2026-12-30
+> **Last updated**: 2027-01-02
+
+## Shoreline and water authoring requirements (2027-01-02)
+
+Track reusable rendering for shoreline coverage, independently adjustable reflection and transmission, live optics and wave updates, and mixed liquid and ice environments.
 
 ## Water optics and refraction (2027-01-01)
 

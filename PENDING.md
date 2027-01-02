@@ -6,6 +6,9 @@
 - [x] Resolve opt-in water refraction from current opaque HDR color and guard displaced samples with full-resolution scene depth.
 - [ ] Measure the optional opaque copy and refraction pass. Extend underwater exit-ray integration and implement interactive wakes and splashes.
 
+- [ ] Improve shoreline coverage and foam breakup at actual ground intersections. Compare shallow beaches, steep banks and elevated bodies on the analytic and refracted paths.
+- [ ] Keep live optical and wave updates independent for global and local water. Support separate clarity, reflection and refraction controls and check their response in the blend and refracted paths.
+- [ ] Support reusable long-swell and wind-wave composition, plus transitions between liquid water, thin ice, floes and frozen surfaces. Reuse instancing, animation and LOD for submerged vegetation and aquatic fauna.
 - [x] P0 instrumentation in PR #81. Meter logical writes by path with the optional `upload-meter` feature.
 - [ ] P3. Compare unchanged and partial buffer writes with full writes in real scenes. Retain only measured improvements.
 - [ ] P4/P5. Measure worker imbalance before changing partitioning or concurrency.
