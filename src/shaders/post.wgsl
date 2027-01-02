@@ -826,9 +826,10 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
     }
     c = apply_grade(c, post.q4.z);
     c = mix(vec3<f32>(luma(c)), c, post.q2.w);
-    // Contrast around the middle gray that the eye sees.
+    // Contrast around the middle gray that the eye sees, plus display gamma calibration (`ray_x.w`).
     var s = sqrt(max(c, vec3<f32>(0.0)));
     s = clamp((s - 0.42) * post.q2.z + 0.42, vec3<f32>(0.0), vec3<f32>(1.0));
+    s = pow(max(s, vec3<f32>(0.0)), vec3<f32>(1.0 / clamp(post.ray_x.w, 0.75, 1.35)));
     let speck = noise(in.pos.xy, post.depth.w) - 0.5;
     s = max(s + speck * (1.0 / 255.0 + post.q1.w * 0.10 * (1.0 - s)), vec3<f32>(0.0));
     return vec4<f32>(s * s, 1.0);

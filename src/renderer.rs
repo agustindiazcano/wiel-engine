@@ -478,6 +478,7 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    present_modes: Vec<wgpu::PresentMode>,
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
     /// Debug console: export the next frame to this folder (see `scene_dump.rs`).
@@ -753,6 +754,7 @@ impl Renderer {
         let raw_format = surface_format;
         let surface_format = if adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) { raw_format.add_srgb_suffix() } else { raw_format };
 
+        let present_modes = surface_caps.present_modes.clone();
         // Without vsync: Immediate > Mailbox > Fifo.
         let novsync = !options.vsync;
         let modes = &surface_caps.present_modes;
@@ -1164,6 +1166,7 @@ impl Renderer {
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
+            present_modes,
             screenshot_request: None,
             dump_request: None,
             dump_all: Vec::new(),
@@ -1347,6 +1350,37 @@ impl Renderer {
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// Convenience wrapper (`0 = Fifo/On`, `1 = Mailbox/Adaptive`, `2 = Immediate/Off`) so callers
+    /// do not need a direct `wgpu` dependency.
+    pub fn set_vsync_mode(&mut self, mode: u8) {
+        let pm = match mode {
+            1 => wgpu::PresentMode::Mailbox,
+            2 => wgpu::PresentMode::Immediate,
+            _ => wgpu::PresentMode::Fifo,
+        };
+        self.set_present_mode(pm);
+    }
+
+    /// Switches the surface presentation mode (VSync / Mailbox / Immediate) with graceful fallback.
+    pub fn set_present_mode(&mut self, requested: wgpu::PresentMode) {
+        let chosen = if self.present_modes.contains(&requested) {
+            requested
+        } else if requested == wgpu::PresentMode::Immediate && self.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if requested == wgpu::PresentMode::Mailbox && self.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            self.present_modes.first().copied().unwrap_or(wgpu::PresentMode::Fifo)
+        };
+        if self.config.present_mode == chosen {
+            return;
+        }
+        self.config.present_mode = chosen;
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -2046,7 +2080,7 @@ impl Renderer {
         u.fx = [
             [self.shadow_size as f32, on(self.far_shadow.is_some()) * FAR_SHADOW_SIZE as f32, q.shadow_filter as f32, detail],
             [on(ao_active), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
-            [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, on(q.parallax), on(q.wet_surfaces) * self.wetness],
+            [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, if q.parallax { q.pom_steps.clamp(4, 24) as f32 } else { 0.0 }, on(q.wet_surfaces) * self.wetness],
             [w as f32, h as f32, 0.0, 0.0],
             [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(taa), q.anisotropy as f32],
             [if taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],

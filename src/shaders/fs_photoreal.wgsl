@@ -113,8 +113,9 @@ fn sunlight(coord: vec3<f32>, n_dot_l: f32, world: vec3<f32>, pixel: vec2<f32>) 
 }
 
 // `shift` is the uv offset of a ray that reaches full depth.
-fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: f32) -> vec2<f32> {
-    let num_layers = 8.0;
+fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: f32, max_steps: i32) -> vec2<f32> {
+    let steps = clamp(max_steps, 4, 24);
+    let num_layers = f32(steps);
     let layer_depth = 1.0 / num_layers;
     let delta_uv = shift / num_layers;
 
@@ -122,7 +123,7 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
     var cur_depth = 0.0;
     var cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, lod).a;
 
-    for (var i = 0; i < 8; i = i + 1) {
+    for (var i = 0; i < steps; i = i + 1) {
         if (cur_depth >= cur_height_depth) {
             break;
         }
@@ -778,7 +779,8 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
         if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
-            uv = parallax_occlusion_uv(uv + near_copy, shift, layer, suv.lod) - near_copy;
+            let pom_steps = select(8, i32(clamp(scene.fx[2].z, 4.0, 24.0)), FX);
+            uv = parallax_occlusion_uv(uv + near_copy, shift, layer, suv.lod, pom_steps) - near_copy;
             if (FX && (local_lights.extra.z & 8u) != 0u) {
                 let l_sun = scene.sun_dir.xyz;
                 let l_face = dot(l_sun, geo_n);

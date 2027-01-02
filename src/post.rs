@@ -759,7 +759,7 @@ impl Post {
             sun: put(v.sun_dir, 0.9),
             sun_color: put(v.sun_color.into(), (self.images().needs.velocity && self.valid) as u32 as f32),
             ray: put(corner, v.far_light_view_proj.is_some() as u32 as f32),
-            ray_x: put(right - corner, 0.0),
+            ray_x: put(right - corner, q.gamma.clamp(0.75, 1.35)),
             ray_y: put(down - corner, 0.0),
             size: [w, h, self.screen.0 as f32, self.screen.1 as f32],
             texel: [1.0 / iw, 1.0 / ih, if kept { 1.0 } else { w / iw }, if kept { 1.0 } else { h / ih }],
