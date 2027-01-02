@@ -32,8 +32,9 @@ use crate::math::Frustum;
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
+use crate::occlusion::RoomPortal;
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_FOLIAGE_BLASTS, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    AtmosphereFx, GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_FOLIAGE_BLASTS, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -641,6 +642,8 @@ pub struct Renderer {
     sun_dir: Vec3,
     culled_count: u32,
     occlusion: crate::occlusion::Occlusion,
+    portal_culler: crate::occlusion::PortalCuller,
+    atmosphere_fx: AtmosphereFx,
     assist: bool,
     automatic_surfaces: bool,
     surfaces_left: usize,
@@ -1285,6 +1288,8 @@ impl Renderer {
             sun_dir: Vec3::Y,
             culled_count: 0,
             occlusion: crate::occlusion::Occlusion::new(),
+            portal_culler: crate::occlusion::PortalCuller::new(),
+            atmosphere_fx: AtmosphereFx::default(),
             assist: false,
             automatic_surfaces: false,
             surfaces_left: 0,
@@ -1501,6 +1506,7 @@ impl Renderer {
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.occluded = 0;
+        self.portal_culler.clear();
         self.surfaces_left = if self.assist && self.automatic_surfaces { 256 } else { 0 };
         if self.assist {
             self.occlusion.reset(view_proj);
@@ -1613,6 +1619,20 @@ impl Renderer {
             water_sss: [0.0; 4],
             water_foam: [0.0; 4],
             water_bodies: [0.0, f32::MIN, 0.0, 0.0],
+            cloud_params: [
+                self.atmosphere_fx.cloud_coverage.clamp(0.0, 1.0),
+                self.atmosphere_fx.cloud_thickness.clamp(0.2, 2.5),
+                self.atmosphere_fx.cloud_altitude.clamp(40.0, 2400.0),
+                self.atmosphere_fx.cloud_type.min(4) as f32,
+            ],
+            cloud_flash: self.atmosphere_fx.cloud_flash,
+            mist_params: [
+                self.atmosphere_fx.mist_speed.max(0.0),
+                self.atmosphere_fx.mist_height.clamp(0.5, 40.0),
+                self.atmosphere_fx.wind[0],
+                self.atmosphere_fx.wind[1],
+            ],
+            space_params: [self.atmosphere_fx.space_storm.max(0.0), 0.0, 0.0, 0.0],
         };
         self.water_bodies.clear();
         self.water_ripples.clear();
@@ -2024,7 +2044,13 @@ impl Renderer {
         };
         let (jittered, prev, valid) = self.post.begin(&self.queue, &q, &view);
         self.froxel_view = if self.local_lights.has_froxel() && q.volumetric_fog != crate::quality::FroxelMode::Off {
-            let base_density = if q.height_fog && !space && !goggles { 0.0045 } else { 0.0012 };
+            let base_density = if sun.fog_end < 60.0 && !space && !goggles {
+                (2.6 / sun.fog_end.max(1.0)).clamp(0.0045, 1.8)
+            } else if q.height_fog && !space && !goggles {
+                0.0045
+            } else {
+                0.0012
+            };
             Some(FroxelView {
                 eye,
                 view_proj,
@@ -2034,6 +2060,9 @@ impl Renderer {
                 sun_color: sun.sun_color,
                 fog_color: sun.fog_color,
                 fog_density: base_density,
+                mist_speed: self.atmosphere_fx.mist_speed,
+                mist_height: self.atmosphere_fx.mist_height,
+                wind: self.atmosphere_fx.wind,
                 flash_pos: self.uniform.flash_pos,
                 flash_dir: self.uniform.flash_dir,
                 time,
@@ -2409,6 +2438,47 @@ impl Renderer {
         self.occluded
     }
 
+    /// Configures volumetric clouds, moving 3D mist, cloud lightning flash, and space storms.
+    /// Applied on the current frame's uniform immediately and persisted across frames until changed.
+    pub fn set_atmosphere_fx(&mut self, fx: AtmosphereFx) {
+        self.atmosphere_fx = fx;
+        self.uniform.cloud_params = [
+            fx.cloud_coverage.clamp(0.0, 1.0),
+            fx.cloud_thickness.clamp(0.2, 2.5),
+            fx.cloud_altitude.clamp(40.0, 2400.0),
+            fx.cloud_type.min(4) as f32,
+        ];
+        self.uniform.cloud_flash = fx.cloud_flash;
+        self.uniform.mist_params = [
+            fx.mist_speed.max(0.0),
+            fx.mist_height.clamp(0.5, 40.0),
+            fx.wind[0],
+            fx.wind[1],
+        ];
+        self.uniform.space_params = [fx.space_storm.max(0.0), 0.0, 0.0, 0.0];
+        if let Some(fv) = &mut self.froxel_view {
+            fv.mist_speed = fx.mist_speed;
+            fv.mist_height = fx.mist_height;
+            fv.wind = fx.wind;
+        }
+    }
+
+    /// Configures conservative indoor room/window portal culling for the current frame.
+    /// Pass `None` to disable portal culling (cleared automatically on `begin_frame`).
+    pub fn set_indoor_portals(&mut self, room_aabb: Option<(Vec3, Vec3)>, portals: &[RoomPortal]) {
+        match room_aabb {
+            Some((room_min, room_max)) => {
+                self.portal_culler.set(self.camera_pos, &self.frustum, room_min, room_max, portals);
+            }
+            None => self.portal_culler.clear(),
+        }
+    }
+
+    /// Whether indoor room/window portal culling is currently active this frame.
+    pub fn indoor_portals_active(&self) -> bool {
+        self.portal_culler.is_active()
+    }
+
     /// Register an opaque box or planar rectangle guaranteed to be drawn this frame.
     pub fn occluder(&mut self, min: Vec3, max: Vec3) {
         if self.assist {
@@ -2559,7 +2629,7 @@ impl Renderer {
             self.culled_count += 1;
             return None;
         }
-        if self.occluded(center, radius) {
+        if self.portal_culler.culls(center, radius) || self.occluded(center, radius) {
             self.culled_count += 1;
             return None;
         }
@@ -2651,7 +2721,10 @@ impl Renderer {
     }
 
     fn submit_character_inner(&mut self, id: usize, bones: &[Mat4; BONES], prev_bones: Option<&[Mat4; BONES]>, tint: [f32; 4], center: Vec3, radius: f32) {
-        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
+        let visible = radius <= 0.0
+            || (self.frustum.contains_sphere(center, radius)
+                && !self.portal_culler.culls(center, radius)
+                && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }
@@ -2687,7 +2760,7 @@ impl Renderer {
         center: Vec3,
         radius: f32,
     ) {
-        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+        if radius > 0.0 && (!self.frustum.contains_sphere(center, radius) || self.portal_culler.culls(center, radius)) {
             self.culled_count += 1;
             return;
         }
@@ -2727,7 +2800,10 @@ impl Renderer {
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
     /// shadow map).
     fn classify_creature(&mut self, mesh_far: usize, scale: f32, center: Vec3, radius: f32) -> (bool, Option<usize>, bool) {
-        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
+        let visible = radius <= 0.0
+            || (self.frustum.contains_sphere(center, radius)
+                && !self.portal_culler.culls(center, radius)
+                && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }

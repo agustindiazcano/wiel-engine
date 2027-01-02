@@ -41,6 +41,14 @@ struct SceneUniform {
     water_sss: vec4<f32>,
     water_foam: vec4<f32>,
     water_bodies: vec4<f32>,
+    // [coverage, thickness, altitude, type_id (0=Cumulus, 1=Stratus, 2=Anvil, 3=Cirrus, 4=ValleyMist)]
+    cloud_params: vec4<f32>,
+    // [world_x, world_y, world_z, intensity] for internal storm-cloud lightning scattering
+    cloud_flash: vec4<f32>,
+    // [mist_speed, mist_height, wind_x, wind_z]
+    mist_params: vec4<f32>,
+    // [space_storm (0=Off, 1=Nebula, 2=IonStorm, 3=SolarFlare), 0, 0, 0]
+    space_params: vec4<f32>,
 };
 
 // The advanced renderer, and its shader for what is far away. Constants of the pipeline, so the
@@ -413,7 +421,16 @@ fn fog_factor(dist: f32) -> f32 {
     let fog_start = scene.sun_color.w;
     let fog_end = max(scene.fog_color.w, fog_start + 0.001);
     let t = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
+    let smooth_f = t * t * (3.0 - 2.0 * t);
+    // HL2-style dual-zone near fog when dense visibility (<= 40 m, down to 1.0 m) is requested:
+    // smooth exponential-squared close density avoids pop-in while reaching full opacity by fog_end.
+    if (fog_end <= 40.0) {
+        let near_scale = max(fog_end * 0.42, 0.35);
+        let exp2_f = 1.0 - exp(-pow(max(dist - fog_start * 0.5, 0.0) / near_scale, 2.0));
+        let dense_w = smoothstep(40.0, 12.0, fog_end);
+        return mix(smooth_f, max(exp2_f, smooth_f), dense_w);
+    }
+    return smooth_f;
 }
 
 // Per-vertex half of VertexOutput, shared by the static and creature vertex stages.
@@ -667,15 +684,68 @@ fn cloud_shape(p0: vec2<f32>) -> f32 {
     return 0.56 * cloud_vnoise(p0) + 0.28 * cloud_vnoise(p1) + 0.16 * cloud_vnoise(p2);
 }
 
-// Nubis3-inspired 3D volumetric cumulus density at altitude `h` (0..1 within slab).
+// Nubis3-inspired 3D volumetric cloud density at altitude `h` (0..1 within slab) for all 5 cloud types:
+// 0 = CUMULUS, 1 = STRATUS, 2 = ANVIL, 3 = CIRRUS, 4 = VALLEY_MIST.
 // Shared between `sky.wgsl` and `cloud_shade()` so ground shadows match visible 3D clouds.
 fn cloud_vol_density(pos: vec3<f32>, h: f32, detailed: bool) -> f32 {
-    let drift = scene.camera_pos.w * 0.008;
-    let p = pos.xz * 0.00185 + vec2<f32>(drift, drift * 0.4);
+    let coverage = clamp(scene.cloud_params.x, 0.0, 1.0);
+    if (coverage <= 0.005) {
+        return 0.0;
+    }
+    let ctype = u32(round(clamp(scene.cloud_params.w, 0.0, 4.0)));
+    let wind = scene.mist_params.zw;
+    let wind_dir = select(vec2<f32>(1.0, 0.4), wind, dot(wind, wind) > 0.01);
+    let drift = scene.camera_pos.w * 0.008 * wind_dir;
+
+    var scale = 0.00185;
+    var p = pos.xz * scale + drift;
+    var height_grad = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.38, 1.0, h));
+    var lo_thresh = mix(0.66, 0.34, coverage);
+    var hi_thresh = lo_thresh + 0.24;
+    var erode_amp = 0.38;
+
+    if (ctype == 1u) {
+        // STRATUS: broad flat overcast blanket.
+        scale = 0.0011;
+        p = pos.xz * scale + drift * 0.7;
+        height_grad = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.55, 1.0, h));
+        lo_thresh = mix(0.62, 0.24, coverage);
+        hi_thresh = lo_thresh + 0.22;
+        erode_amp = 0.18;
+    } else if (ctype == 2u) {
+        // ANVIL: towering cumulonimbus with dense dark base, tall core, and wide spreading anvil cap.
+        scale = 0.00145;
+        p = pos.xz * scale + drift * 1.15;
+        let base_lobe = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.28, 0.55, h));
+        let tower_core = smoothstep(0.18, 0.36, h) * (1.0 - smoothstep(0.75, 0.92, h)) * 0.85;
+        let anvil_cap = smoothstep(0.68, 0.84, h) * (1.0 - smoothstep(0.90, 1.0, h)) * 1.15;
+        height_grad = max(base_lobe, max(tower_core, anvil_cap));
+        lo_thresh = mix(0.64, 0.30, coverage);
+        hi_thresh = lo_thresh + 0.20;
+        erode_amp = 0.42;
+    } else if (ctype == 3u) {
+        // CIRRUS: high wispy wind-sheared streaks.
+        let w_len = max(length(wind_dir), 1e-4);
+        let fwd = wind_dir / w_len;
+        let side = vec2<f32>(-fwd.y, fwd.x);
+        let uv = vec2<f32>(dot(pos.xz, fwd) * 0.00055, dot(pos.xz, side) * 0.0028);
+        p = uv + vec2<f32>(scene.camera_pos.w * 0.012, 0.0);
+        height_grad = smoothstep(0.0, 0.35, h) * (1.0 - smoothstep(0.65, 1.0, h));
+        lo_thresh = mix(0.70, 0.44, coverage);
+        hi_thresh = lo_thresh + 0.22;
+        erode_amp = 0.50;
+    } else if (ctype == 4u) {
+        // VALLEY_MIST: Skyrim-style low-altitude volumetric mountain/valley cloud banks.
+        scale = 0.0042;
+        p = pos.xz * scale + drift * 0.55;
+        height_grad = smoothstep(0.0, 0.22, h) * (1.0 - smoothstep(0.45, 1.0, h));
+        lo_thresh = mix(0.62, 0.26, coverage);
+        hi_thresh = lo_thresh + 0.26;
+        erode_amp = 0.26;
+    }
+
     let shape = select(cloud_fbm2(p), cloud_shape(p), detailed);
-    // Cumulus vertical profile: flat condensed base, tall sculpted cauliflower towers.
-    let height_grad = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.38, 1.0, h));
-    let base_cover = smoothstep(0.51, 0.76, shape * (0.82 + 0.32 * height_grad) * height_grad);
+    let base_cover = smoothstep(lo_thresh, hi_thresh, shape * (0.82 + 0.32 * height_grad) * height_grad);
     if (base_cover <= 0.004) {
         return 0.0;
     }
@@ -683,7 +753,7 @@ fn cloud_vol_density(pos: vec3<f32>, h: f32, detailed: bool) -> f32 {
         return base_cover;
     }
     let erode = cloud_vnoise(p * 5.6 + vec2<f32>(h * 2.6, -h * 1.9));
-    return max(base_cover - erode * 0.38 * (1.0 - base_cover * 0.55), 0.0);
+    return max(base_cover - erode * erode_amp * (1.0 - base_cover * 0.55), 0.0);
 }
 
 // Sunlight left under the clouds that drift by.
@@ -728,8 +798,10 @@ fn air(p: vec3<f32>, v: vec3<f32>, t: f32, fog: vec3<f32>) -> vec4<f32> {
     var color = fog;
     if (scene.fx[1].w > 0.0) {
         // The horizon of the sky and the fog of the map are the same color.
+        // In ultra-dense 1 m..40 m fog, keep the near soup cohesive and blend horizon sky gently.
         let level = normalize(vec3<f32>(-v.x, max(-v.y, 0.03), -v.z));
-        color = mix(fog, sky_blurred(level, 0.75), 0.35);
+        let horizon_mix = 0.35 * smoothstep(8.0, 48.0, scene.fog_color.w);
+        color = mix(fog, sky_blurred(level, 0.75), horizon_mix);
     }
     if (scene.fx[6].x > 0.0) {
         // Physical Rayleigh + Mie aerial perspective: distant mountains/skylines pick up

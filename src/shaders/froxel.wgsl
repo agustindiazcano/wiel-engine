@@ -13,8 +13,9 @@ struct FroxelParams {
     ray_y: vec4<f32>,     // w = frame index (0..63)
     flash_pos: vec4<f32>,
     flash_dir: vec4<f32>,
-    dims: vec4<u32>,      // x = w, y = h, z = d, w = 1 if space/goggles
-    fog_color: vec4<f32>, // w = height falloff
+    dims: vec4<u32>,        // x = w, y = h, z = d, w = 1 if space/goggles
+    fog_color: vec4<f32>,   // w = height falloff (1 / mist_height)
+    mist_params: vec4<f32>, // x = mist_speed, y = mist_height, zw = wind_xz
 };
 
 struct LocalLights {
@@ -64,6 +65,28 @@ fn froxel_ray(uv: vec2<f32>) -> vec3<f32> {
     return fp.ray.xyz + fp.ray_x.xyz * uv.x + fp.ray_y.xyz * uv.y;
 }
 
+fn mist_hash3(p: vec3<f32>) -> f32 {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn mist_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let n00 = mix(mist_hash3(i + vec3<f32>(0.0, 0.0, 0.0)), mist_hash3(i + vec3<f32>(1.0, 0.0, 0.0)), u.x);
+    let n10 = mix(mist_hash3(i + vec3<f32>(0.0, 1.0, 0.0)), mist_hash3(i + vec3<f32>(1.0, 1.0, 0.0)), u.x);
+    let n01 = mix(mist_hash3(i + vec3<f32>(0.0, 0.0, 1.0)), mist_hash3(i + vec3<f32>(1.0, 0.0, 1.0)), u.x);
+    let n11 = mix(mist_hash3(i + vec3<f32>(0.0, 1.0, 1.0)), mist_hash3(i + vec3<f32>(1.0, 1.0, 1.0)), u.x);
+    return mix(mix(n00, n10, u.y), mix(n01, n11, u.y), u.z);
+}
+
+// Fast 2-octave world-space animated fBm for drifting 3D mist pockets.
+fn mist_fbm3(p: vec3<f32>) -> f32 {
+    return 0.65 * mist_noise3(p) + 0.35 * mist_noise3(p * 2.13 + vec3<f32>(7.1, 3.7, 11.3));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_froxel_inject(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= fp.dims.x || id.y >= fp.dims.y || id.z >= fp.dims.z) {
@@ -82,11 +105,21 @@ fn cs_froxel_inject(@builtin(global_invocation_id) id: vec3<u32>) {
     let view_dir = normalize(ray);
     let world = fp.eye.xyz + ray * z;
 
-    // Subtle atmospheric base density: keeps interiors and solid surfaces crisp without washing them out.
+    // Subtle atmospheric base density + animated 3D moving mist pockets.
     let height_fade = exp(-max(world.y, -2.0) * fp.fog_color.w);
-    let base_sigma = fp.sun_dir.w * height_fade;
+    var mist_mod = 1.0;
+    if (fp.mist_params.x > 0.001 || fp.sun_dir.w > 0.02) {
+        let advect = vec3<f32>(fp.mist_params.z, 0.12, fp.mist_params.w) * (fp.eye.w * fp.mist_params.x * 0.35);
+        let n = mist_fbm3(world * 0.085 - advect);
+        mist_mod = mix(0.42, 1.68, smoothstep(0.22, 0.82, n));
+    }
+    let base_sigma = fp.sun_dir.w * height_fade * mist_mod;
     var scatter = vec3<f32>(0.0);
     var sigma = base_sigma;
+    // Ambient in-scattering for dense low-visibility mist so 1 m fog carries its fog tint.
+    if (base_sigma > 0.015) {
+        scatter += fp.fog_color.rgb * (base_sigma * 0.32);
+    }
 
     // 1. Directional sun volumetric shafts (shadow-tested against near shadow map).
     let sun_power = max(fp.sun_color.r, max(fp.sun_color.g, fp.sun_color.b));
@@ -198,7 +231,7 @@ fn cs_froxel_inject(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    textureStore(vol_out, coord, vec4<f32>(min(scatter, vec3<f32>(8.0)), min(sigma, 0.25)));
+    textureStore(vol_out, coord, vec4<f32>(min(scatter, vec3<f32>(8.0)), min(sigma, 2.5)));
 }
 
 // 6-neighbor variance-clipped temporal accumulation (Frostbite / idTech 8 style).

@@ -482,6 +482,53 @@ pub struct SceneUniform {
     pub water_foam: [f32; 4],
     /// Local water count and highest elevation, reserved ZW.
     pub water_bodies: [f32; 4],
+    /// Volumetric cloud parameters: `[coverage, thickness, altitude, type_id]`.
+    pub cloud_params: [f32; 4],
+    /// Internal cloud lightning flash: `[world_x, world_y, world_z, intensity]`.
+    pub cloud_flash: [f32; 4],
+    /// Animated 3D mist parameters: `[mist_speed, mist_height, wind_x, wind_z]`.
+    pub mist_params: [f32; 4],
+    /// Space storm parameters: `[space_storm, 0.0, 0.0, 0.0]`.
+    pub space_params: [f32; 4],
+}
+
+/// Per-frame atmospheric overrides for volumetric clouds, moving 3D mist, and space storms.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct AtmosphereFx {
+    /// Cloud coverage in `0.0..=1.0`.
+    pub cloud_coverage: f32,
+    /// Cloud vertical thickness multiplier in `0.2..=2.5`.
+    pub cloud_thickness: f32,
+    /// Cloud base altitude in meters (`620.0` default; lower for `ValleyMist`).
+    pub cloud_altitude: f32,
+    /// Cloud type: `0 = Cumulus, 1 = Stratus, 2 = Anvil, 3 = Cirrus, 4 = ValleyMist`.
+    pub cloud_type: u32,
+    /// Internal cloud lightning flash: `[world_x, world_y, world_z, intensity]`.
+    pub cloud_flash: [f32; 4],
+    /// Space storm mode/intensity for `Sky::Space` (`0.0 = Off, 1.0 = Nebula, 2.0 = IonStorm, 3.0 = SolarFlare`).
+    pub space_storm: f32,
+    /// Animated 3D mist speed (`0.0` = static, `>0` = wind-driven).
+    pub mist_speed: f32,
+    /// Ground-hugging mist ceiling height in meters (`0.5..=25.0`).
+    pub mist_height: f32,
+    /// Horizontal wind vector `[wx, wz]` for mist and cloud advection.
+    pub wind: [f32; 2],
+}
+
+impl Default for AtmosphereFx {
+    fn default() -> Self {
+        Self {
+            cloud_coverage: 0.5,
+            cloud_thickness: 1.0,
+            cloud_altitude: 620.0,
+            cloud_type: 0,
+            cloud_flash: [0.0; 4],
+            space_storm: 0.0,
+            mist_speed: 0.0,
+            mist_height: 8.0,
+            wind: [1.0, 0.4],
+        }
+    }
 }
 
 /// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.

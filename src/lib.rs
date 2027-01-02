@@ -75,10 +75,11 @@ pub mod uploads;
 pub use camera::TacticalCamera;
 pub use input::InputState;
 pub use math::{Aabb, Frustum, Ray, Transform};
+pub use occlusion::RoomPortal;
 pub use quality::Quality;
 pub use renderer::Renderer;
 pub use spatial::SpatialGrid;
 pub use types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshData, RenderStats, SceneUniform, TimeOfDay,
-    Vertex, CreatureInstance,
+    AtmosphereFx, GraphicsMode, HudVertex, InstanceRaw, MeshData, RenderStats, SceneUniform,
+    TimeOfDay, Vertex, CreatureInstance,
 };

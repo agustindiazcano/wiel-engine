@@ -14,8 +14,8 @@ const CELL_PX: usize = 32;
 const ATLAS_SIZE: usize = OCT_GRID * CELL_PX; // 256x256 per registered mesh (512 KB total RGBA albedo+normal)
 /// How much a picture may be stretched on the screen. Beyond it the texels show and the mesh is drawn instead.
 const MOST_STRETCH: f32 = 1.25;
-const MAX_IMPOSTOR_MESHES: usize = 16;
-const MAX_IMPOSTOR_INSTANCES: usize = 4096;
+const MAX_IMPOSTOR_MESHES: usize = 64;
+const MAX_IMPOSTOR_INSTANCES: usize = 16384;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
