@@ -75,30 +75,7 @@ fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
     return out;
 }
 
-// Fast 3-octave billowing noise for 3D volumetric clouds.
-fn cloud_shape(p0: vec2<f32>) -> f32 {
-    let p1 = vec2<f32>(p0.x * 1.6 - p0.y * 1.2, p0.x * 1.2 + p0.y * 1.6) + vec2<f32>(3.1, 7.7);
-    let p2 = vec2<f32>(p1.x * 1.6 - p1.y * 1.2, p1.x * 1.2 + p1.y * 1.6) + vec2<f32>(3.1, 7.7);
-    return 0.56 * vnoise(p0) + 0.28 * vnoise(p1) + 0.16 * vnoise(p2);
-}
-
-// Nubis3-inspired 3D volumetric cumulus density at altitude `h` (0..1 within slab).
-fn cloud_vol_density(pos: vec3<f32>, h: f32, detailed: bool) -> f32 {
-    let drift = scene.camera_pos.w * 0.008;
-    let p = pos.xz * 0.00185 + vec2<f32>(drift, drift * 0.4);
-    let shape = select(fbm2(p), cloud_shape(p), detailed);
-    // Cumulus vertical profile: flat condensed base, tall sculpted cauliflower towers.
-    let height_grad = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.38, 1.0, h));
-    let base_cover = smoothstep(0.51, 0.76, shape * (0.82 + 0.32 * height_grad) * height_grad);
-    if (base_cover <= 0.004) {
-        return 0.0;
-    }
-    if (!detailed) {
-        return base_cover;
-    }
-    let erode = vnoise(p * 5.6 + vec2<f32>(h * 2.6, -h * 1.9));
-    return max(base_cover - erode * 0.38 * (1.0 - base_cover * 0.55), 0.0);
-}
+// `cloud_shape` and `cloud_vol_density` are defined in `common.wgsl` so ground shadows stay synced.
 
 // Nubis3-style 3D volumetric raymarched clouds with dual-lobe HG + powder multi-scattering.
 fn volumetric_clouds(dir: vec3<f32>, col: vec3<f32>, up: f32, sun: f32, l: vec3<f32>, high: bool, pixel: vec2<f32>) -> vec3<f32> {

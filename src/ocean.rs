@@ -25,6 +25,7 @@ pub struct WaterPalette {
     pub foam_tint: [f32; 3],
     pub turbidity: f32,
     pub refraction: f32,
+    pub reflection: f32,
 }
 
 impl WaterPalette {
@@ -37,9 +38,52 @@ impl WaterPalette {
     pub const TURBID: Self = Self::new([0.95, 0.55, 0.85], [0.025, 0.075, 0.032], [0.08, 0.22, 0.06], [0.82, 0.85, 0.74], 0.72, 0.030);
     pub const GLACIAL: Self = Self::new([0.32, 0.09, 0.05], [0.010, 0.065, 0.115], [0.04, 0.28, 0.38], [0.92, 0.96, 1.00], 0.12, 0.050);
     pub const MINERAL: Self = Self::new([0.65, 0.18, 0.55], [0.022, 0.110, 0.085], [0.12, 0.55, 0.32], [0.82, 0.98, 0.90], 0.25, 0.050);
+    pub const AMAZON: Self = Self::new([0.85, 0.72, 1.35], [0.068, 0.052, 0.018], [0.16, 0.13, 0.04], [0.88, 0.84, 0.72], 0.78, 0.025);
+    pub const DARK_RIVER: Self = Self::new([1.15, 0.95, 1.10], [0.016, 0.022, 0.020], [0.04, 0.06, 0.05], [0.84, 0.86, 0.84], 0.62, 0.032);
+    pub const LIGHT_CLAY: Self = Self::new([0.68, 0.82, 1.28], [0.220, 0.175, 0.105], [0.38, 0.31, 0.18], [0.95, 0.92, 0.86], 0.88, 0.020);
+    pub const ABYSSAL: Self = Self::new([0.72, 0.32, 0.18], [0.002, 0.008, 0.022], [0.006, 0.024, 0.058], [0.80, 0.88, 0.96], 0.18, 0.048);
 
     pub const fn new(extinction: [f32; 3], scatter: [f32; 3], sss: [f32; 3], foam_tint: [f32; 3], turbidity: f32, refraction: f32) -> Self {
-        Self { extinction, scatter, sss, foam_tint, turbidity, refraction }
+        Self { extinction, scatter, sss, foam_tint, turbidity, refraction, reflection: 1.0 }
+    }
+
+    /// Blends the optical palette toward a free full-spectrum RGB color (`[0.5, 0.5, 0.5]` = neutral preset).
+    pub fn with_rgb_tint(mut self, rgb: [f32; 3]) -> Self {
+        let rgb = rgb.map(|c| c.clamp(0.0, 1.0));
+        let dev = rgb.into_iter().map(|c| (c - 0.5).abs()).fold(0.0f32, f32::max);
+        if dev < 1e-3 {
+            return self;
+        }
+        let blend = (dev * 2.0).clamp(0.0, 1.0);
+        let lin = rgb.map(|c| c.powf(2.2));
+        for k in 0..3 {
+            let target_scatter = lin[k] * 0.28;
+            let target_sss = lin[k] * 0.55;
+            let target_ext = 0.16 + (1.0 - lin[k]) * 1.15;
+            let target_foam = 0.72 + 0.28 * rgb[k];
+            self.scatter[k] += (target_scatter - self.scatter[k]) * blend;
+            self.sss[k] += (target_sss - self.sss[k]) * blend;
+            self.extinction[k] += (target_ext - self.extinction[k]) * blend;
+            self.foam_tint[k] += (target_foam - self.foam_tint[k]) * (blend * 0.45);
+        }
+        self
+    }
+
+    /// Applies independent clarity (0..1, 0.5 = preset), reflection (0..2, 1 = preset)
+    /// and refraction (0..2, 1 = preset) controls on top of a base optical palette.
+    pub fn with_controls(mut self, clarity: f32, reflection: f32, refraction: f32) -> Self {
+        let clarity = clarity.clamp(0.0, 1.0);
+        let ext_scale = 2.0f32.powf((0.5 - clarity) * 3.2);
+        self.extinction = self.extinction.map(|e| (e * ext_scale).clamp(0.015, 6.0));
+        self.turbidity = if clarity >= 0.5 {
+            self.turbidity * (1.0 - (clarity - 0.5) * 1.7).clamp(0.0, 1.0)
+        } else {
+            let t = ((0.5 - clarity) * 1.7).clamp(0.0, 1.0);
+            self.turbidity + (0.95 - self.turbidity) * t
+        };
+        self.reflection = reflection.clamp(0.0, 2.0);
+        self.refraction = (self.refraction * refraction.clamp(0.0, 2.0)).clamp(0.0, 0.14);
+        self
     }
 
     pub(crate) fn lanes(self, custom: bool) -> [[f32; 4]; 4] {
@@ -48,7 +92,7 @@ impl WaterPalette {
             lane(self.extinction, self.turbidity.clamp(0.0, 1.0)),
             lane(self.scatter, self.refraction.max(0.0)),
             lane(self.sss, u8::from(custom) as f32),
-            lane(self.foam_tint, 0.0),
+            lane(self.foam_tint, self.reflection.clamp(0.0, 2.0)),
         ]
     }
 }
@@ -69,11 +113,33 @@ pub struct WaterBody {
 
 pub const MAX_WATER_BODIES: usize = 128;
 
+/// Recent high-water mark for one shoreline. Update with simulation time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShoreWetness {
+    peak: Option<(f32, f32)>,
+}
+
+impl ShoreWetness {
+    /// Return the retained water level and its wetness, from zero to one.
+    pub fn sample(&mut self, level: f32, time: f32) -> (f32, f32) {
+        const HOLD: f32 = 0.8;
+        const DRY: f32 = 5.0;
+        let (peak, last_wet) = self.peak.unwrap_or((level, time));
+        let age = time - last_wet;
+        if level >= peak || !(0.0..HOLD + DRY).contains(&age) {
+            self.peak = Some((level, time));
+            return (level, 1.0);
+        }
+        (peak, 1.0 - ((age - HOLD) / DRY).clamp(0.0, 1.0))
+    }
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub(crate) struct WaterBodyUniform {
     pub bounds: [f32; 4],
     pub optics: [[f32; 4]; 4],
+    pub shore: [f32; 4],
 }
 
 impl From<WaterBody> for WaterBodyUniform {
@@ -81,11 +147,12 @@ impl From<WaterBody> for WaterBodyUniform {
         Self {
             bounds: [body.center.x, body.center.y, body.center.z, body.radius],
             optics: body.palette.lanes(true),
+            shore: [0.0, 0.0, 1.0, 1.0],
         }
     }
 }
 
-const _: () = assert!(std::mem::size_of::<WaterBodyUniform>() == 80);
+const _: () = assert!(std::mem::size_of::<WaterBodyUniform>() == 96);
 
 /// Physical oceanographic parameters for the JONSWAP / TMA FFT spectrum.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -647,6 +714,18 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_retreating_shore_holds_then_drains_its_high_water_mark() {
+        let mut shore = super::ShoreWetness::default();
+        assert_eq!(shore.sample(9.0, 0.0), (9.0, 1.0));
+        assert_eq!(shore.sample(10.0, 1.0), (10.0, 1.0));
+        assert_eq!(shore.sample(9.0, 1.5), (10.0, 1.0));
+        let (peak, wet) = shore.sample(9.0, 3.0);
+        assert_eq!(peak, 10.0);
+        assert!((wet - 0.76).abs() < 1e-5);
+        assert_eq!(shore.sample(9.0, 7.0), (9.0, 1.0));
+    }
+
     use super::*;
 
     #[test]

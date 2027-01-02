@@ -115,6 +115,10 @@ pub const MAT_SNOW: u8 = 25;
 /// snow covers it, so a mesh can go from one to the other without a border. Without
 /// `Quality::snow_ice` it is `MAT_PLAIN`.
 pub const MAT_ICE: u8 = 26;
+/// Wind-sculpted sand with POM ripples and self-shadowing (texture layer `SAND_LAYER`).
+pub const MAT_SAND: u8 = 27;
+/// Aggregate asphalt road surface with POM relief and micro-cracks (texture layer `ASPHALT_LAYER`).
+pub const MAT_ASPHALT: u8 = 28;
 /// First id of the vertices of a ground that goes from one material to another without a border: see
 /// `Vertex::ground`.
 pub const MAT_GROUND: u8 = 32;

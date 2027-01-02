@@ -27,6 +27,7 @@ struct Uniform {
     view_proj: [[f32; 4]; 4],
     prev_view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
+    far_light_view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
     sun: [f32; 4],
     sun_color: [f32; 4],
@@ -53,6 +54,7 @@ pub struct View {
     pub eye: Vec3,
     pub view_proj: Mat4,
     pub light_view_proj: Mat4,
+    pub far_light_view_proj: Option<Mat4>,
     pub sun_dir: Vec3,
     pub sun_color: [f32; 3],
     pub flash_pos: [f32; 4],
@@ -362,6 +364,7 @@ impl Post {
                 entry(6, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)),
                 texture(7, true),
                 texture(8, false),
+                entry(9, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
             ],
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -424,7 +427,7 @@ impl Post {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn input(&self, device: &wgpu::Device, a: &wgpu::TextureView, b: &wgpu::TextureView, raw: &wgpu::TextureView, shadow: &wgpu::TextureView, c: &wgpu::TextureView, vel: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn input(&self, device: &wgpu::Device, a: &wgpu::TextureView, b: &wgpu::TextureView, raw: &wgpu::TextureView, shadow: &wgpu::TextureView, c: &wgpu::TextureView, vel: &wgpu::TextureView, far_shadow: &wgpu::TextureView) -> wgpu::BindGroup {
         let entry = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post_input"),
@@ -439,6 +442,7 @@ impl Post {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.compare) },
                 entry(7, c),
                 entry(8, vel),
+                entry(9, far_shadow),
             ],
         })
     }
@@ -514,7 +518,7 @@ impl Post {
     fn make_sky(&self, device: &wgpu::Device) -> Sky {
         let sky = sky_key(self.hdr_format).create(device, "sky_image");
         let mips: Vec<_> = (0..SKY_MIPS).map(|m| sky.create_view(&wgpu::TextureViewDescriptor { base_mip_level: m, mip_level_count: Some(1), ..Default::default() })).collect();
-        let inputs = mips[..SKY_MIPS as usize - 1].iter().map(|m| self.input(device, m, &self.blank, &self.blank, &self.blank_depth, &self.blank, &self.zero_vel)).collect();
+        let inputs = mips[..SKY_MIPS as usize - 1].iter().map(|m| self.input(device, m, &self.blank, &self.blank, &self.blank_depth, &self.blank, &self.zero_vel, &self.blank_depth)).collect();
         Sky { view: sky.create_view(&Default::default()), mips, inputs, key: [0; 20], age: SKY_FRAMES }
     }
 
@@ -548,7 +552,7 @@ impl Post {
     /// Makes what `q` needs for a screen of that size. `true` if the images changed. Before calling
     /// it, what else is in `pool` has to be out of use.
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(&mut self, pool: &mut TargetPool, device: &wgpu::Device, dir: Option<&str>, screen_format: wgpu::TextureFormat, q: &Quality, screen: (u32, u32), shadow: &wgpu::TextureView, shadow_changed: bool, factor: f32) -> bool {
+    pub fn prepare(&mut self, pool: &mut TargetPool, device: &wgpu::Device, dir: Option<&str>, screen_format: wgpu::TextureFormat, q: &Quality, screen: (u32, u32), shadow: &wgpu::TextureView, far_shadow: Option<&wgpu::TextureView>, shadow_changed: bool, factor: f32) -> bool {
         if self.pipelines.is_none() {
             self.build_pipelines(device, dir, screen_format);
         }
@@ -619,24 +623,25 @@ impl Post {
             .map(|mips| {
                 mips.iter()
                     .take(mips.len().saturating_sub(1))
-                    .map(|m| self.input(device, m, w, w, d, w, zv))
+                    .map(|m| self.input(device, m, w, w, d, w, zv, d))
                     .collect()
             })
             .collect();
+        let far_s = far_shadow.unwrap_or(d);
         self.images = Some(Images {
             needs,
-            half_depth_in: needs.half_depth.then(|| self.input(device, w, w, &v.depth, d, w, zv)),
-            occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, half_depth, d, w, zv)),
-            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, &self.black, zv)),
-            shafts_in: self.input(device, w, w, half_depth, shadow, w, zv),
-            shafts_blur_in: v.shafts.as_ref().map(|s| self.input(device, &s[0], w, half_depth, d, w, zv)),
-            resolve_in: [1, 0].map(|old| self.input(device, &v.hdr, last(old), &v.depth, d, w, vel)),
+            half_depth_in: needs.half_depth.then(|| self.input(device, w, w, &v.depth, d, w, zv, d)),
+            occlusion_in: [1, 0].map(|old| self.input(device, gi_src(old), w, half_depth, d, w, zv, d)),
+            occlusion_blur_in: v.light.as_ref().map(|l| self.input(device, &l[0], v.gi.as_ref().map_or(&self.black, |g| &g[0]), half_depth, d, &self.black, zv, d)),
+            shafts_in: self.input(device, w, w, half_depth, shadow, w, zv, far_s),
+            shafts_blur_in: v.shafts.as_ref().map(|s| self.input(device, &s[0], w, half_depth, d, w, zv, d)),
+            resolve_in: [1, 0].map(|old| self.input(device, &v.hdr, last(old), &v.depth, d, w, vel, d)),
             history_mips,
             history_down_in,
-            first_in: sources.map(|s| self.input(device, s, w, w, d, w, zv)),
-            composite_in: sources.map(|s| self.input(device, s, glow, &v.depth, d, shafts, vel)),
-            down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
-            up_in: v.bloom.iter().skip(1).map(|b| self.input(device, b, w, w, d, w, zv)).collect(),
+            first_in: sources.map(|s| self.input(device, s, w, w, d, w, zv, d)),
+            composite_in: sources.map(|s| self.input(device, s, glow, &v.depth, d, shafts, vel, d)),
+            down_in: v.bloom.iter().map(|b| self.input(device, b, w, w, d, w, zv, d)).collect(),
+            up_in: v.bloom.iter().skip(1).map(|b| self.input(device, b, w, w, d, w, zv, d)).collect(),
             views: v,
             hdr_texture,
         });
@@ -649,7 +654,7 @@ impl Post {
         let Some(light) = &img.views.light else { return };
         let half_depth = img.views.half_depth.as_ref().unwrap_or(&self.blank);
         let gi_in = img.views.gi.as_ref().map_or(&self.black, |g| &g[0]);
-        let bg = self.input(device, &light[0], gi_in, half_depth, &self.blank_depth, world_gi.unwrap_or(&self.black), &self.zero_vel);
+        let bg = self.input(device, &light[0], gi_in, half_depth, &self.blank_depth, world_gi.unwrap_or(&self.black), &self.zero_vel, &self.blank_depth);
         if let Some(img) = self.images.as_mut() {
             img.occlusion_blur_in = Some(bg);
         }
@@ -749,10 +754,11 @@ impl Post {
             view_proj: v.view_proj.to_cols_array_2d(),
             prev_view_proj: prev.to_cols_array_2d(),
             light_view_proj: v.light_view_proj.to_cols_array_2d(),
+            far_light_view_proj: v.far_light_view_proj.unwrap_or(Mat4::IDENTITY).to_cols_array_2d(),
             eye: put(v.eye, v.time),
             sun: put(v.sun_dir, 0.9),
             sun_color: put(v.sun_color.into(), (self.images().needs.velocity && self.valid) as u32 as f32),
-            ray: put(corner, 0.0),
+            ray: put(corner, v.far_light_view_proj.is_some() as u32 as f32),
             ray_x: put(right - corner, 0.0),
             ray_y: put(down - corner, 0.0),
             size: [w, h, self.screen.0 as f32, self.screen.1 as f32],

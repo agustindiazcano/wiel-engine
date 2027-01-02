@@ -382,7 +382,7 @@ impl Quality {
             draw_distance: 0.85,
             mesh_detail: 0.75,
             foliage: 0.85,
-            tonemap: Tonemap::Aces,
+            tonemap: Tonemap::Agx,
             auto_exposure: false,
             color_grade: ColorGrade::Neutral,
             contrast: 1.06,

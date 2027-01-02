@@ -112,10 +112,22 @@ struct WaterOptics {
 struct WaterBody {
     bounds: vec4<f32>, // center XYZ, radius
     optics: WaterOptics,
+    shore: vec4<f32>, // retained level, wetness, reserved
+};
+
+struct WaterRipple {
+    ring: vec4<f32>, // center XZ, radius, width
+    effect: vec4<f32>, // strength, body index, course XZ (zero for rings)
+};
+
+struct WaterInteraction {
+    bodies: array<WaterBody, 128>,
+    counts: vec4<f32>,
+    ripples: array<WaterRipple, 16>,
 };
 
 @group(0) @binding(19)
-var<uniform> water_bodies: array<WaterBody, 128>;
+var<uniform> water_interaction: WaterInteraction;
 
 fn ocean_optics() -> WaterOptics {
     return WaterOptics(scene.water_extinction, scene.water_scatter, scene.water_sss, scene.water_foam);
@@ -167,6 +179,11 @@ const MAT_GLASS: u32 = 24u;
 // `MAT_PLAIN` unless the advanced renderer draws them (`cold_on` in fs_photoreal.wgsl).
 const MAT_SNOW: u32 = 25u;
 const MAT_ICE: u32 = 26u;
+// POM terrain materials (`SAND_LAYER` = 22, `ASPHALT_LAYER` = 23).
+const MAT_SAND: u32 = 27u;
+const MAT_ASPHALT: u32 = 28u;
+const SAND_LAYER: u32 = 22u;
+const ASPHALT_LAYER: u32 = 23u;
 // Ground that mixes materials: must match MAT_GROUND and GROUND_MATERIALS in types.rs. The ids from
 // here on are pairs of them, and all become this one after the vertex stage.
 const MAT_GROUND: u32 = 32u;
@@ -207,6 +224,8 @@ fn unpack_mat(a: f32) -> u32 {
     if (id == f32(MAT_GLASS)) { return MAT_GLASS; }
     if (id == f32(MAT_SNOW)) { return MAT_SNOW; }
     if (id == f32(MAT_ICE)) { return MAT_ICE; }
+    if (id == f32(MAT_SAND)) { return MAT_SAND; }
+    if (id == f32(MAT_ASPHALT)) { return MAT_ASPHALT; }
     if (id >= f32(MAT_GROUND) && id < f32(MAT_GROUND + GROUND_SLOTS * GROUND_SLOTS)) { return MAT_GROUND; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
@@ -233,12 +252,16 @@ fn material_params(id: u32) -> vec4<f32> {
         case 17u: { return vec4<f32>(8.00, 0.0, 0.30, 0.05); }
         // n=1.50 gives dielectric F0=((n-1)/(n+1))^2=0.04.
         case MAT_GLAZED_CERAMIC: { return vec4<f32>(1.0, 0.0, 0.0, 0.04); }
+        case MAT_SAND: { return vec4<f32>(0.38, 0.036, 0.0, 0.04); }
+        case MAT_ASPHALT: { return vec4<f32>(0.55, 0.024, 0.0, 0.045); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
 }
 
 // Layer of the plain look of a material.
 fn plain_layer(id: u32) -> u32 {
+    if (id == MAT_SAND) { return SAND_LAYER; }
+    if (id == MAT_ASPHALT) { return ASPHALT_LAYER; }
     return select(id, MAT_PLAIN, id == MAT_SNOW || id == MAT_ICE);
 }
 
@@ -617,12 +640,65 @@ fn air_noise(p: vec2<f32>) -> f32 {
     return mix(mix(air_hash(i), air_hash(i + vec2<f32>(1.0, 0.0)), u.x), mix(air_hash(i + vec2<f32>(0.0, 1.0)), air_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
 }
 
+fn cloud_hash21(p: vec2<f32>) -> f32 {
+    var q = fract(vec3<f32>(p.xyx) * 0.1031);
+    q = q + dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn cloud_vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(cloud_hash21(i), cloud_hash21(i + vec2<f32>(1.0, 0.0)), u.x),
+        mix(cloud_hash21(i + vec2<f32>(0.0, 1.0)), cloud_hash21(i + vec2<f32>(1.0, 1.0)), u.x),
+        u.y,
+    );
+}
+
+fn cloud_fbm2(p: vec2<f32>) -> f32 {
+    return 0.60 * cloud_vnoise(p) + 0.36 * cloud_vnoise(vec2<f32>(p.x * 2.4 - p.y * 1.8, p.x * 1.8 + p.y * 2.4) + vec2<f32>(3.1, 7.7));
+}
+
+fn cloud_shape(p0: vec2<f32>) -> f32 {
+    let p1 = vec2<f32>(p0.x * 1.6 - p0.y * 1.2, p0.x * 1.2 + p0.y * 1.6) + vec2<f32>(3.1, 7.7);
+    let p2 = vec2<f32>(p1.x * 1.6 - p1.y * 1.2, p1.x * 1.2 + p1.y * 1.6) + vec2<f32>(3.1, 7.7);
+    return 0.56 * cloud_vnoise(p0) + 0.28 * cloud_vnoise(p1) + 0.16 * cloud_vnoise(p2);
+}
+
+// Nubis3-inspired 3D volumetric cumulus density at altitude `h` (0..1 within slab).
+// Shared between `sky.wgsl` and `cloud_shade()` so ground shadows match visible 3D clouds.
+fn cloud_vol_density(pos: vec3<f32>, h: f32, detailed: bool) -> f32 {
+    let drift = scene.camera_pos.w * 0.008;
+    let p = pos.xz * 0.00185 + vec2<f32>(drift, drift * 0.4);
+    let shape = select(cloud_fbm2(p), cloud_shape(p), detailed);
+    // Cumulus vertical profile: flat condensed base, tall sculpted cauliflower towers.
+    let height_grad = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.38, 1.0, h));
+    let base_cover = smoothstep(0.51, 0.76, shape * (0.82 + 0.32 * height_grad) * height_grad);
+    if (base_cover <= 0.004) {
+        return 0.0;
+    }
+    if (!detailed) {
+        return base_cover;
+    }
+    let erode = cloud_vnoise(p * 5.6 + vec2<f32>(h * 2.6, -h * 1.9));
+    return max(base_cover - erode * 0.38 * (1.0 - base_cover * 0.55), 0.0);
+}
+
 // Sunlight left under the clouds that drift by.
 fn cloud_shade(p: vec3<f32>) -> f32 {
     if (scene.fx[2].y == 0.0) {
         return 1.0;
     }
     let l = scene.sun_dir.xyz;
+    if (FX && scene.fx[8].w >= 1.5) {
+        // Synchronized directly with 3D volumetric clouds (`cloud_vol_density` at mid-slab altitude).
+        let t_cloud = (820.0 - p.y) / max(l.y, 0.22);
+        let cloud_pos = p + l * t_cloud;
+        let d = cloud_vol_density(cloud_pos, 0.30, false);
+        return 1.0 - scene.fx[2].y * clamp(d * 1.45, 0.0, 1.0);
+    }
     if (FX && scene.fx[6].x > 0.0) {
         // Synchronized with the sky cloud deck heading and scale.
         let drift = scene.camera_pos.w * 0.006;
@@ -971,7 +1047,8 @@ fn golden_surface(p: vec3<f32>, shadow: f32, pixel: vec2<f32>) -> vec4<f32> {
     let v = to_cam / max(dist, 1e-4);
     let t = scene.camera_pos.w;
     let wave = waves(p.xz);
-    var n = normalize(vec3<f32>(-wave.y, 1.0, -wave.z));
+    let contact = water_contact_normal(p, dist, 0u);
+    var n = normalize(vec3<f32>(contact.x - wave.y, 1.0, contact.y - wave.z));
     // Smaller than a pixel far away.
     let near = 1.0 - smoothstep(60.0, 180.0, dist);
     var h0 = 0.5;
@@ -1020,7 +1097,7 @@ fn local_water_at(p: vec3<f32>) -> u32 {
     var best = 0u;
     var level = select(p.y, max(p.y, 0.0), scene.light_count.y > 0.5);
     for (var i = 0u; i < u32(scene.water_bodies.x); i++) {
-        let bounds = water_bodies[i].bounds;
+        let bounds = water_interaction.bodies[i].bounds;
         if (bounds.y < level || bounds.y <= p.y || !body_contains(bounds, p.xz)) {
             continue;
         }
@@ -1031,6 +1108,37 @@ fn local_water_at(p: vec3<f32>) -> u32 {
         }
     }
     return best;
+}
+
+// Wet sediment darkens and becomes smoother along the waterline and after retreat.
+fn shore_wetness(p: vec3<f32>, material: u32) -> f32 {
+    if (material != MAT_GROUND && material != MAT_TERRAIN && material != MAT_SEABED && material != MAT_SAND) {
+        return 0.0;
+    }
+    var wet = 0.0;
+    // Organic low-frequency variation breaks up a uniform contour band along the shore.
+    let jitter = 0.055 * sin(p.x * 0.43 + p.z * 0.31) + 0.035 * cos(p.x * 0.91 - p.z * 0.67);
+    if (scene.light_count.y > 0.5 && p.y >= -0.14 && p.y < 0.38) {
+        let sea_y = waves(p.xz).x;
+        let above = p.y - sea_y;
+        let sea_edge = (1.0 - smoothstep(-0.04, 0.28 + jitter, above)) * smoothstep(-0.14, -0.02, above);
+        wet = max(wet, sea_edge * 0.85);
+    }
+    if (p.y < scene.water_bodies.y) {
+        for (var i = 0u; i < u32(scene.water_bodies.x); i++) {
+            let body = water_interaction.bodies[i];
+            let reach = max(body.shore.x, body.bounds.y) + 0.32 + jitter;
+            if (p.y >= body.bounds.y - 0.14 && p.y < reach && body_contains(body.bounds, p.xz)) {
+                let live_edge = 1.0 - smoothstep(-0.06, 0.22 + jitter, p.y - body.bounds.y);
+                wet = max(wet, live_edge * 0.82);
+                if (body.shore.y > 0.0 && body.shore.x > body.bounds.y + 0.01) {
+                    let peak_edge = 1.0 - smoothstep(-0.08, 0.24 + jitter, p.y - body.shore.x);
+                    wet = max(wet, peak_edge * body.shore.y);
+                }
+            }
+        }
+    }
+    return wet;
 }
 
 fn water_transmittance(optics: WaterOptics, path: f32) -> vec3<f32> {
@@ -1054,7 +1162,7 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
     var depth = 0.0;
     var level = 0.0;
     if (local_id > 0u) {
-        let body = water_bodies[local_id - 1u];
+        let body = water_interaction.bodies[local_id - 1u];
         optics = body.optics;
         level = body.bounds.y;
         depth = level - p.y;
@@ -1087,15 +1195,17 @@ fn submerge(lit: vec3<f32>, p: vec3<f32>, shadow: f32) -> vec3<f32> {
         return col;
     }
     col += water_scatter_lit(optics, water_light(0.35 + 0.65 * shadow), path) * (1.0 - clear);
-    // Foam where the waves run up a beach or lap a hull.
-    let run = 0.34 + 0.16 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.10 * sin(p.x * 1.3 + p.z * 1.7 + t * 1.3);
+    // Organic patchy foam where shallow water laps the bank, fading cleanly at zero depth.
+    let run = 0.24 + 0.09 * sin(t * 0.9 + p.x * 0.21 + p.z * 0.17) + 0.05 * sin(p.x * 0.85 + p.z * 1.15 + t * 1.2);
     if (depth < run) {
         let near = 2.0 + clamp(log2(length(scene.camera_pos.xyz - p) * 0.03), -2.0, 5.0);
-        let a = textureSampleLevel(mat_normal_height, mat_sampler, p.xz * 0.13 + t * 0.012, i32(MAT_RIPPLE), near).a;
-        let b = textureSampleLevel(mat_normal_height, mat_sampler, p.zx * 0.31 - t * 0.017, i32(MAT_RIPPLE), near).a;
-        // Solid at the edge of the water, broken into threads further out.
-        let foam = smoothstep(0.0, 0.35, (a + b) * 0.5 - 0.35 - 0.45 * depth / run);
-        col = mix(col, water_light(shadow) * optics.foam.rgb * 0.85, foam * 0.80);
+        let a = textureSampleLevel(mat_normal_height, mat_sampler, p.xz * 0.14 + t * 0.011, i32(MAT_RIPPLE), near).a;
+        let b = textureSampleLevel(mat_normal_height, mat_sampler, p.zx * 0.33 - t * 0.015, i32(MAT_RIPPLE), near).a;
+        let patch_n = 0.5 + 0.5 * sin(p.x * 0.47 + p.z * 0.33 + a * 2.2) * cos(p.x * 0.23 - p.z * 0.59 + t * 0.35);
+        let contact = smoothstep(0.025, 0.09, depth) * (1.0 - smoothstep(0.09, run, depth));
+        let lace = smoothstep(0.54, 0.86, (a + b) * 0.5 + patch_n * 0.22 - 0.18 * depth / run);
+        let foam = contact * lace * smoothstep(0.52, 0.86, patch_n);
+        col = mix(col, water_light(shadow) * optics.foam.rgb * 0.80, foam * 0.36);
     }
     return col;
 }
@@ -1143,6 +1253,58 @@ fn glass_surface(p: vec3<f32>, side: vec3<f32>, body: vec3<f32>, shadow: f32, pi
     return vec4<f32>(mix(col, scene.fog_color.rgb * a, fog), a);
 }
 
+// Deterministic, world-space rain impacts. Neighboring cells fade to zero before
+// their boundaries, so camera motion cannot drag the pattern across the surface.
+fn water_rain_normal(xz: vec2<f32>, time: f32, rain: f32) -> vec2<f32> {
+    let grid = xz * 2.8;
+    let cell = floor(grid);
+    let seed = fract(dot(fract(cell * vec2<f32>(0.1031, 0.11369)), vec2<f32>(17.31, 43.97)));
+    let phase = fract(time * 1.8 + seed);
+    let offset = vec2<f32>(fract(seed * 13.17), fract(seed * 29.41));
+    let delta = fract(grid) - mix(vec2<f32>(0.42), vec2<f32>(0.58), offset);
+    let d = length(delta);
+    let band = (d - (0.025 + 0.27 * phase)) / 0.06;
+    let strength = smoothstep(0.0, 0.12, phase) * (1.0 - phase)
+        * (1.0 - smoothstep(0.0, 1.0, abs(band)));
+    return delta / max(d, 0.001) * sin(band * 3.14159) * strength * rain * 0.42;
+}
+
+fn water_contact_normal(p: vec3<f32>, dist: f32, local_id: u32) -> vec2<f32> {
+    let rain = scene.water_bodies.w;
+    var bend = vec2<f32>(0.0);
+    if (rain > 0.0 && dist < 30.0) {
+        bend = water_rain_normal(p.xz, scene.camera_pos.w, rain) * (1.0 - smoothstep(10.0, 30.0, dist));
+    }
+    if (dist >= 90.0) {
+        return bend;
+    }
+    for (var i = 0u; i < u32(water_interaction.counts.x); i++) {
+        let stamp = water_interaction.ripples[i];
+        let delta = p.xz - stamp.ring.xy;
+        let reach = stamp.ring.z + stamp.ring.w;
+        let d2 = dot(delta, delta);
+        if (u32(stamp.effect.y) != local_id || d2 >= reach * reach) {
+            continue;
+        }
+        let course = stamp.effect.zw;
+        if (dot(course, course) > 0.5) {
+            let across = vec2<f32>(-course.y, course.x);
+            let aft = -dot(delta, course);
+            let side = dot(delta, across);
+            let wing = (abs(side) - aft * 0.36) / stamp.ring.w;
+            let tail = smoothstep(0.0, 0.85, aft) * (1.0 - smoothstep(stamp.ring.z * 0.55, stamp.ring.z, aft));
+            let edge = 1.0 - smoothstep(0.0, 1.0, abs(wing));
+            bend += (across * sign(side) + course * 0.36) * sin(wing * 3.14159) * tail * edge * stamp.effect.x;
+            continue;
+        }
+        let d = sqrt(d2);
+        let band = (d - stamp.ring.z) / stamp.ring.w;
+        let envelope = 1.0 - smoothstep(0.0, 1.0, abs(band));
+        bend += delta / max(d, 0.001) * sin(band * 3.14159) * envelope * stamp.effect.x;
+    }
+    return clamp(bend, vec2<f32>(-0.45), vec2<f32>(0.45));
+}
+
 struct WaterSurface {
     layer: vec4<f32>, // premultiplied reflection, glints and foam
     normal: vec3<f32>,
@@ -1165,7 +1327,7 @@ fn analytic_water(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>, 
     let clear = select(scene.light_count.y, 1.0, local);
     var optics = ocean_optics();
     if (local) {
-        optics = water_bodies[local_id - 1u].optics;
+        optics = water_interaction.bodies[local_id - 1u].optics;
     }
 
     // Three layers of wind waves of different size and heading. The mips flatten them far away.
@@ -1176,11 +1338,12 @@ fn analytic_water(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>, 
     let r3 = textureSample(mat_normal_height, mat_sampler, q3 * 0.213 + t * vec2<f32>(0.050, 0.022), i32(MAT_RIPPLE));
     let s2 = (r2.xy - 0.5) * 2.0;
     let s3 = (r3.xy - 0.5) * 2.0;
-    let slope = (r1.xy - 0.5) * 0.62
+    let body_waves = select(1.0, select(1.0, water_interaction.bodies[local_id - 1u].shore.z, water_interaction.bodies[local_id - 1u].shore.w > 0.5), local);
+    let slope = ((r1.xy - 0.5) * 0.62
         + vec2<f32>(s2.x * 0.80 + s2.y * 0.60, s2.y * 0.80 - s2.x * 0.60) * 0.20
-        + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12;
+        + vec2<f32>(s3.x * 0.34 - s3.y * 0.94, s3.x * 0.94 + s3.y * 0.34) * 0.12) * body_waves;
     let wave = select(waves(p.xz).yz, vec2<f32>(0.0), local);
-    let bend = slope - swell(p.xz, t) * select(clear, 0.0, local) - wave;
+    let bend = slope - swell(p.xz, t) * select(clear, 0.0, local) - wave + water_contact_normal(p, dist, local_id);
     let n = normalize(vec3<f32>(bend.x, 1.0, bend.y)) * select(1.0, -1.0, local && v.y < 0.0);
 
     let l = scene.sun_dir.xyz;
@@ -1190,7 +1353,8 @@ fn analytic_water(p: vec3<f32>, body: vec3<f32>, shadow: f32, pixel: vec2<f32>, 
     let f = 1.0 - clamp(dot(n, v), select(min(scene.light_count.w, 0.16), 0.04, local), 1.0);
     let f2 = f * f;
     // A rough sea mirrors less than flat water at grazing angles.
-    let fres = 0.022 + 0.72 * f2 * f2 * f;
+    let refl_scale = select(1.0, optics.foam.w, optics.sss.w > 0.5);
+    let fres = clamp((0.022 + 0.72 * f2 * f2 * f) * refl_scale, 0.0, 0.96);
     let light = water_light(shadow);
 
     var a = mix(1.0, fres, clear);

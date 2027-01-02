@@ -70,7 +70,8 @@ fn eval_tactical_lights(world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     let world_pos = in.world_pos.xyz;
     let flash = max(-in.world_pos.w, 0.0);
-    let base_color = in.tint.rgb * ar.rgb * 2.0;
+    let wet = shore_wetness(in.world_pos.xyz, in.mat_id);
+    let base_color = in.tint.rgb * ar.rgb * mix(2.0, 1.08, wet);
 
     let n = normalize(in.world_normal.xyz);
     let l = scene.sun_dir.xyz;
@@ -84,7 +85,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, mp: vec4<f32>) -> vec4<f32> {
     let direct = scene.sun_color.rgb * (n_dot_l * shadow);
 
     // Gloss from the texture roughness: matte cloth/soil stay flat, metal and wet chitin glint.
-    let gloss = (1.0 - ar.a) * (1.0 - ar.a);
+    let gloss = mix((1.0 - ar.a) * (1.0 - ar.a), 0.45, wet);
     let spec_col = mix(vec3<f32>(mp.w * 6.0), base_color * 3.0 + vec3<f32>(0.10), mp.z);
 
     let ambient_strength = scene.sun_dir.w;

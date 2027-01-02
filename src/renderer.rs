@@ -3,7 +3,7 @@ use std::sync::Arc;
 #[path = "scene_dump.rs"]
 mod scene_dump;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::StagingBelt;
 
 use crate::shaders::{self, shader_file};
@@ -233,6 +233,9 @@ enum Stage {
 }
 
 /// Writes per-frame data through the staging belt, which reuses its mapped chunks.
+const MAX_WATER_RIPPLES: usize = 16;
+const WATER_BODY_BYTES: usize = std::mem::size_of::<WaterBodyUniform>() * MAX_WATER_BODIES;
+
 struct Uploader<'a> {
     belt: &'a mut StagingBelt,
     device: &'a wgpu::Device,
@@ -242,11 +245,15 @@ struct Uploader<'a> {
 impl Uploader<'_> {
     /// Fills the start of `target` with `parts` back to back, `len` items in total.
     fn write<'p, T: bytemuck::Pod>(&mut self, target: &wgpu::Buffer, len: usize, parts: impl IntoIterator<Item = &'p [T]>) {
+        self.write_at(target, 0, len, parts);
+    }
+
+    fn write_at<'p, T: bytemuck::Pod>(&mut self, target: &wgpu::Buffer, offset: u64, len: usize, parts: impl IntoIterator<Item = &'p [T]>) {
         let Some(size) = wgpu::BufferSize::new((len * std::mem::size_of::<T>()) as u64) else {
             return;
         };
         crate::uploads::record(crate::uploads::Kind::Staging, size.get());
-        let mut view = self.belt.write_buffer(self.encoder, target, 0, size, self.device);
+        let mut view = self.belt.write_buffer(self.encoder, target, offset, size, self.device);
         let mut at = 0;
         for part in parts {
             let bytes: &[u8] = bytemuck::cast_slice(part);
@@ -527,6 +534,7 @@ pub struct Renderer {
     water_refraction: Option<WaterRefraction>,
     can_refract_water: bool,
     water_bodies: Vec<WaterBodyUniform>,
+    water_ripples: Vec<[[f32; 4]; 2]>,
     /// Analytical soft shadow capsules queued this frame (`[x, y, z, radius]`).
     capsules: [[f32; 4]; MAX_CAPSULES],
     capsule_dist2: [f32; MAX_CAPSULES],
@@ -816,7 +824,7 @@ impl Renderer {
 
         let water_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water_bodies"),
-            size: (std::mem::size_of::<WaterBodyUniform>() * MAX_WATER_BODIES) as u64,
+            size: (WATER_BODY_BYTES + 16 + 32 * MAX_WATER_RIPPLES) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1197,6 +1205,7 @@ impl Renderer {
             water_refraction: None,
             can_refract_water: info.backend != wgpu::Backend::Gl,
             water_bodies: Vec::with_capacity(MAX_WATER_BODIES),
+            water_ripples: Vec::with_capacity(MAX_WATER_RIPPLES),
             capsules: [[0.0; 4]; MAX_CAPSULES],
             capsule_dist2: [0.0; MAX_CAPSULES],
             capsule_len: 0,
@@ -1572,6 +1581,7 @@ impl Renderer {
             water_bodies: [0.0, f32::MIN, 0.0, 0.0],
         };
         self.water_bodies.clear();
+        self.water_ripples.clear();
         self.far_key = None;
         if self.advanced {
             self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail, (cot / 2.0).max(1.0));
@@ -1858,15 +1868,26 @@ impl Renderer {
             }
             self.fancy_groups = None;
         }
-        let mut changed = self.post.prepare(&mut self.targets, &self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
-        if self.sharp_sampler.0 != q.anisotropy {
-            self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
-            changed = true;
-        }
         let far = q.far_shadows && self.static_shadow.is_some();
-        if far != self.far_shadow.is_some() {
+        let far_changed = far != self.far_shadow.is_some();
+        if far_changed {
             self.far_shadow = far.then(|| create_far_shadow(&self.device, &self.shadow_bgl));
             self.far_shadow_key = None;
+        }
+        let mut changed = self.post.prepare(
+            &mut self.targets,
+            &self.device,
+            dir,
+            self.color_format,
+            &q,
+            self.size,
+            &self.shadow_view,
+            self.far_shadow.as_ref().map(|f| &f.view),
+            resized || far_changed,
+            factor,
+        ) || far_changed;
+        if self.sharp_sampler.0 != q.anisotropy {
+            self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
             changed = true;
         }
         let [_, half_depth_view, hist0, hist1, _] = self.post.scene_inputs();
@@ -1945,10 +1966,19 @@ impl Renderer {
                 }
             }
         }
+        let far_mat = if self.far_shadow.is_some() {
+            self.far_center = snap_shadow_center(target, FAR_SHADOW);
+            let m = compute_snapped_light_view_proj(self.far_center, sun.sun_dir, FAR_SHADOW, FAR_SHADOW_SIZE);
+            self.far_key = Some((m, look.scene));
+            Some(m)
+        } else {
+            None
+        };
         let view = post::View {
             eye,
             view_proj,
             light_view_proj,
+            far_light_view_proj: far_mat,
             sun_dir: sun.sun_dir,
             sun_color: sun.sun_color,
             flash_pos: self.uniform.flash_pos,
@@ -2002,11 +2032,8 @@ impl Renderer {
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
         u.prev_view_proj = prev.to_cols_array_2d();
-        if self.far_shadow.is_some() {
-            self.far_center = snap_shadow_center(target, FAR_SHADOW);
-            let m = compute_snapped_light_view_proj(self.far_center, sun.sun_dir, FAR_SHADOW, FAR_SHADOW_SIZE);
+        if let Some(m) = far_mat {
             u.far_light_view_proj = m.to_cols_array_2d();
-            self.far_key = Some((m, look.scene));
         }
         let on = |yes: bool| yes as u32 as f32;
         let (w, h) = self.post.drawn;
@@ -2376,9 +2403,55 @@ impl Renderer {
         }
     }
 
+    /// Rain intensity for water surface normals in the current frame.
+    pub fn set_water_rain(&mut self, intensity: f32) {
+        self.uniform.water_bodies[3] = intensity.clamp(0.0, 1.0);
+    }
+
+    /// Submit an expanding surface ring after submitting the water bodies for this frame.
+    pub fn push_water_ripple(&mut self, center: Vec3, radius: f32, width: f32, strength: f32) {
+        self.push_water_contact(center, radius, width, strength, Vec2::ZERO);
+    }
+
+    /// Submit a pair of spreading wake arms behind a hull's direction of travel.
+    pub fn push_water_wake(&mut self, center: Vec3, length: f32, width: f32, strength: f32, course: Vec2) {
+        if let Some(course) = course.try_normalize() {
+            self.push_water_contact(center, length, width, strength, course);
+        }
+    }
+
+    fn push_water_contact(&mut self, center: Vec3, radius: f32, width: f32, strength: f32, course: Vec2) {
+        if self.water_ripples.len() == MAX_WATER_RIPPLES || !center.is_finite()
+            || !radius.is_finite() || !width.is_finite() || !strength.is_finite()
+            || radius <= 0.0 || width <= 0.0 || strength <= 0.0
+        {
+            return;
+        }
+        let body_id = self.water_bodies.iter().position(|body| {
+            let [x, level, z, radius] = body.bounds;
+            (center.y - level).abs() < 0.001
+                && (center.x - x).powi(2) + (center.z - z).powi(2) <= radius * radius
+        });
+        if body_id.is_none() && center.y.abs() >= 0.001 {
+            return;
+        }
+        let index = body_id.map_or(0, |i| i + 1);
+        self.water_ripples.push([[center.x, center.z, radius, width], [strength.min(0.35), index as f32, course.x, course.y]]);
+    }
+
     /// Submits a bounded water surface. The mesh must be marked as water.
     /// The transform places its flat surface at the body's level.
-    pub fn submit_water_body(&mut self, mesh: impl Into<MeshIndex>, mut instance: InstanceRaw, body: WaterBody) {
+    pub fn submit_water_body(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, body: WaterBody) {
+        self.submit_water_body_with_shore(mesh, instance, body, (body.center.y, 0.0));
+    }
+
+    /// Submit water with a retained shoreline level and wetness from ShoreWetness.
+    pub fn submit_water_body_with_shore(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, body: WaterBody, shore: (f32, f32)) {
+        self.submit_water_body_styled(mesh, instance, body, shore, 1.0);
+    }
+
+    /// Submit water with a retained shoreline level, wetness and per-body ripple/wave scale.
+    pub fn submit_water_body_styled(&mut self, mesh: impl Into<MeshIndex>, mut instance: InstanceRaw, body: WaterBody, shore: (f32, f32), wave_scale: f32) {
         let mesh = mesh.into();
         if self.water_bodies.len() == MAX_WATER_BODIES
             || !self.arena.meshes[mesh.0].traits.water
@@ -2386,11 +2459,19 @@ impl Renderer {
         {
             return;
         }
-        self.water_bodies.push(body.into());
+        let mut uniform = WaterBodyUniform::from(body);
+        let ws = if wave_scale.is_finite() { wave_scale.clamp(0.0, 2.5) } else { 1.0 };
+        let (peak, wet) = if shore.0.is_finite() && shore.1.is_finite() && shore.1 > 0.0 {
+            (shore.0.max(body.center.y), shore.1.min(1.0))
+        } else {
+            (body.center.y, 0.0)
+        };
+        uniform.shore = [peak, wet, ws, 1.0];
+        self.water_bodies.push(uniform);
         instance.set_water_index(self.water_bodies.len());
         self.submit_visible(mesh, instance, body.center, body.radius, false);
         self.uniform.water_bodies[0] = self.water_bodies.len() as f32;
-        self.uniform.water_bodies[1] = self.uniform.water_bodies[1].max(body.center.y);
+        self.uniform.water_bodies[1] = self.uniform.water_bodies[1].max(peak + 0.42);
     }
 
     /// Submits a moving instance together with its previous-frame transform so TAA and motion blur
@@ -2931,6 +3012,9 @@ impl Renderer {
         if !self.water_bodies.is_empty() {
             uploader.write(&self.water_buffer, self.water_bodies.len(), [self.water_bodies.as_slice()]);
         }
+        let count = [self.water_ripples.len() as f32, 0.0, 0.0, 0.0];
+        let rings: &[[f32; 4]] = bytemuck::cast_slice(&self.water_ripples);
+        uploader.write_at(&self.water_buffer, WATER_BODY_BYTES as u64, 1 + rings.len(), [std::slice::from_ref(&count), rings]);
         if self.advanced {
             uploader.write(&self.local_lights.buffer, 1, [std::slice::from_ref(&self.local_lights_uniform)]);
         }
@@ -3709,6 +3793,8 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
     let [snow, ice] = [crate::types::MAT_SNOW, crate::types::MAT_ICE].map(|m| used[m as usize]);
     used[crate::textures::SNOW_LAYER as usize] = snow || ice;
     used[crate::textures::ICE_LAYER as usize] = ice;
+    used[crate::textures::SAND_LAYER as usize] = used[crate::types::MAT_SAND as usize];
+    used[crate::textures::ASPHALT_LAYER as usize] = used[crate::types::MAT_ASPHALT as usize];
     used[crate::types::MAT_PLAIN as usize] |= snow || ice;
     (0..256).filter(move |&m| used[m])
 }

@@ -5,10 +5,11 @@ struct Post {
     view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>, // Neither of these two has jitter
     light_view_proj: mat4x4<f32>,
+    far_light_view_proj: mat4x4<f32>,
     eye: vec4<f32>,      // w = time
     sun: vec4<f32>,      // w = radius of the occlusion in meters
     sun_color: vec4<f32>, // w = 1 when per-object velocity buffer is active
-    ray: vec4<f32>,      // From the eye to the top left corner, one meter along the view
+    ray: vec4<f32>,      // From the eye to the top left corner, one meter along the view; w = 1 when far_shadow_map is active
     ray_x: vec4<f32>,
     ray_y: vec4<f32>,
     size: vec4<f32>,     // Pixels drawn, pixels of the screen
@@ -35,6 +36,7 @@ struct Post {
 @group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(0) @binding(7) var tex_c: texture_2d<f32>;
 @group(0) @binding(8) var tex_vel: texture_2d<f32>;
+@group(0) @binding(9) var far_shadow_map: texture_depth_2d;
 
 const PI: f32 = 3.14159265359;
 
@@ -344,13 +346,22 @@ fn fs_shafts(in: FsIn) -> @location(0) vec4<f32> {
     let dir = ray / len;
     let stride = far / f32(steps);
     let offset = noise(in.pos.xy, post.depth.w);
+    let has_far = post.ray.w > 0.5;
     var sum = 0.0;
     for (var i = 0; i < steps; i = i + 1) {
         let p = post.eye.xyz + ray * ((f32(i) + offset) * stride);
         let c = (post.light_view_proj * vec4<f32>(p, 1.0)).xyz;
         var lit = 1.0;
-        if (max(abs(c.x), abs(c.y)) < 1.0 && c.z > 0.0 && c.z < 1.0) {
+        let near_edge = max(abs(c.x), abs(c.y));
+        if (near_edge < 1.0 && c.z > 0.0 && c.z < 1.0) {
             lit = textureSampleCompareLevel(shadow_map, shadow_sampler, vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5), c.z - 0.001);
+        } else if (has_far) {
+            let fc = (post.far_light_view_proj * vec4<f32>(p, 1.0)).xyz;
+            let far_edge = max(abs(fc.x), abs(fc.y));
+            if (far_edge < 1.0 && fc.z > 0.0 && fc.z < 1.0) {
+                let far_lit = textureSampleCompareLevel(far_shadow_map, shadow_sampler, vec2<f32>(fc.x * 0.5 + 0.5, 0.5 - fc.y * 0.5), fc.z - 0.0012);
+                lit = mix(far_lit, 1.0, smoothstep(0.86, 1.0, far_edge));
+            }
         }
         sum += lit * exp(-max(p.y, 0.0) * 0.042);
     }
@@ -656,30 +667,44 @@ fn neutral(c: vec3<f32>) -> vec3<f32> {
     return clamp(mix(x * (new_peak / peak), vec3<f32>(new_peak), g), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// Zero-cost artistic color grading presets (post-tonemap linear space).
+// 3-way ASC-CDL-style lift / gamma / gain in post-tonemap linear space.
+fn lift_gamma_gain(c: vec3<f32>, lift: vec3<f32>, gamma: vec3<f32>, gain: vec3<f32>) -> vec3<f32> {
+    let lifted = clamp(c * gain + lift * (vec3<f32>(1.0) - c), vec3<f32>(0.0), vec3<f32>(1.0));
+    return pow(max(lifted, vec3<f32>(1e-5)), vec3<f32>(1.0) / max(gamma, vec3<f32>(0.25)));
+}
+
+// Zero-cost artistic color grading presets (post-tonemap linear space) with 3-way lift/gamma/gain.
 fn apply_grade(c: vec3<f32>, mode: f32) -> vec3<f32> {
     if (mode < 0.5) {
         return c;
     }
     let y = luma(c);
     if (mode < 1.5) {
-        // Tactical: cool shadow tint + crisp daylight highlights.
-        let cool = mix(vec3<f32>(0.93, 0.98, 1.06), vec3<f32>(1.03, 1.01, 0.98), smoothstep(0.12, 0.72, y));
-        return clamp(c * cool, vec3<f32>(0.0), vec3<f32>(1.0));
+        // Tactical: cool shadow lift, crisp neutral midtones, clean daylight gain.
+        return lift_gamma_gain(c, vec3<f32>(-0.004, 0.000, 0.008), vec3<f32>(0.99, 1.00, 1.02), vec3<f32>(1.03, 1.01, 0.98));
     }
     if (mode < 2.5) {
-        // Filmic: subtle warm highlights, gentle teal-shadow cinema split.
-        let split = mix(vec3<f32>(0.95, 0.99, 1.04), vec3<f32>(1.05, 1.01, 0.95), smoothstep(0.15, 0.75, y));
-        return clamp(c * split, vec3<f32>(0.0), vec3<f32>(1.0));
+        // Filmic: subtle teal shadow lift, balanced midtones, warm highlight gain.
+        return lift_gamma_gain(c, vec3<f32>(-0.003, 0.002, 0.007), vec3<f32>(1.00, 1.00, 0.99), vec3<f32>(1.05, 1.01, 0.95));
     }
     if (mode < 3.5) {
-        // Vibrant: punchy saturation and richer greens/blues.
+        // Vibrant: punchy saturation with rich midtone gamma and crisp highlights.
         let boosted = mix(vec3<f32>(y), c, 1.18);
-        return clamp(boosted * vec3<f32>(1.02, 1.03, 1.04), vec3<f32>(0.0), vec3<f32>(1.0));
+        return lift_gamma_gain(boosted, vec3<f32>(0.0, 0.002, 0.004), vec3<f32>(1.02, 1.03, 1.04), vec3<f32>(1.02, 1.03, 1.04));
     }
-    // Gritty: wartime high-contrast slight desaturation.
+    // Gritty: wartime high-contrast slight desaturation with crushed warm-slate shadows.
     let muted = mix(vec3<f32>(y), c, 0.78);
-    return clamp(muted * vec3<f32>(1.02, 1.00, 0.94), vec3<f32>(0.0), vec3<f32>(1.0));
+    return lift_gamma_gain(muted, vec3<f32>(-0.006, -0.006, -0.004), vec3<f32>(0.97, 0.96, 0.94), vec3<f32>(1.04, 1.01, 0.95));
+}
+
+fn tonemap_curve(x: vec3<f32>) -> vec3<f32> {
+    if (post.q2.x == 0.0) {
+        return aces(x);
+    }
+    if (post.q2.x == 1.0) {
+        return agx(x);
+    }
+    return neutral(x);
 }
 
 // Fast single-pass FXAA 3.11-style edge anti-aliasing when TAA is off.
@@ -760,19 +785,6 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
             hdr = hdr / 8.0;
         }
     }
-    if (post.q1.x > 0.0 && blur_mix < 0.99) {
-        let t = 1.0 / vec2<f32>(textureDimensions(tex_a));
-        let a = tap(min(uv + vec2<f32>(t.x, 0.0), most));
-        let b = tap(max(uv - vec2<f32>(t.x, 0.0), vec2<f32>(0.0)));
-        let c = tap(min(uv + vec2<f32>(0.0, t.y), most));
-        let d = tap(max(uv - vec2<f32>(0.0, t.y), vec2<f32>(0.0)));
-        let low = min(hdr, min(min(a, b), min(c, d)));
-        let high = max(hdr, max(max(a, b), max(c, d)));
-        // Less where the contrast is already high, so nothing gets a halo (as AMD's CAS).
-        let amount = post.q1.x * (1.0 - blur_mix) * sqrt(clamp(luma(low) / max(luma(high), 1e-4), 0.0, 1.0));
-        hdr = clamp(hdr + (hdr - (a + b + c + d) * 0.25) * amount * 1.6, low * 0.85, high * 1.15);
-    }
-
     let bloom_raw = textureSampleLevel(tex_b, smp, in.uv, 0.0).rgb;
     // Energy-conserving bloom blend + optional reddish film emulsion halation on extreme highlights.
     let bloom_energy = clamp(post.q1.y * 0.42, 0.0, 0.45);
@@ -784,23 +796,33 @@ fn fs_composite(in: FsIn) -> @location(0) vec4<f32> {
     if (post.q3.y > 0.0) {
         hdr += textureSampleLevel(tex_c, smp, min(in.uv * post.size.xy * 0.25, post.size.xy * 0.25 - 0.5) / vec2<f32>(textureDimensions(tex_c)), 0.0).rgb;
     }
-    // Gentle scene auto-exposure derived from wide bloom average (lifts dark interiors, tames glare).
+    // Gentle scene auto-exposure derived from 4-quadrant wide bloom average (stable, no single-texel pumping).
     var exp_scale = post.q2.y;
     if (post.q4.w > 0.0) {
-        let scene_luma = max(luma(textureSampleLevel(tex_b, smp, vec2<f32>(0.5, 0.5), 0.0).rgb), 0.04);
+        let b0 = textureSampleLevel(tex_b, smp, vec2<f32>(0.25, 0.25), 0.0).rgb;
+        let b1 = textureSampleLevel(tex_b, smp, vec2<f32>(0.75, 0.25), 0.0).rgb;
+        let b2 = textureSampleLevel(tex_b, smp, vec2<f32>(0.25, 0.75), 0.0).rgb;
+        let b3 = textureSampleLevel(tex_b, smp, vec2<f32>(0.75, 0.75), 0.0).rgb;
+        let scene_luma = max(luma((b0 + b1 + b2 + b3) * 0.25), 0.04);
         let auto_gain = clamp(pow(0.28 / scene_luma, 0.18), 0.82, 1.24);
         exp_scale = exp_scale * auto_gain;
     }
     let centered = (in.uv - 0.5) * vec2<f32>(1.15, 1.0);
-    hdr = hdr * (exp_scale * (1.0 - smoothstep(0.55, 1.15, length(centered)) * 0.22 * post.q1.z));
+    let vig_scale = exp_scale * (1.0 - smoothstep(0.55, 1.15, length(centered)) * 0.22 * post.q1.z);
+    hdr = hdr * vig_scale;
 
-    var c: vec3<f32>;
-    if (post.q2.x == 0.0) {
-        c = aces(hdr);
-    } else if (post.q2.x == 1.0) {
-        c = agx(hdr);
-    } else {
-        c = neutral(hdr);
+    var c = tonemap_curve(hdr);
+    // Contrast-adaptive sharpening (CAS) after tonemapping in perceptual space to avoid HDR highlight ringing.
+    if (post.q1.x > 0.0 && blur_mix < 0.99) {
+        let t = 1.0 / vec2<f32>(textureDimensions(tex_a));
+        let a = tonemap_curve(tap(min(uv + vec2<f32>(t.x, 0.0), most)) * vig_scale);
+        let b = tonemap_curve(tap(max(uv - vec2<f32>(t.x, 0.0), vec2<f32>(0.0))) * vig_scale);
+        let d0 = tonemap_curve(tap(min(uv + vec2<f32>(0.0, t.y), most)) * vig_scale);
+        let d1 = tonemap_curve(tap(max(uv - vec2<f32>(0.0, t.y), vec2<f32>(0.0))) * vig_scale);
+        let low = min(c, min(min(a, b), min(d0, d1)));
+        let high = max(c, max(max(a, b), max(d0, d1)));
+        let amount = post.q1.x * (1.0 - blur_mix) * sqrt(clamp(luma(low) / max(luma(high), 1e-4), 0.0, 1.0));
+        c = clamp(c + (c - (a + b + d0 + d1) * 0.25) * amount * 1.4, low * 0.90, high * 1.10);
     }
     c = apply_grade(c, post.q4.z);
     c = mix(vec3<f32>(luma(c)), c, post.q2.w);

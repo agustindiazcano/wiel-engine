@@ -5,13 +5,16 @@ use crate::bc7;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT + 3;
+pub const LAYER_COUNT: usize = MAT_COUNT + 5;
 /// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
 /// Keep in sync with `fs_photoreal.wgsl`.
 pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
 /// `MAT_SNOW` and `MAT_ICE` with `Quality::snow_ice`. Their ids are not those of their layers.
 pub const SNOW_LAYER: u8 = CUTICLE_LAYER + 1;
 pub const ICE_LAYER: u8 = SNOW_LAYER + 1;
+/// `MAT_SAND` and `MAT_ASPHALT` procedural POM layers (respected alongside partial `hd_pack.wtx` overrides).
+pub const SAND_LAYER: u8 = ICE_LAYER + 1;
+pub const ASPHALT_LAYER: u8 = SAND_LAYER + 1;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 /// Layers are independent, so they are synthesized in parallel (one thread per core).
@@ -33,9 +36,9 @@ pub struct ProceduralTextures {
     normal_height: wgpu::Texture,
     /// Side of a layer: `TEX_SIZE`, or more with a larger [`TexturePack`].
     size: usize,
-    /// Format of each array, albedo and normals: BC7 or RGBA8.
-    compressed: [bool; 2],
-    /// Whether BC7 can be used at all.
+    /// Format of each array, albedo and normals: RGBA8, BC7, or native BC5.
+    formats: [ArrayFormat; 2],
+    /// Whether BC compression (BC7/BC5) can be used at all.
     can_compress: bool,
     /// Layers that a scene uses, and which of them are already in each array.
     wanted: [bool; LAYER_COUNT],
@@ -52,6 +55,36 @@ const WTX_FLAG_BC7: u32 = 2;
 const WTX_FLAG_BC7_BC5: u32 = 4;
 /// Largest side of a layer: what every GPU accepts.
 const MAX_TEX_SIZE: usize = 2048;
+
+/// GPU storage format of one material texture array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayFormat {
+    Rgba8,
+    Bc7,
+    Bc5,
+}
+
+impl ArrayFormat {
+    fn is_compressed(self) -> bool {
+        !matches!(self, Self::Rgba8)
+    }
+
+    fn wgpu_format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+            Self::Bc7 => wgpu::TextureFormat::Bc7RgbaUnorm,
+            Self::Bc5 => wgpu::TextureFormat::Bc5RgUnorm,
+        }
+    }
+
+    fn ext(self) -> &'static str {
+        match self {
+            Self::Rgba8 => "rgba",
+            Self::Bc7 => "bc7",
+            Self::Bc5 => "bc5",
+        }
+    }
+}
 
 /// How the pixels of a pack are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,12 +208,12 @@ impl<'a> TexturePack<'a> {
     /// Every mip of the slices of `layer`, ready for the GPU.
     fn mips(&self, layer: usize, want: Want) -> Option<[Mips; 2]> {
         let &(_, ar, nh) = self.layers.iter().rev().find(|l| l.0 == layer)?;
-        let slice = |at: usize, want: Option<bool>, is_bc5_normal: bool| {
-            let Some(compressed) = want else { return Mips::new() };
+        let slice = |at: usize, want: Option<ArrayFormat>, is_bc5_normal: bool| {
+            let Some(fmt) = want else { return Mips::new() };
             let src = &self.data[at..at + self.slice_bytes];
             match self.stored {
-                Stored::Rgba8 => finish(mip_chain(src.to_vec(), self.size), self.size, compressed),
-                Stored::Bc3 => finish(mip_chain(decode_bc3(src, self.size, self.size), self.size), self.size, compressed),
+                Stored::Rgba8 => finish(mip_chain(src.to_vec(), self.size), self.size, fmt),
+                Stored::Bc3 => finish(mip_chain(decode_bc3(src, self.size, self.size), self.size), self.size, fmt),
                 Stored::Bc7 | Stored::Bc7Bc5 => {
                     let mut rest = src;
                     mip_sizes(self.size)
@@ -188,12 +221,18 @@ impl<'a> TexturePack<'a> {
                             let (mip, after) = rest.split_at(bc7::image_bytes(size));
                             rest = after;
                             if is_bc5_normal {
-                                let rgba = decode_bc5(mip, size, size);
-                                if compressed { bc7::encode(&rgba, size) } else { rgba }
-                            } else if compressed {
-                                mip.to_vec()
+                                match fmt {
+                                    // Native BC5 upload: pass raw RGTC2 blocks straight to the GPU without re-encoding.
+                                    ArrayFormat::Bc5 => mip.to_vec(),
+                                    ArrayFormat::Rgba8 => decode_bc5(mip, size, size),
+                                    ArrayFormat::Bc7 => bc7::encode(&decode_bc5(mip, size, size), size),
+                                }
                             } else {
-                                bc7::decode(mip, size)
+                                match fmt {
+                                    ArrayFormat::Bc7 => mip.to_vec(),
+                                    ArrayFormat::Rgba8 => bc7::decode(mip, size),
+                                    ArrayFormat::Bc5 => encode_bc5(&bc7::decode(mip, size), size),
+                                }
                             }
                         })
                         .collect()
@@ -205,8 +244,8 @@ impl<'a> TexturePack<'a> {
     }
 }
 
-/// For albedo and normals: `None` if that slice is not needed, or whether to compress it.
-type Want = [Option<bool>; 2];
+/// For albedo and normals: `None` if that slice is not needed, or the target GPU format.
+type Want = [Option<ArrayFormat>; 2];
 
 /// The bytes of each mip, from the largest.
 type Mips = Vec<Vec<u8>>;
@@ -262,6 +301,52 @@ fn decode_bc5(src: &[u8], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
+/// Encodes the RG channels of an RGBA8 image into native BC5 (RGTC2) 4x4 blocks (16 bytes/block).
+fn encode_bc5(rgba: &[u8], size: usize) -> Vec<u8> {
+    let bw = size.div_ceil(4);
+    let bh = size.div_ceil(4);
+    let mut out = vec![0u8; bw * bh * 16];
+    let encode_chan = |vals: [u8; 16], dst: &mut [u8]| {
+        let lo = vals.iter().copied().min().unwrap_or(0);
+        let hi = vals.iter().copied().max().unwrap_or(0);
+        dst[0] = hi;
+        dst[1] = lo;
+        let span = (hi - lo) as u32;
+        let mut bits = 0u64;
+        if span > 0 {
+            for (i, &v) in vals.iter().enumerate() {
+                let step = (((hi - v) as u32 * 7 + span / 2) / span).min(7);
+                let idx: u64 = match step {
+                    0 => 0,
+                    7 => 1,
+                    k => k as u64 + 1,
+                };
+                bits |= idx << (i * 3);
+            }
+        }
+        let b = bits.to_le_bytes();
+        dst[2..8].copy_from_slice(&b[0..6]);
+    };
+    for by in 0..bh {
+        for bx in 0..bw {
+            let (mut r, mut g) = ([128u8; 16], [128u8; 16]);
+            for py in 0..4 {
+                let y = (by * 4 + py).min(size - 1);
+                for px in 0..4 {
+                    let x = (bx * 4 + px).min(size - 1);
+                    let src = (y * size + x) * 4;
+                    r[py * 4 + px] = rgba[src];
+                    g[py * 4 + px] = rgba[src + 1];
+                }
+            }
+            let off = (by * bw + bx) * 16;
+            encode_chan(r, &mut out[off..off + 8]);
+            encode_chan(g, &mut out[off + 8..off + 16]);
+        }
+    }
+    out
+}
+
 /// Level 0 of an RGBA8 image and its box-filtered mips. Without them, minified samples alias into noise.
 fn mip_chain(level0: Vec<u8>, size: usize) -> Mips {
     let mut chain = vec![level0];
@@ -303,12 +388,13 @@ fn enlarge(data: &[u8], size: usize) -> Vec<u8> {
     out
 }
 
-/// Compresses the mips if the texture is compressed. `size` is the side of the first one.
-fn finish(chain: Mips, size: usize, compressed: bool) -> Mips {
-    if !compressed {
-        return chain;
+/// Compresses the mips into the target GPU format. `size` is the side of the first one.
+fn finish(chain: Mips, size: usize, fmt: ArrayFormat) -> Mips {
+    match fmt {
+        ArrayFormat::Rgba8 => chain,
+        ArrayFormat::Bc7 => chain.into_iter().zip(mip_sizes(size)).map(|(mip, size)| bc7::encode(&mip, size)).collect(),
+        ArrayFormat::Bc5 => chain.into_iter().zip(mip_sizes(size)).map(|(mip, size)| encode_bc5(&mip, size)).collect(),
     }
-    chain.into_iter().zip(mip_sizes(size)).map(|(mip, size)| bc7::encode(&mip, size)).collect()
 }
 
 /// Every mip of the slices of a layer made by code, for a texture of `size`.
@@ -316,15 +402,15 @@ fn procedural_mips(layer: usize, size: usize, want: Want) -> [Mips; 2] {
     let bytes = TEX_SIZE * TEX_SIZE * 4;
     let (mut ar, mut nh) = (vec![0u8; bytes], vec![0u8; bytes]);
     build_layer(layer as u8, &mut ar, &mut nh);
-    let slice = |level0, want: Option<bool>| {
-        let Some(compressed) = want else { return Mips::new() };
+    let slice = |level0, want: Option<ArrayFormat>| {
+        let Some(fmt) = want else { return Mips::new() };
         let mut chain = mip_chain(level0, TEX_SIZE);
         let mut side = TEX_SIZE;
         while side < size {
             chain.insert(0, enlarge(&chain[0], side));
             side *= 2;
         }
-        finish(chain, size, compressed)
+        finish(chain, size, fmt)
     };
     [slice(ar, want[0]), slice(nh, want[1])]
 }
@@ -359,7 +445,7 @@ fn slice_bytes(size: usize, compressed: bool) -> usize {
 struct BakeId {
     /// 0 for the albedo and 1 for the normals.
     array: usize,
-    compressed: bool,
+    format: ArrayFormat,
     packed: bool,
     key: u64,
 }
@@ -367,7 +453,7 @@ struct BakeId {
 impl BakeId {
     fn path(self, folder: &Path) -> PathBuf {
         let of = if self.packed { "pack" } else { "material" };
-        folder.join(format!("{of}_{}.{}", ["albedo", "normal"][self.array], if self.compressed { "bc7" } else { "rgba" }))
+        folder.join(format!("{of}_{}.{}", ["albedo", "normal"][self.array], self.format.ext()))
     }
 }
 
@@ -380,8 +466,9 @@ struct Baked {
 impl Baked {
     fn read(folder: &Path, id: BakeId) -> Option<Self> {
         let data = std::fs::read(id.path(folder)).ok()?;
-        let whole = data.len() == 8 + slice_bytes(TEX_SIZE, id.compressed) * LAYER_COUNT;
-        (whole && data[..8] == id.key.to_le_bytes()).then_some(Self { data, compressed: id.compressed })
+        let compressed = id.format.is_compressed();
+        let whole = data.len() == 8 + slice_bytes(TEX_SIZE, compressed) * LAYER_COUNT;
+        (whole && data[..8] == id.key.to_le_bytes()).then_some(Self { data, compressed })
     }
 
     fn write(folder: &Path, id: BakeId, layers: &[Mips]) -> std::io::Result<()> {
@@ -554,6 +641,8 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         MAT_RIPPLE => (ripple, 3.2),
         SNOW_LAYER => (snow, 5.0),
         ICE_LAYER => (ice, 1.2),
+        SAND_LAYER => (sand, 3.8),
+        ASPHALT_LAYER => (asphalt, 3.6),
         _ => (chitin, 3.0),
     }
 }
@@ -661,8 +750,8 @@ impl ProceduralTextures {
     /// The exact normals are kept there too, so that changing the mode does not stop the game.
     pub fn new(device: &wgpu::Device, lazy: bool, compress: bool, cache: Option<PathBuf>) -> Self {
         let can_compress = compress && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        let compressed = [can_compress; 2];
-        let [(albedo_roughness, albedo_roughness_view), (normal_height, normal_height_view)] = [0, 1].map(|k| array(device, k, TEX_SIZE, compressed[k]));
+        let formats = [if can_compress { ArrayFormat::Bc7 } else { ArrayFormat::Rgba8 }; 2];
+        let [(albedo_roughness, albedo_roughness_view), (normal_height, normal_height_view)] = [0, 1].map(|k| array(device, k, TEX_SIZE, formats[k]));
         Self {
             albedo_roughness_view,
             normal_height_view,
@@ -670,7 +759,7 @@ impl ProceduralTextures {
             albedo_roughness,
             normal_height,
             size: TEX_SIZE,
-            compressed,
+            formats,
             can_compress,
             wanted: [!lazy; LAYER_COUNT],
             made: [[false; LAYER_COUNT]; 2],
@@ -708,12 +797,20 @@ impl ProceduralTextures {
     /// `true` if a view is new, because the size or the format of an array changed.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, exact_normals: bool) -> bool {
         let size = self.pack.as_ref().map_or(TEX_SIZE, |p| p.size);
-        let compressed = [self.can_compress, self.can_compress && !exact_normals];
+        let albedo_fmt = if self.can_compress { ArrayFormat::Bc7 } else { ArrayFormat::Rgba8 };
+        let normal_fmt = if !self.can_compress || exact_normals {
+            ArrayFormat::Rgba8
+        } else if self.pack.as_ref().is_some_and(|p| p.stored == Stored::Bc7Bc5) {
+            ArrayFormat::Bc5
+        } else {
+            ArrayFormat::Bc7
+        };
+        let formats = [albedo_fmt, normal_fmt];
         let resized = size != self.size;
-        let stale = [0, 1].map(|k| resized || compressed[k] != self.compressed[k]);
-        (self.size, self.compressed) = (size, compressed);
+        let stale = [0, 1].map(|k| resized || formats[k] != self.formats[k]);
+        (self.size, self.formats) = (size, formats);
         for k in (0..2).filter(|&k| stale[k]) {
-            let (texture, view) = array(device, k, size, compressed[k]);
+            let (texture, view) = array(device, k, size, formats[k]);
             if k == 0 {
                 (self.albedo_roughness, self.albedo_roughness_view) = (texture, view);
             } else {
@@ -723,7 +820,7 @@ impl ProceduralTextures {
         }
         let missing: Vec<(usize, Want)> = (0..LAYER_COUNT)
             .filter(|&l| self.wanted[l])
-            .map(|l| (l, [0, 1].map(|k| (!self.made[k][l]).then_some(compressed[k]))))
+            .map(|l| (l, [0, 1].map(|k| (!self.made[k][l]).then_some(formats[k]))))
             .filter(|(_, want)| want.iter().any(Option::is_some))
             .collect();
         if !missing.is_empty() {
@@ -738,10 +835,14 @@ impl ProceduralTextures {
 
     fn fill(&self, queue: &wgpu::Queue, missing: &[(usize, Want)]) {
         let (size, pack) = (self.size, self.pack.as_ref());
-        // A pack that is already in BC7 has nothing to keep.
-        let cache = self.cache.as_deref().filter(|_| self.can_compress && size == TEX_SIZE && pack.is_none_or(|p| p.stored != Stored::Bc7));
+        // A pack that is already in BC7 or BC7+BC5 has nothing to keep in the disk cache.
+        let cache = self.cache.as_deref().filter(|_| {
+            self.can_compress
+                && size == TEX_SIZE
+                && pack.is_none_or(|p| !matches!(p.stored, Stored::Bc7 | Stored::Bc7Bc5))
+        });
         let key = pack.filter(|_| cache.is_some()).map_or(BAKE_KEY, |p| fnv(BAKE_KEY, p.data));
-        let id = |array: usize| BakeId { array, compressed: self.compressed[array], packed: pack.is_some(), key };
+        let id = |array: usize| BakeId { array, format: self.formats[array], packed: pack.is_some(), key };
         let asked = |array: usize| missing.iter().any(|(_, want)| want[array].is_some());
         let baked = [0, 1].map(|array| cache.filter(|_| asked(array)).and_then(|folder| Baked::read(folder, id(array))));
         let build = |k: usize| {
@@ -768,7 +869,7 @@ impl ProceduralTextures {
         build_and_use(missing.len(), build, |k, slices| {
             let layer = missing[k].0;
             for (array, mips) in slices.into_iter().enumerate() {
-                upload(queue, [&self.albedo_roughness, &self.normal_height][array], layer, &mips, size, self.compressed[array]);
+                upload(queue, [&self.albedo_roughness, &self.normal_height][array], layer, &mips, size, self.formats[array].is_compressed());
                 if let Some(slot) = kept[array].get_mut(layer) {
                     *slot = mips;
                 }
@@ -785,7 +886,7 @@ impl ProceduralTextures {
 
     /// GPU memory of both arrays.
     pub fn bytes(&self) -> u64 {
-        self.compressed.map(|c| (slice_bytes(self.size, c) * LAYER_COUNT) as u64).iter().sum()
+        self.formats.map(|f| (slice_bytes(self.size, f.is_compressed()) * LAYER_COUNT) as u64).iter().sum()
     }
 
     /// Mips over those of a layer of `TEX_SIZE`: 0, 1 or 2. The shaders add them to their level.
@@ -795,14 +896,14 @@ impl ProceduralTextures {
 }
 
 /// An empty array: 0 for the albedo and 1 for the normals.
-fn array(device: &wgpu::Device, which: usize, size: usize, compressed: bool) -> (wgpu::Texture, wgpu::TextureView) {
+fn array(device: &wgpu::Device, which: usize, size: usize, format: ArrayFormat) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(["material_albedo_roughness_array", "material_normal_height_array"][which]),
         size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: LAYER_COUNT as u32 },
         mip_level_count: size.ilog2() + 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: if compressed { wgpu::TextureFormat::Bc7RgbaUnorm } else { wgpu::TextureFormat::Rgba8Unorm },
+        format: format.wgpu_format(),
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -1291,6 +1392,39 @@ fn chitin(u: f32, v: f32) -> Texel {
     Texel { h, rgb: [tone, tone * 1.01, tone * 1.04], rough: 0.20 + slime * 0.16 + (1.0 - plate) * 0.18 }
 }
 
+/// Wind-sculpted sand: asymmetric aeolian ripples, gentle dune ridges and fine quartz grains.
+fn sand(u: f32, v: f32) -> Texel {
+    let warp = (tile_fbm(u, v, 4, 3, 853) - 0.5) * 0.16;
+    let phase = (wrap01(v + warp) * 14.0 + (u * TAU).sin() * 0.18) * TAU;
+    let ripple = (phase.sin() + 0.30 * (2.0 * phase - 0.6).sin()) * 0.5 + 0.5;
+    let drift = tile_fbm(u, v, 6, 4, 857);
+    let grain = tile_noise(u, v, 192, 859);
+    let sparkle = smoothstep(0.92, 0.99, tile_noise(u, v, 256, 863));
+    let h = (ripple * 0.58 + drift * 0.28 + grain * 0.14).clamp(0.0, 1.0);
+    let tone = lerp(0.84, 1.16, h) * lerp(0.95, 1.05, grain);
+    Texel {
+        h,
+        rgb: [tone * 1.02, tone * 1.00, tone * 0.94],
+        rough: (0.86 - sparkle * 0.32 + (1.0 - ripple) * 0.08).clamp(0.35, 0.96),
+    }
+}
+
+/// Coarse aggregate asphalt: bitumen binder, crushed mineral flecks and fine alligator cracks.
+fn asphalt(u: f32, v: f32) -> Texel {
+    let (g1, g2, gid) = worley(u, v, 44, 877);
+    let stone = smoothstep(0.02, 0.22, g2 - g1);
+    let fine = tile_noise(u, v, 192, 881);
+    let patch = tile_fbm(u, v, 6, 4, 883);
+    let crack = crease(u, v, 5, 3, 887, 0.016) * smoothstep(0.48, 0.72, patch);
+    let h = (0.36 + stone * 0.36 + fine * 0.18 + (patch - 0.5) * 0.16 - crack * 0.42).clamp(0.0, 1.0);
+    let tone = lerp(0.76, 1.18, stone * 0.55 + gid * 0.30 + fine * 0.15) * (1.0 - crack * 0.48);
+    Texel {
+        h,
+        rgb: [tone * 0.99, tone * 1.00, tone * 1.02],
+        rough: (0.76 + (1.0 - stone) * 0.14 + crack * 0.10 - patch * 0.08).clamp(0.45, 0.96),
+    }
+}
+
 /// Snow that the wind has cut: long tongues along U with a steep side, and grain. Only its relief is
 /// read, at several sizes at once.
 fn snow(u: f32, v: f32) -> Texel {
@@ -1451,8 +1585,9 @@ mod tests {
     #[test]
     fn baked_layers_come_back_unless_the_code_changed() {
         let folder = std::env::temp_dir().join(format!("wiel_baked_{}", std::process::id()));
-        for compressed in [true, false] {
-            let id = BakeId { array: 0, compressed, packed: false, key: 7 };
+        for format in [ArrayFormat::Bc7, ArrayFormat::Rgba8] {
+            let compressed = format.is_compressed();
+            let id = BakeId { array: 0, format, packed: false, key: 7 };
             let layers: Vec<Mips> = (0..LAYER_COUNT).map(|l| mip_sizes(TEX_SIZE).map(|s| vec![l as u8; mip_bytes(s, compressed)]).collect()).collect();
             assert!(Baked::read(&folder, id).is_none(), "nothing yet");
             Baked::write(&folder, id, &layers).expect("written");
@@ -1471,12 +1606,12 @@ mod tests {
             let data = small_pack(size);
             let pack = TexturePack::parse(&data).expect("valid");
             assert_eq!((pack.size(), pack.layer_count()), (size, 1));
-            assert!(pack.mips(MAT_WOOD as usize, [Some(true); 2]).is_none());
-            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(true); 2]).expect("in the pack");
+            assert!(pack.mips(MAT_WOOD as usize, [Some(ArrayFormat::Bc7); 2]).is_none());
+            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(ArrayFormat::Bc7); 2]).expect("in the pack");
             assert_eq!(ar.len(), size.ilog2() as usize + 1);
             assert_eq!(ar.concat(), data[20..20 + pack.slice_bytes], "they reach the GPU as they are");
             assert_eq!(nh[nh.len() - 1].len(), 16);
-            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(false), None]).expect("in the pack");
+            let [ar, nh] = pack.mips(MAT_ROCK as usize, [Some(ArrayFormat::Rgba8), None]).expect("in the pack");
             assert!(nh.is_empty(), "nobody asked for it");
             for (mip, s) in ar.iter().zip(mip_sizes(size)) {
                 assert_eq!(mip.len(), s * s * 4);
@@ -1517,6 +1652,26 @@ mod tests {
         block[8] = 116; block[9] = 116;
         let dec = decode_bc5(&block, 4, 4);
         assert!(dec.chunks_exact(4).all(|p| p == [140, 116, 255, 128]));
+
+        // Native BC5 upload: WTX2 BC7+BC5 passes raw BC5 blocks verbatim without re-encoding to BC7.
+        let mut bc5_data = b"WTX2".to_vec();
+        bc5_data.extend((TEX_SIZE as u16).to_le_bytes());
+        bc5_data.extend(1u16.to_le_bytes());
+        bc5_data.extend(WTX_FLAG_BC7_BC5.to_le_bytes());
+        bc5_data.extend([0; 4]);
+        bc5_data.extend([MAT_STONE, 0, 0, 0]);
+        for s in mip_sizes(TEX_SIZE) {
+            bc5_data.extend(bc7::encode(&[120u8, 135, 110, 190].repeat(s * s), s));
+        }
+        let nh_start = bc5_data.len();
+        for s in mip_sizes(TEX_SIZE) {
+            bc5_data.extend(encode_bc5(&[140u8, 116, 255, 128].repeat(s * s), s));
+        }
+        let bc5_pack = TexturePack::parse(&bc5_data).expect("valid BC7+BC5 pack");
+        let [_, nh_raw] = bc5_pack.mips(MAT_STONE as usize, [Some(ArrayFormat::Bc7), Some(ArrayFormat::Bc5)]).expect("stone layer");
+        assert_eq!(nh_raw.concat(), bc5_data[nh_start..], "BC5 normal blocks upload natively");
+        let dec_rt = decode_bc5(&nh_raw[0], TEX_SIZE, TEX_SIZE);
+        assert!(dec_rt.chunks_exact(4).all(|p| (p[0] as i32 - 140).abs() <= 1 && (p[1] as i32 - 116).abs() <= 1));
     }
 
     #[test]
