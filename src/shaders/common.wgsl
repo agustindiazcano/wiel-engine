@@ -192,6 +192,11 @@ const MAT_SAND: u32 = 27u;
 const MAT_ASPHALT: u32 = 28u;
 const SAND_LAYER: u32 = 22u;
 const ASPHALT_LAYER: u32 = 23u;
+// Glossy interior floor materials (`POLISHED_FLOOR_LAYER` = 24, `WOOD_FINE_LAYER` = 25).
+const MAT_POLISHED_FLOOR: u32 = 29u;
+const MAT_WOOD_FINE: u32 = 30u;
+const POLISHED_FLOOR_LAYER: u32 = 24u;
+const WOOD_FINE_LAYER: u32 = 25u;
 // Ground that mixes materials: must match MAT_GROUND and GROUND_MATERIALS in types.rs. The ids from
 // here on are pairs of them, and all become this one after the vertex stage.
 const MAT_GROUND: u32 = 32u;
@@ -234,6 +239,8 @@ fn unpack_mat(a: f32) -> u32 {
     if (id == f32(MAT_ICE)) { return MAT_ICE; }
     if (id == f32(MAT_SAND)) { return MAT_SAND; }
     if (id == f32(MAT_ASPHALT)) { return MAT_ASPHALT; }
+    if (id == f32(MAT_POLISHED_FLOOR)) { return MAT_POLISHED_FLOOR; }
+    if (id == f32(MAT_WOOD_FINE)) { return MAT_WOOD_FINE; }
     if (id >= f32(MAT_GROUND) && id < f32(MAT_GROUND + GROUND_SLOTS * GROUND_SLOTS)) { return MAT_GROUND; }
     return u32(clamp(id, 0.0, MAT_LAST));
 }
@@ -262,6 +269,8 @@ fn material_params(id: u32) -> vec4<f32> {
         case MAT_GLAZED_CERAMIC: { return vec4<f32>(1.0, 0.0, 0.0, 0.04); }
         case MAT_SAND: { return vec4<f32>(0.38, 0.036, 0.0, 0.04); }
         case MAT_ASPHALT: { return vec4<f32>(0.55, 0.024, 0.0, 0.045); }
+        case MAT_POLISHED_FLOOR: { return vec4<f32>(0.50, 0.0, 0.0, 0.055); }
+        case MAT_WOOD_FINE: { return vec4<f32>(0.65, 0.0, 0.0, 0.048); }
         default: { return vec4<f32>(1.60, 0.0, 0.0, 0.09); }
     }
 }
@@ -270,6 +279,8 @@ fn material_params(id: u32) -> vec4<f32> {
 fn plain_layer(id: u32) -> u32 {
     if (id == MAT_SAND) { return SAND_LAYER; }
     if (id == MAT_ASPHALT) { return ASPHALT_LAYER; }
+    if (id == MAT_POLISHED_FLOOR) { return POLISHED_FLOOR_LAYER; }
+    if (id == MAT_WOOD_FINE) { return WOOD_FINE_LAYER; }
     return select(id, MAT_PLAIN, id == MAT_SNOW || id == MAT_ICE);
 }
 

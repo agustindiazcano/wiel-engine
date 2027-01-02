@@ -119,6 +119,10 @@ pub const MAT_ICE: u8 = 26;
 pub const MAT_SAND: u8 = 27;
 /// Aggregate asphalt road surface with POM relief and micro-cracks (texture layer `ASPHALT_LAYER`).
 pub const MAT_ASPHALT: u8 = 28;
+/// Glossy marble/ceramic interior floor with grout grid and clearcoat sheen (`POLISHED_FLOOR_LAYER`).
+pub const MAT_POLISHED_FLOOR: u8 = 29;
+/// Fine varnished hardwood/parquet interior floor (`WOOD_FINE_LAYER`).
+pub const MAT_WOOD_FINE: u8 = 30;
 /// First id of the vertices of a ground that goes from one material to another without a border: see
 /// `Vertex::ground`.
 pub const MAT_GROUND: u8 = 32;

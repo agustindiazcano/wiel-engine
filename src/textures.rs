@@ -5,7 +5,7 @@ use crate::bc7;
 use crate::types::*;
 
 pub const TEX_SIZE: usize = 512;
-pub const LAYER_COUNT: usize = MAT_COUNT + 5;
+pub const LAYER_COUNT: usize = MAT_COUNT + 7;
 /// Leaves in PHOTOREAL: no material id points to it. TOASTER keeps the layer of `MAT_FOLIAGE`.
 /// Keep in sync with `fs_photoreal.wgsl`.
 pub const CUTICLE_LAYER: u8 = MAT_COUNT as u8;
@@ -15,6 +15,9 @@ pub const ICE_LAYER: u8 = SNOW_LAYER + 1;
 /// `MAT_SAND` and `MAT_ASPHALT` procedural POM layers (respected alongside partial `hd_pack.wtx` overrides).
 pub const SAND_LAYER: u8 = ICE_LAYER + 1;
 pub const ASPHALT_LAYER: u8 = SAND_LAYER + 1;
+/// `MAT_POLISHED_FLOOR` and `MAT_WOOD_FINE` glossy interior floor layers.
+pub const POLISHED_FLOOR_LAYER: u8 = ASPHALT_LAYER + 1;
+pub const WOOD_FINE_LAYER: u8 = POLISHED_FLOOR_LAYER + 1;
 
 /// GPU procedural PBR texture arrays generated on startup with zero external files.
 /// Layers are independent, so they are synthesized in parallel (one thread per core).
@@ -643,6 +646,8 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         ICE_LAYER => (ice, 1.2),
         SAND_LAYER => (sand, 3.8),
         ASPHALT_LAYER => (asphalt, 3.6),
+        POLISHED_FLOOR_LAYER => (polished_floor, 1.8),
+        WOOD_FINE_LAYER => (wood_fine, 1.6),
         _ => (chitin, 3.0),
     }
 }
@@ -1423,6 +1428,55 @@ fn asphalt(u: f32, v: f32) -> Texel {
         rgb: [tone * 0.99, tone * 1.00, tone * 1.02],
         rough: (0.76 + (1.0 - stone) * 0.14 + crack * 0.10 - patch * 0.08).clamp(0.45, 0.96),
     }
+}
+
+/// Glossy marble/ceramic interior tile: crisp grout grid in normal/AO, soft veining and clearcoat sheen.
+fn polished_floor(u: f32, v: f32) -> Texel {
+    let tiles = 4.0f32;
+    let fu = wrap01(u) * tiles;
+    let fv = wrap01(v) * tiles;
+    let cu = fu.floor() as u32 % 4;
+    let cv = fv.floor() as u32 % 4;
+    let fx = fu - fu.floor();
+    let fy = fv - fv.floor();
+    let edge = fx.min(1.0 - fx).min(fy.min(1.0 - fy));
+    // Crisp recessed grout line with tight micro-bevel onto the tile face.
+    let face = smoothstep(0.018, 0.042, edge);
+    let tile_id = hash2(cu, cv, 911);
+    let tile_rot = hash2(cu, cv, 919);
+    let vu = wrap01(u + tile_rot * 0.41);
+    let vv = wrap01(v + tile_id * 0.37);
+    let warp = tile_fbm(vu, vv, 4, 4, 929) - 0.5;
+    let vein = 1.0 - smoothstep(0.0, 0.18, ((vu * 2.0 + vv * 1.5 + warp * 1.3) * TAU).sin().abs());
+    let micro = tile_noise(u, v, 64, 937);
+    let h = lerp(0.12, 0.88 + (micro - 0.5) * 0.02 - vein * 0.015, face);
+    let tone = lerp(0.95, 1.05, tile_id) * lerp(0.93, 1.03, vein * 0.65 + (micro - 0.5) * 0.35);
+    let rgb = mix3([tone * 0.72, tone * 0.72, tone * 0.73], [tone * 1.01, tone * 1.01, tone * 1.02], face);
+    let rough = lerp(0.78, (0.09 + vein * 0.06 + (micro - 0.5) * 0.03).clamp(0.08, 0.18), face);
+    Texel { h, rgb, rough }
+}
+
+/// Fine varnished hardwood/parquet floorboards: subtle plank seams, flowing grain and satin polish.
+fn wood_fine(u: f32, v: f32) -> Texel {
+    let planks = 8.0f32;
+    let pf = wrap01(v) * planks;
+    let id = pf.floor() as u32 % 8;
+    let fy = pf - pf.floor();
+    let rnd = hash2(id, 17, 947);
+    let joint = hash2(id, 43, 953);
+    let du = (wrap01(u - joint + 0.5) - 0.5).abs();
+    let long_seam = 1.0 - smoothstep(0.014, 0.042, fy.min(1.0 - fy));
+    let end_seam = 1.0 - smoothstep(0.0018, 0.005, du);
+    let seam = long_seam.max(end_seam);
+    let flow = tile_fbm(u, v, 4, 3, 967 + id * 13);
+    let grain = ((fy * 7.0 + rnd * 5.0 + flow * 1.8) * TAU).sin() * 0.5 + 0.5;
+    let fiber = tile_noise(wrap01(u * 2.0), wrap01(v * 32.0), 8, 971) * 0.55
+        + tile_noise(wrap01(u * 4.0), wrap01(v * 16.0), 16, 977) * 0.45;
+    let h = lerp(0.82 + (grain - 0.5) * 0.05 + (fiber - 0.5) * 0.04, 0.36, seam);
+    let tone = lerp(0.88, 1.12, rnd) * lerp(0.86, 1.10, grain * 0.55 + fiber * 0.45);
+    let rgb = scale3([tone * 1.03, tone * 0.99, tone * 0.94], lerp(1.0, 0.62, seam));
+    let rough = lerp((0.19 + (1.0 - grain) * 0.06 + (fiber - 0.5) * 0.04).clamp(0.18, 0.28), 0.62, seam);
+    Texel { h, rgb, rough }
 }
 
 /// Snow that the wind has cut: long tongues along U with a steep side, and grain. Only its relief is

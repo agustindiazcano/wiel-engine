@@ -320,6 +320,14 @@ fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) 
         let fiber = sin(uv.x * 110.0 + air_noise(uv * 16.0) * 5.0);
         return vec4<f32>(fiber * 0.16, (air_noise(uv * 28.0) - 0.5) * 0.12, fiber * 0.03, fiber * 0.02);
     }
+    if (mat_id == MAT_POLISHED_FLOOR) {
+        let sheen = air_noise(uv * 14.0) - 0.5;
+        return vec4<f32>(0.0, 0.0, sheen * 0.015, 0.0);
+    }
+    if (mat_id == MAT_WOOD_FINE) {
+        let fiber = sin(uv.y * 96.0 + air_noise(uv * 10.0) * 3.0);
+        return vec4<f32>(fiber * 0.04, 0.0, fiber * 0.015, fiber * 0.01);
+    }
     if (mat_id == MAT_MOLDED || mat_id == MAT_ANODIZED || mat_id == MAT_GUNMETAL) {
         // Subtle roughness-only micro-variation so smooth anodized/painted industrial panels stay crisp.
         let grain = air_noise(vec2<f32>(p.x + p.z, p.y) * 19.0) - 0.5;
@@ -339,7 +347,7 @@ fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) 
 fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, texture_n: vec3<f32>, mp: vec4<f32>, v: vec3<f32>, fog_col: vec3<f32>) -> vec4<f32> {
     let l = scene.sun_dir.xyz;
     let wet = shore_wetness(in.world_pos.xyz, in.mat_id);
-    var roughness = mix(clamp(ar.a, 0.10, 0.98), 0.36, wet);
+    var roughness = mix(clamp(ar.a, 0.08, 0.98), 0.36, wet);
     var base = clamp(in.tint.rgb * ar.rgb * mix(2.0, 1.08, wet), vec3<f32>(0.0), vec3<f32>(1.25));
     var n = texture_n;
     var ao = texture_ao;

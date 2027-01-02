@@ -3905,6 +3905,8 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
     used[crate::textures::ICE_LAYER as usize] = ice;
     used[crate::textures::SAND_LAYER as usize] = used[crate::types::MAT_SAND as usize];
     used[crate::textures::ASPHALT_LAYER as usize] = used[crate::types::MAT_ASPHALT as usize];
+    used[crate::textures::POLISHED_FLOOR_LAYER as usize] = used[crate::types::MAT_POLISHED_FLOOR as usize];
+    used[crate::textures::WOOD_FINE_LAYER as usize] = used[crate::types::MAT_WOOD_FINE as usize];
     used[crate::types::MAT_PLAIN as usize] |= snow || ice;
     (0..256).filter(move |&m| used[m])
 }
