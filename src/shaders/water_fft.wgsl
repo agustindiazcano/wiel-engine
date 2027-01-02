@@ -100,7 +100,8 @@ fn fft_water(in: VertexOutput, shadow: f32, current_foam: bool) -> WaterSurface 
     let micro_slope = (rip.xy - 0.5) * (0.14 * fade2);
 
     let slope = g0.xy + g1.xy * fade1 + g2.xy * fade2 + micro_slope;
-    let n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    let bend = -slope + water_contact_normal(p, dist, 0u);
+    let n = normalize(vec3<f32>(bend.x, 1.0, bend.y));
 
     let l = scene.sun_dir.xyz;
     var r = reflect(-v, n);
@@ -108,7 +109,8 @@ fn fft_water(in: VertexOutput, shadow: f32, current_foam: bool) -> WaterSurface 
     let ndotv = clamp(dot(n, v), 0.04, 1.0);
     let f = 1.0 - ndotv;
     let f2 = f * f;
-    let fres = 0.022 + 0.78 * f2 * f2 * f;
+    let refl_scale = select(1.0, ocean_r.optics.foam.w, ocean_r.optics.sss.w > 0.5);
+    let fres = clamp((0.022 + 0.78 * f2 * f2 * f) * refl_scale, 0.0, 0.96);
     let light = water_light(shadow);
 
     // Depth-buffer water thickness (2x2 average cancels half_depth min/max checkerboard at grazing angles).
@@ -137,11 +139,12 @@ fn fft_water(in: VertexOutput, shadow: f32, current_foam: bool) -> WaterSurface 
     var col = mirror_sky * fres + crest_sss;
     var a = fres;
 
-    // Shallow water tint fade & depth-buffer shoreline foam (crucial on OMAHA BEACH & BIG CITY shore).
-    let shore_band = 1.0 - smoothstep(0.05, 1.65, water_thickness);
-    let shore_wave = 0.5 + 0.5 * sin(water_thickness * 8.5 - t * 3.4 + p.x * 0.35 + p.z * 0.25);
+    // Shallow water tint fade & patchy depth-buffer shoreline foam (breaks up uniform white collar).
+    let shore_patch = smoothstep(0.20, 0.78, 0.5 + 0.5 * sin(p.x * 0.37 + p.z * 0.29) * cos(p.x * 0.19 - p.z * 0.51 + t * 0.28));
+    let shore_band = smoothstep(0.015, 0.08, water_thickness) * (1.0 - smoothstep(0.10, 0.95, water_thickness));
+    let shore_wave = 0.5 + 0.5 * sin(water_thickness * 8.5 - t * 3.2 + p.x * 0.35 + p.z * 0.25);
     let foam_tex = rip.a * 0.65 + textureSample(mat_normal_height, mat_sampler, p.zx * 0.09 - t * 0.015, i32(MAT_RIPPLE)).a * 0.35;
-    let shore_foam = shore_band * smoothstep(0.24, 0.72, foam_tex + shore_wave * 0.35 + shore_band * 0.32);
+    let shore_foam = shore_band * shore_patch * smoothstep(0.38, 0.80, foam_tex + shore_wave * 0.32) * 0.62;
 
     // Jacobian folding whitecaps (det(J) < 0) + persistent foam streaks from FFT compute.
     let jacobian_foam = clamp(max(d0.a * 0.75, max(d1.a * fade1, d2.a * 0.85 * fade2)), 0.0, 1.0);

@@ -66,6 +66,191 @@ fn auto_requires_a_measurable_gain_and_actual_occlusion() {
     }
 }
 
+use crate::math::Frustum;
+
+/// Rectangular window or doorway opening in an indoor room, used for conservative portal frustum culling.
+#[derive(Copy, Clone, Debug)]
+pub struct RoomPortal {
+    pub center: Vec3,
+    /// Unit vector along the portal's horizontal axis.
+    pub right: Vec3,
+    /// Unit vector along the portal's vertical axis.
+    pub up: Vec3,
+    /// Half-width and half-height of the opening in meters.
+    pub half_size: Vec2,
+    /// Whether the opening is currently open/transparent (`false` for closed opaque doors).
+    pub open: bool,
+}
+
+const MAX_INDOOR_PORTALS: usize = 16;
+
+#[derive(Copy, Clone)]
+struct PortalFrustum {
+    /// Four inward-facing side planes through `camera_pos` and the portal edges, plus the outward portal plane.
+    planes: [Vec4; 5],
+}
+
+impl PortalFrustum {
+    const ZERO: Self = Self { planes: [Vec4::ZERO; 5] };
+
+    #[inline]
+    fn contains_sphere(&self, center: Vec3, radius: f32) -> bool {
+        for p in &self.planes {
+            if p.x * center.x + p.y * center.y + p.z * center.z + p.w < -radius {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Zero-allocation indoor room/window portal culler.
+/// Objects inside `room_min..=room_max` bypass portal culling; objects outside are culled unless
+/// they intersect at least one front-facing, in-frustum open portal's projected frustum.
+pub(crate) struct PortalCuller {
+    active: bool,
+    room_min: Vec3,
+    room_max: Vec3,
+    count: usize,
+    portals: [PortalFrustum; MAX_INDOOR_PORTALS],
+}
+
+impl Default for PortalCuller {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PortalCuller {
+    pub fn new() -> Self {
+        Self {
+            active: false,
+            room_min: Vec3::ZERO,
+            room_max: Vec3::ZERO,
+            count: 0,
+            portals: [PortalFrustum::ZERO; MAX_INDOOR_PORTALS],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.active = false;
+        self.count = 0;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Configures indoor portal culling for the current frame from `camera_pos` and `frustum`.
+    /// Fails open (disables culling) if the camera is outside the room, poking through a portal,
+    /// or if more than `MAX_INDOOR_PORTALS` open portals are in view.
+    pub fn set(
+        &mut self,
+        camera_pos: Vec3,
+        frustum: &Frustum,
+        room_min: Vec3,
+        room_max: Vec3,
+        portals: &[RoomPortal],
+    ) {
+        self.clear();
+        if !room_min.cmple(room_max).all() {
+            return;
+        }
+        // Camera must be inside the room AABB.
+        if !camera_pos.cmpge(room_min).all() || !camera_pos.cmple(room_max).all() {
+            return;
+        }
+        let mut count = 0usize;
+        for portal in portals {
+            if !portal.open || portal.half_size.x <= 0.01 || portal.half_size.y <= 0.01 {
+                continue;
+            }
+            let right = portal.right.normalize_or_zero();
+            let up = portal.up.normalize_or_zero();
+            let mut out = right.cross(up).normalize_or_zero();
+            if out.length_squared() < 0.5 {
+                continue;
+            }
+            let to_portal = portal.center - camera_pos;
+            let dist_along = to_portal.dot(out);
+            let (r, u) = if dist_along >= 0.0 {
+                (right, up)
+            } else {
+                out = -out;
+                (-right, up)
+            };
+            let plane_dist = to_portal.dot(out);
+            // If the camera is right in or straddling an open portal, fail open so exterior is never culled.
+            if plane_dist < 0.15 {
+                let dx = to_portal.dot(r).abs();
+                let dy = to_portal.dot(u).abs();
+                if dx <= portal.half_size.x + 0.35 && dy <= portal.half_size.y + 0.35 {
+                    self.clear();
+                    return;
+                }
+                continue;
+            }
+            let portal_radius = portal.half_size.length();
+            if !frustum.contains_sphere(portal.center, portal_radius) {
+                continue;
+            }
+            if count >= MAX_INDOOR_PORTALS {
+                // Too many visible portals to track inline: fail open conservatively.
+                self.clear();
+                return;
+            }
+            let hw = portal.half_size.x;
+            let hh = portal.half_size.y;
+            let c0 = portal.center - r * hw - u * hh;
+            let c1 = portal.center + r * hw - u * hh;
+            let c2 = portal.center + r * hw + u * hh;
+            let c3 = portal.center - r * hw + u * hh;
+            let v0 = c0 - camera_pos;
+            let v1 = c1 - camera_pos;
+            let v2 = c2 - camera_pos;
+            let v3 = c3 - camera_pos;
+            let make_plane = |n_raw: Vec3, pt: Vec3| -> Option<Vec4> {
+                let n = n_raw.normalize_or_zero();
+                (n.length_squared() > 0.5).then(|| Vec4::new(n.x, n.y, n.z, -n.dot(pt)))
+            };
+            let (Some(p0), Some(p1), Some(p2), Some(p3)) = (
+                make_plane(v0.cross(v1), camera_pos),
+                make_plane(v1.cross(v2), camera_pos),
+                make_plane(v2.cross(v3), camera_pos),
+                make_plane(v3.cross(v0), camera_pos),
+            ) else {
+                continue;
+            };
+            let p_near = Vec4::new(out.x, out.y, out.z, -out.dot(portal.center));
+            self.portals[count] = PortalFrustum { planes: [p0, p1, p2, p3, p_near] };
+            count += 1;
+        }
+        self.active = true;
+        self.room_min = room_min;
+        self.room_max = room_max;
+        self.count = count;
+    }
+
+    /// Returns `true` when the sphere `(center, radius)` is outside the indoor room and does not
+    /// intersect any visible open portal frustum.
+    #[inline]
+    pub fn culls(&self, center: Vec3, radius: f32) -> bool {
+        if !self.active || radius <= 0.0 {
+            return false;
+        }
+        let closest = center.clamp(self.room_min, self.room_max);
+        if closest.distance_squared(center) <= radius * radius {
+            return false;
+        }
+        for i in 0..self.count {
+            if self.portals[i].contains_sphere(center, radius) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub struct Occlusion {
     vp: Mat4,
     extent: Vec4,
@@ -333,6 +518,7 @@ impl Occlusion {
 
     /// Batch-tests `centers` and `radii` against the hierarchical 192x108 occlusion buffer,
     /// writing `1` for occluded and `0` for visible into `out`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn hidden_batch(&mut self, centers: &[Vec3], radii: &[f32], out: &mut [u8]) {
         assert_eq!(centers.len(), radii.len());
         assert_eq!(centers.len(), out.len());
@@ -532,5 +718,44 @@ mod tests {
             query_ms[30],
             culled as f64 / 100.0
         );
+    }
+
+    #[test]
+    fn indoor_portal_culler_keeps_room_and_window_view_and_culls_behind_walls() {
+        let eye = Vec3::new(0.0, 1.6, 0.0);
+        let vp = Mat4::perspective_rh(60f32.to_radians(), 16.0 / 9.0, 0.1, 200.0)
+            * Mat4::look_at_rh(eye, Vec3::new(0.0, 1.6, -10.0), Vec3::Y);
+        let frustum = Frustum::from_view_proj(vp);
+        let room_min = Vec3::new(-4.0, 0.0, -4.0);
+        let room_max = Vec3::new(4.0, 3.2, 4.0);
+        let window = RoomPortal {
+            center: Vec3::new(0.0, 1.6, -4.0),
+            right: Vec3::X,
+            up: Vec3::Y,
+            half_size: Vec2::new(1.0, 0.8),
+            open: true,
+        };
+        let mut culler = PortalCuller::new();
+        culler.set(eye, &frustum, room_min, room_max, &[window]);
+        assert!(culler.is_active());
+        // Object inside the room is kept.
+        assert!(!culler.culls(Vec3::new(2.0, 1.0, -2.0), 0.5));
+        // Exterior object visible straight through the open window is kept.
+        assert!(!culler.culls(Vec3::new(0.0, 1.6, -20.0), 0.8));
+        // Exterior object far to the side behind a solid wall is culled.
+        assert!(culler.culls(Vec3::new(18.0, 1.6, -20.0), 0.8));
+        // Closed portal culls everything outside the room.
+        let closed = RoomPortal { open: false, ..window };
+        culler.set(eye, &frustum, room_min, room_max, &[closed]);
+        assert!(culler.culls(Vec3::new(0.0, 1.6, -20.0), 0.8));
+        assert!(!culler.culls(Vec3::new(0.0, 1.0, -1.0), 0.5));
+        // Clearing (equivalent to `set_indoor_portals(None, &[])`) bypasses culling completely.
+        culler.clear();
+        assert!(!culler.is_active());
+        assert!(!culler.culls(Vec3::new(18.0, 1.6, -20.0), 0.8));
+        // Camera outside the room fails open conservatively.
+        culler.set(Vec3::new(0.0, 1.6, 8.0), &frustum, room_min, room_max, &[window]);
+        assert!(!culler.is_active());
+        assert!(!culler.culls(Vec3::new(18.0, 1.6, -20.0), 0.8));
     }
 }

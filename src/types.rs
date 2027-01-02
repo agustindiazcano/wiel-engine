@@ -115,6 +115,14 @@ pub const MAT_SNOW: u8 = 25;
 /// snow covers it, so a mesh can go from one to the other without a border. Without
 /// `Quality::snow_ice` it is `MAT_PLAIN`.
 pub const MAT_ICE: u8 = 26;
+/// Wind-sculpted sand with POM ripples and self-shadowing (texture layer `SAND_LAYER`).
+pub const MAT_SAND: u8 = 27;
+/// Aggregate asphalt road surface with POM relief and micro-cracks (texture layer `ASPHALT_LAYER`).
+pub const MAT_ASPHALT: u8 = 28;
+/// Glossy marble/ceramic interior floor with grout grid and clearcoat sheen (`POLISHED_FLOOR_LAYER`).
+pub const MAT_POLISHED_FLOOR: u8 = 29;
+/// Fine varnished hardwood/parquet interior floor (`WOOD_FINE_LAYER`).
+pub const MAT_WOOD_FINE: u8 = 30;
 /// First id of the vertices of a ground that goes from one material to another without a border: see
 /// `Vertex::ground`.
 pub const MAT_GROUND: u8 = 32;
@@ -478,6 +486,53 @@ pub struct SceneUniform {
     pub water_foam: [f32; 4],
     /// Local water count and highest elevation, reserved ZW.
     pub water_bodies: [f32; 4],
+    /// Volumetric cloud parameters: `[coverage, thickness, altitude, type_id]`.
+    pub cloud_params: [f32; 4],
+    /// Internal cloud lightning flash: `[world_x, world_y, world_z, intensity]`.
+    pub cloud_flash: [f32; 4],
+    /// Animated 3D mist parameters: `[mist_speed, mist_height, wind_x, wind_z]`.
+    pub mist_params: [f32; 4],
+    /// Space storm parameters: `[space_storm, 0.0, 0.0, 0.0]`.
+    pub space_params: [f32; 4],
+}
+
+/// Per-frame atmospheric overrides for volumetric clouds, moving 3D mist, and space storms.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct AtmosphereFx {
+    /// Cloud coverage in `0.0..=1.0`.
+    pub cloud_coverage: f32,
+    /// Cloud vertical thickness multiplier in `0.2..=2.5`.
+    pub cloud_thickness: f32,
+    /// Cloud base altitude in meters (`620.0` default; lower for `ValleyMist`).
+    pub cloud_altitude: f32,
+    /// Cloud type: `0 = Cumulus, 1 = Stratus, 2 = Anvil, 3 = Cirrus, 4 = ValleyMist`.
+    pub cloud_type: u32,
+    /// Internal cloud lightning flash: `[world_x, world_y, world_z, intensity]`.
+    pub cloud_flash: [f32; 4],
+    /// Space storm mode/intensity for `Sky::Space` (`0.0 = Off, 1.0 = Nebula, 2.0 = IonStorm, 3.0 = SolarFlare`).
+    pub space_storm: f32,
+    /// Animated 3D mist speed (`0.0` = static, `>0` = wind-driven).
+    pub mist_speed: f32,
+    /// Ground-hugging mist ceiling height in meters (`0.5..=25.0`).
+    pub mist_height: f32,
+    /// Horizontal wind vector `[wx, wz]` for mist and cloud advection.
+    pub wind: [f32; 2],
+}
+
+impl Default for AtmosphereFx {
+    fn default() -> Self {
+        Self {
+            cloud_coverage: 0.5,
+            cloud_thickness: 1.0,
+            cloud_altitude: 620.0,
+            cloud_type: 0,
+            cloud_flash: [0.0; 4],
+            space_storm: 0.0,
+            mist_speed: 0.0,
+            mist_height: 8.0,
+            wind: [1.0, 0.4],
+        }
+    }
 }
 
 /// Lightweight 2D HUD vertex: screen NDC -1..1, square root of a linear color, place in the HUD atlas. 16 bytes.

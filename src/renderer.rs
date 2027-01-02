@@ -3,7 +3,7 @@ use std::sync::Arc;
 #[path = "scene_dump.rs"]
 mod scene_dump;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::StagingBelt;
 
 use crate::shaders::{self, shader_file};
@@ -32,8 +32,9 @@ use crate::math::Frustum;
 use crate::targets::{TargetInfo, TargetKey, TargetPool, TargetRequest, WHOLE_FRAME};
 use crate::textures::ProceduralTextures;
 use crate::mesh::{Lod, MeshKind, OptimizedMesh, MAX_LODS};
+use crate::occlusion::RoomPortal;
 use crate::types::{
-    GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_FOLIAGE_BLASTS, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
+    AtmosphereFx, GraphicsMode, HudVertex, InstanceRaw, MeshIndex, RenderStats, SceneUniform, Sprite, VelocityInstance, Vertex, CreatureInstance, MAX_CAPSULES, MAX_FOLIAGE_BLASTS, MAX_POINT_LIGHTS, MAT_RIPPLE, MAT_ROCK, MAT_SEABED, MAT_TERRAIN, MAT_WATER,
 };
 
 const SHADOW_MAP_SIZE: u32 = 1024;
@@ -233,6 +234,9 @@ enum Stage {
 }
 
 /// Writes per-frame data through the staging belt, which reuses its mapped chunks.
+const MAX_WATER_RIPPLES: usize = 16;
+const WATER_BODY_BYTES: usize = std::mem::size_of::<WaterBodyUniform>() * MAX_WATER_BODIES;
+
 struct Uploader<'a> {
     belt: &'a mut StagingBelt,
     device: &'a wgpu::Device,
@@ -242,11 +246,15 @@ struct Uploader<'a> {
 impl Uploader<'_> {
     /// Fills the start of `target` with `parts` back to back, `len` items in total.
     fn write<'p, T: bytemuck::Pod>(&mut self, target: &wgpu::Buffer, len: usize, parts: impl IntoIterator<Item = &'p [T]>) {
+        self.write_at(target, 0, len, parts);
+    }
+
+    fn write_at<'p, T: bytemuck::Pod>(&mut self, target: &wgpu::Buffer, offset: u64, len: usize, parts: impl IntoIterator<Item = &'p [T]>) {
         let Some(size) = wgpu::BufferSize::new((len * std::mem::size_of::<T>()) as u64) else {
             return;
         };
         crate::uploads::record(crate::uploads::Kind::Staging, size.get());
-        let mut view = self.belt.write_buffer(self.encoder, target, 0, size, self.device);
+        let mut view = self.belt.write_buffer(self.encoder, target, offset, size, self.device);
         let mut at = 0;
         for part in parts {
             let bytes: &[u8] = bytemuck::cast_slice(part);
@@ -471,6 +479,7 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    present_modes: Vec<wgpu::PresentMode>,
     /// Debug console: write the next presented frame to this PNG path.
     pub screenshot_request: Option<std::path::PathBuf>,
     /// Debug console: export the next frame to this folder (see `scene_dump.rs`).
@@ -527,6 +536,7 @@ pub struct Renderer {
     water_refraction: Option<WaterRefraction>,
     can_refract_water: bool,
     water_bodies: Vec<WaterBodyUniform>,
+    water_ripples: Vec<[[f32; 4]; 2]>,
     /// Analytical soft shadow capsules queued this frame (`[x, y, z, radius]`).
     capsules: [[f32; 4]; MAX_CAPSULES],
     capsule_dist2: [f32; MAX_CAPSULES],
@@ -632,6 +642,8 @@ pub struct Renderer {
     sun_dir: Vec3,
     culled_count: u32,
     occlusion: crate::occlusion::Occlusion,
+    portal_culler: crate::occlusion::PortalCuller,
+    atmosphere_fx: AtmosphereFx,
     assist: bool,
     automatic_surfaces: bool,
     surfaces_left: usize,
@@ -745,6 +757,7 @@ impl Renderer {
         let raw_format = surface_format;
         let surface_format = if adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) { raw_format.add_srgb_suffix() } else { raw_format };
 
+        let present_modes = surface_caps.present_modes.clone();
         // Without vsync: Immediate > Mailbox > Fifo.
         let novsync = !options.vsync;
         let modes = &surface_caps.present_modes;
@@ -816,7 +829,7 @@ impl Renderer {
 
         let water_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water_bodies"),
-            size: (std::mem::size_of::<WaterBodyUniform>() * MAX_WATER_BODIES) as u64,
+            size: (WATER_BODY_BYTES + 16 + 32 * MAX_WATER_RIPPLES) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1156,6 +1169,7 @@ impl Renderer {
         let hud_buffer = create_hud_buffer(&device, INITIAL_HUD_VERTEX_CAPACITY);
 
         Self {
+            present_modes,
             screenshot_request: None,
             dump_request: None,
             dump_all: Vec::new(),
@@ -1197,6 +1211,7 @@ impl Renderer {
             water_refraction: None,
             can_refract_water: info.backend != wgpu::Backend::Gl,
             water_bodies: Vec::with_capacity(MAX_WATER_BODIES),
+            water_ripples: Vec::with_capacity(MAX_WATER_RIPPLES),
             capsules: [[0.0; 4]; MAX_CAPSULES],
             capsule_dist2: [0.0; MAX_CAPSULES],
             capsule_len: 0,
@@ -1273,6 +1288,8 @@ impl Renderer {
             sun_dir: Vec3::Y,
             culled_count: 0,
             occlusion: crate::occlusion::Occlusion::new(),
+            portal_culler: crate::occlusion::PortalCuller::new(),
+            atmosphere_fx: AtmosphereFx::default(),
             assist: false,
             automatic_surfaces: false,
             surfaces_left: 0,
@@ -1338,6 +1355,37 @@ impl Renderer {
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// Convenience wrapper (`0 = Fifo/On`, `1 = Mailbox/Adaptive`, `2 = Immediate/Off`) so callers
+    /// do not need a direct `wgpu` dependency.
+    pub fn set_vsync_mode(&mut self, mode: u8) {
+        let pm = match mode {
+            1 => wgpu::PresentMode::Mailbox,
+            2 => wgpu::PresentMode::Immediate,
+            _ => wgpu::PresentMode::Fifo,
+        };
+        self.set_present_mode(pm);
+    }
+
+    /// Switches the surface presentation mode (VSync / Mailbox / Immediate) with graceful fallback.
+    pub fn set_present_mode(&mut self, requested: wgpu::PresentMode) {
+        let chosen = if self.present_modes.contains(&requested) {
+            requested
+        } else if requested == wgpu::PresentMode::Immediate && self.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if requested == wgpu::PresentMode::Mailbox && self.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            self.present_modes.first().copied().unwrap_or(wgpu::PresentMode::Fifo)
+        };
+        if self.config.present_mode == chosen {
+            return;
+        }
+        self.config.present_mode = chosen;
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.device, &self.config);
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -1458,6 +1506,7 @@ impl Renderer {
         self.hud_vertices.clear();
         self.culled_count = 0;
         self.occluded = 0;
+        self.portal_culler.clear();
         self.surfaces_left = if self.assist && self.automatic_surfaces { 256 } else { 0 };
         if self.assist {
             self.occlusion.reset(view_proj);
@@ -1570,8 +1619,23 @@ impl Renderer {
             water_sss: [0.0; 4],
             water_foam: [0.0; 4],
             water_bodies: [0.0, f32::MIN, 0.0, 0.0],
+            cloud_params: [
+                self.atmosphere_fx.cloud_coverage.clamp(0.0, 1.0),
+                self.atmosphere_fx.cloud_thickness.clamp(0.2, 2.5),
+                self.atmosphere_fx.cloud_altitude.clamp(40.0, 2400.0),
+                self.atmosphere_fx.cloud_type.min(4) as f32,
+            ],
+            cloud_flash: self.atmosphere_fx.cloud_flash,
+            mist_params: [
+                self.atmosphere_fx.mist_speed.max(0.0),
+                self.atmosphere_fx.mist_height.clamp(0.5, 40.0),
+                self.atmosphere_fx.wind[0],
+                self.atmosphere_fx.wind[1],
+            ],
+            space_params: [self.atmosphere_fx.space_storm.max(0.0), 0.0, 0.0, 0.0],
         };
         self.water_bodies.clear();
+        self.water_ripples.clear();
         self.far_key = None;
         if self.advanced {
             self.fill_advanced(camera_pos, camera_target, view_proj, light_view_proj, look, elapsed_time, detail, (cot / 2.0).max(1.0));
@@ -1858,15 +1922,26 @@ impl Renderer {
             }
             self.fancy_groups = None;
         }
-        let mut changed = self.post.prepare(&mut self.targets, &self.device, dir, self.color_format, &q, self.size, &self.shadow_view, resized, factor);
-        if self.sharp_sampler.0 != q.anisotropy {
-            self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
-            changed = true;
-        }
         let far = q.far_shadows && self.static_shadow.is_some();
-        if far != self.far_shadow.is_some() {
+        let far_changed = far != self.far_shadow.is_some();
+        if far_changed {
             self.far_shadow = far.then(|| create_far_shadow(&self.device, &self.shadow_bgl));
             self.far_shadow_key = None;
+        }
+        let mut changed = self.post.prepare(
+            &mut self.targets,
+            &self.device,
+            dir,
+            self.color_format,
+            &q,
+            self.size,
+            &self.shadow_view,
+            self.far_shadow.as_ref().map(|f| &f.view),
+            resized || far_changed,
+            factor,
+        ) || far_changed;
+        if self.sharp_sampler.0 != q.anisotropy {
+            self.sharp_sampler = (q.anisotropy, crate::textures::material_sampler(&self.device, q.anisotropy));
             changed = true;
         }
         let [_, half_depth_view, hist0, hist1, _] = self.post.scene_inputs();
@@ -1945,10 +2020,19 @@ impl Renderer {
                 }
             }
         }
+        let far_mat = if self.far_shadow.is_some() {
+            self.far_center = snap_shadow_center(target, FAR_SHADOW);
+            let m = compute_snapped_light_view_proj(self.far_center, sun.sun_dir, FAR_SHADOW, FAR_SHADOW_SIZE);
+            self.far_key = Some((m, look.scene));
+            Some(m)
+        } else {
+            None
+        };
         let view = post::View {
             eye,
             view_proj,
             light_view_proj,
+            far_light_view_proj: far_mat,
             sun_dir: sun.sun_dir,
             sun_color: sun.sun_color,
             flash_pos: self.uniform.flash_pos,
@@ -1960,7 +2044,13 @@ impl Renderer {
         };
         let (jittered, prev, valid) = self.post.begin(&self.queue, &q, &view);
         self.froxel_view = if self.local_lights.has_froxel() && q.volumetric_fog != crate::quality::FroxelMode::Off {
-            let base_density = if q.height_fog && !space && !goggles { 0.0045 } else { 0.0012 };
+            let base_density = if sun.fog_end < 60.0 && !space && !goggles {
+                (2.6 / sun.fog_end.max(1.0)).clamp(0.0045, 1.8)
+            } else if q.height_fog && !space && !goggles {
+                0.0045
+            } else {
+                0.0012
+            };
             Some(FroxelView {
                 eye,
                 view_proj,
@@ -1970,6 +2060,9 @@ impl Renderer {
                 sun_color: sun.sun_color,
                 fog_color: sun.fog_color,
                 fog_density: base_density,
+                mist_speed: self.atmosphere_fx.mist_speed,
+                mist_height: self.atmosphere_fx.mist_height,
+                wind: self.atmosphere_fx.wind,
                 flash_pos: self.uniform.flash_pos,
                 flash_dir: self.uniform.flash_dir,
                 time,
@@ -2002,11 +2095,8 @@ impl Renderer {
         u.view_proj = jittered.to_cols_array_2d();
         u.inv_view_proj = jittered.inverse().to_cols_array_2d();
         u.prev_view_proj = prev.to_cols_array_2d();
-        if self.far_shadow.is_some() {
-            self.far_center = snap_shadow_center(target, FAR_SHADOW);
-            let m = compute_snapped_light_view_proj(self.far_center, sun.sun_dir, FAR_SHADOW, FAR_SHADOW_SIZE);
+        if let Some(m) = far_mat {
             u.far_light_view_proj = m.to_cols_array_2d();
-            self.far_key = Some((m, look.scene));
         }
         let on = |yes: bool| yes as u32 as f32;
         let (w, h) = self.post.drawn;
@@ -2019,7 +2109,7 @@ impl Renderer {
         u.fx = [
             [self.shadow_size as f32, on(self.far_shadow.is_some()) * FAR_SHADOW_SIZE as f32, q.shadow_filter as f32, detail],
             [on(ao_active), on(q.contact_shadows), if goggles { 0.0 } else { q.reflections as f32 }, on(q.environment && !space)],
-            [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, on(q.parallax), on(q.wet_surfaces) * self.wetness],
+            [on(q.height_fog && !space && !goggles) * 0.0008, on(clouds) * 0.62, if q.parallax { q.pom_steps.clamp(4, 24) as f32 } else { 0.0 }, on(q.wet_surfaces) * self.wetness],
             [w as f32, h as f32, 0.0, 0.0],
             [1.0 / aw as f32, 1.0 / ah as f32, self.post.turn_count(taa), q.anisotropy as f32],
             [if taa { (w as f32 / self.size.0 as f32).log2() - 0.35 } else { 0.0 }, on(q.surface_detail), on(q.reads_screen()), on(valid)],
@@ -2348,6 +2438,47 @@ impl Renderer {
         self.occluded
     }
 
+    /// Configures volumetric clouds, moving 3D mist, cloud lightning flash, and space storms.
+    /// Applied on the current frame's uniform immediately and persisted across frames until changed.
+    pub fn set_atmosphere_fx(&mut self, fx: AtmosphereFx) {
+        self.atmosphere_fx = fx;
+        self.uniform.cloud_params = [
+            fx.cloud_coverage.clamp(0.0, 1.0),
+            fx.cloud_thickness.clamp(0.2, 2.5),
+            fx.cloud_altitude.clamp(40.0, 2400.0),
+            fx.cloud_type.min(4) as f32,
+        ];
+        self.uniform.cloud_flash = fx.cloud_flash;
+        self.uniform.mist_params = [
+            fx.mist_speed.max(0.0),
+            fx.mist_height.clamp(0.5, 40.0),
+            fx.wind[0],
+            fx.wind[1],
+        ];
+        self.uniform.space_params = [fx.space_storm.max(0.0), 0.0, 0.0, 0.0];
+        if let Some(fv) = &mut self.froxel_view {
+            fv.mist_speed = fx.mist_speed;
+            fv.mist_height = fx.mist_height;
+            fv.wind = fx.wind;
+        }
+    }
+
+    /// Configures conservative indoor room/window portal culling for the current frame.
+    /// Pass `None` to disable portal culling (cleared automatically on `begin_frame`).
+    pub fn set_indoor_portals(&mut self, room_aabb: Option<(Vec3, Vec3)>, portals: &[RoomPortal]) {
+        match room_aabb {
+            Some((room_min, room_max)) => {
+                self.portal_culler.set(self.camera_pos, &self.frustum, room_min, room_max, portals);
+            }
+            None => self.portal_culler.clear(),
+        }
+    }
+
+    /// Whether indoor room/window portal culling is currently active this frame.
+    pub fn indoor_portals_active(&self) -> bool {
+        self.portal_culler.is_active()
+    }
+
     /// Register an opaque box or planar rectangle guaranteed to be drawn this frame.
     pub fn occluder(&mut self, min: Vec3, max: Vec3) {
         if self.assist {
@@ -2376,9 +2507,55 @@ impl Renderer {
         }
     }
 
+    /// Rain intensity for water surface normals in the current frame.
+    pub fn set_water_rain(&mut self, intensity: f32) {
+        self.uniform.water_bodies[3] = intensity.clamp(0.0, 1.0);
+    }
+
+    /// Submit an expanding surface ring after submitting the water bodies for this frame.
+    pub fn push_water_ripple(&mut self, center: Vec3, radius: f32, width: f32, strength: f32) {
+        self.push_water_contact(center, radius, width, strength, Vec2::ZERO);
+    }
+
+    /// Submit a pair of spreading wake arms behind a hull's direction of travel.
+    pub fn push_water_wake(&mut self, center: Vec3, length: f32, width: f32, strength: f32, course: Vec2) {
+        if let Some(course) = course.try_normalize() {
+            self.push_water_contact(center, length, width, strength, course);
+        }
+    }
+
+    fn push_water_contact(&mut self, center: Vec3, radius: f32, width: f32, strength: f32, course: Vec2) {
+        if self.water_ripples.len() == MAX_WATER_RIPPLES || !center.is_finite()
+            || !radius.is_finite() || !width.is_finite() || !strength.is_finite()
+            || radius <= 0.0 || width <= 0.0 || strength <= 0.0
+        {
+            return;
+        }
+        let body_id = self.water_bodies.iter().position(|body| {
+            let [x, level, z, radius] = body.bounds;
+            (center.y - level).abs() < 0.001
+                && (center.x - x).powi(2) + (center.z - z).powi(2) <= radius * radius
+        });
+        if body_id.is_none() && center.y.abs() >= 0.001 {
+            return;
+        }
+        let index = body_id.map_or(0, |i| i + 1);
+        self.water_ripples.push([[center.x, center.z, radius, width], [strength.min(0.35), index as f32, course.x, course.y]]);
+    }
+
     /// Submits a bounded water surface. The mesh must be marked as water.
     /// The transform places its flat surface at the body's level.
-    pub fn submit_water_body(&mut self, mesh: impl Into<MeshIndex>, mut instance: InstanceRaw, body: WaterBody) {
+    pub fn submit_water_body(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, body: WaterBody) {
+        self.submit_water_body_with_shore(mesh, instance, body, (body.center.y, 0.0));
+    }
+
+    /// Submit water with a retained shoreline level and wetness from ShoreWetness.
+    pub fn submit_water_body_with_shore(&mut self, mesh: impl Into<MeshIndex>, instance: InstanceRaw, body: WaterBody, shore: (f32, f32)) {
+        self.submit_water_body_styled(mesh, instance, body, shore, 1.0);
+    }
+
+    /// Submit water with a retained shoreline level, wetness and per-body ripple/wave scale.
+    pub fn submit_water_body_styled(&mut self, mesh: impl Into<MeshIndex>, mut instance: InstanceRaw, body: WaterBody, shore: (f32, f32), wave_scale: f32) {
         let mesh = mesh.into();
         if self.water_bodies.len() == MAX_WATER_BODIES
             || !self.arena.meshes[mesh.0].traits.water
@@ -2386,11 +2563,19 @@ impl Renderer {
         {
             return;
         }
-        self.water_bodies.push(body.into());
+        let mut uniform = WaterBodyUniform::from(body);
+        let ws = if wave_scale.is_finite() { wave_scale.clamp(0.0, 2.5) } else { 1.0 };
+        let (peak, wet) = if shore.0.is_finite() && shore.1.is_finite() && shore.1 > 0.0 {
+            (shore.0.max(body.center.y), shore.1.min(1.0))
+        } else {
+            (body.center.y, 0.0)
+        };
+        uniform.shore = [peak, wet, ws, 1.0];
+        self.water_bodies.push(uniform);
         instance.set_water_index(self.water_bodies.len());
         self.submit_visible(mesh, instance, body.center, body.radius, false);
         self.uniform.water_bodies[0] = self.water_bodies.len() as f32;
-        self.uniform.water_bodies[1] = self.uniform.water_bodies[1].max(body.center.y);
+        self.uniform.water_bodies[1] = self.uniform.water_bodies[1].max(peak + 0.42);
     }
 
     /// Submits a moving instance together with its previous-frame transform so TAA and motion blur
@@ -2444,7 +2629,7 @@ impl Renderer {
             self.culled_count += 1;
             return None;
         }
-        if self.occluded(center, radius) {
+        if self.portal_culler.culls(center, radius) || self.occluded(center, radius) {
             self.culled_count += 1;
             return None;
         }
@@ -2536,7 +2721,10 @@ impl Renderer {
     }
 
     fn submit_character_inner(&mut self, id: usize, bones: &[Mat4; BONES], prev_bones: Option<&[Mat4; BONES]>, tint: [f32; 4], center: Vec3, radius: f32) {
-        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
+        let visible = radius <= 0.0
+            || (self.frustum.contains_sphere(center, radius)
+                && !self.portal_culler.culls(center, radius)
+                && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }
@@ -2572,7 +2760,7 @@ impl Renderer {
         center: Vec3,
         radius: f32,
     ) {
-        if radius > 0.0 && !self.frustum.contains_sphere(center, radius) {
+        if radius > 0.0 && (!self.frustum.contains_sphere(center, radius) || self.portal_culler.culls(center, radius)) {
             self.culled_count += 1;
             return;
         }
@@ -2612,7 +2800,10 @@ impl Renderer {
     /// Returns (inside frustum, level of the LOD mesh or `None` for the detailed one, inside the
     /// shadow map).
     fn classify_creature(&mut self, mesh_far: usize, scale: f32, center: Vec3, radius: f32) -> (bool, Option<usize>, bool) {
-        let visible = radius <= 0.0 || (self.frustum.contains_sphere(center, radius) && !self.occluded(center, radius));
+        let visible = radius <= 0.0
+            || (self.frustum.contains_sphere(center, radius)
+                && !self.portal_culler.culls(center, radius)
+                && !self.occluded(center, radius));
         if !visible {
             self.culled_count += 1;
         }
@@ -2931,6 +3122,9 @@ impl Renderer {
         if !self.water_bodies.is_empty() {
             uploader.write(&self.water_buffer, self.water_bodies.len(), [self.water_bodies.as_slice()]);
         }
+        let count = [self.water_ripples.len() as f32, 0.0, 0.0, 0.0];
+        let rings: &[[f32; 4]] = bytemuck::cast_slice(&self.water_ripples);
+        uploader.write_at(&self.water_buffer, WATER_BODY_BYTES as u64, 1 + rings.len(), [std::slice::from_ref(&count), rings]);
         if self.advanced {
             uploader.write(&self.local_lights.buffer, 1, [std::slice::from_ref(&self.local_lights_uniform)]);
         }
@@ -3709,6 +3903,10 @@ fn used_materials(meshes: &[OptimizedMesh]) -> impl Iterator<Item = usize> {
     let [snow, ice] = [crate::types::MAT_SNOW, crate::types::MAT_ICE].map(|m| used[m as usize]);
     used[crate::textures::SNOW_LAYER as usize] = snow || ice;
     used[crate::textures::ICE_LAYER as usize] = ice;
+    used[crate::textures::SAND_LAYER as usize] = used[crate::types::MAT_SAND as usize];
+    used[crate::textures::ASPHALT_LAYER as usize] = used[crate::types::MAT_ASPHALT as usize];
+    used[crate::textures::POLISHED_FLOOR_LAYER as usize] = used[crate::types::MAT_POLISHED_FLOOR as usize];
+    used[crate::textures::WOOD_FINE_LAYER as usize] = used[crate::types::MAT_WOOD_FINE as usize];
     used[crate::types::MAT_PLAIN as usize] |= snow || ice;
     (0..256).filter(move |&m| used[m])
 }

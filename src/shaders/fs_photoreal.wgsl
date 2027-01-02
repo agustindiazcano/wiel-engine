@@ -96,7 +96,14 @@ fn sunlight(coord: vec3<f32>, n_dot_l: f32, world: vec3<f32>, pixel: vec2<f32>) 
             let uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
             let e = max(abs(c.x), abs(c.y));
             if (e < 1.0 && c.z > 0.0 && c.z < 1.0) {
-                let far = textureSampleCompareLevel(far_shadow_map, shadow_sampler, uv, c.z - max(0.0014 * (1.0 - n_dot_l), 0.0005));
+                let d_ref = c.z - max(0.0014 * (1.0 - n_dot_l), 0.0005);
+                let step = 0.5 / scene.fx[0].y;
+                let far = (
+                    textureSampleCompareLevel(far_shadow_map, shadow_sampler, uv + vec2<f32>(-step, -step), d_ref)
+                    + textureSampleCompareLevel(far_shadow_map, shadow_sampler, uv + vec2<f32>( step, -step), d_ref)
+                    + textureSampleCompareLevel(far_shadow_map, shadow_sampler, uv + vec2<f32>(-step,  step), d_ref)
+                    + textureSampleCompareLevel(far_shadow_map, shadow_sampler, uv + vec2<f32>( step,  step), d_ref)
+                ) * 0.25;
                 beyond = mix(far, 1.0, smoothstep(0.85, 1.0, e));
             }
         }
@@ -106,8 +113,9 @@ fn sunlight(coord: vec3<f32>, n_dot_l: f32, world: vec3<f32>, pixel: vec2<f32>) 
 }
 
 // `shift` is the uv offset of a ray that reaches full depth.
-fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: f32) -> vec2<f32> {
-    let num_layers = 8.0;
+fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: f32, max_steps: i32) -> vec2<f32> {
+    let steps = clamp(max_steps, 4, 24);
+    let num_layers = f32(steps);
     let layer_depth = 1.0 / num_layers;
     let delta_uv = shift / num_layers;
 
@@ -115,7 +123,7 @@ fn parallax_occlusion_uv(base_uv: vec2<f32>, shift: vec2<f32>, layer: i32, lod: 
     var cur_depth = 0.0;
     var cur_height_depth = 1.0 - textureSampleLevel(mat_normal_height, mat_sampler, cur_uv, layer, lod).a;
 
-    for (var i = 0; i < 8; i = i + 1) {
+    for (var i = 0; i < steps; i = i + 1) {
         if (cur_depth >= cur_height_depth) {
             break;
         }
@@ -293,16 +301,16 @@ var<private> on_ground: bool = false;
 // Distance-attenuated WGSL Shader Twin micro-detail (< 8 m * zoom). Returns (dSlope.xy, dRough, dAlbedo).
 // Preserves the authored texture palette while adding subtle close-up micro-relief.
 fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) -> vec4<f32> {
-    if (mat_id == MAT_TERRAIN || mat_id == MAT_ROCK || mat_id == MAT_STONE) {
+    if (mat_id == MAT_TERRAIN || mat_id == MAT_ROCK || mat_id == MAT_STONE || mat_id == MAT_SAND) {
         let f1 = air_noise(uv * 22.0);
         let f2 = air_noise(uv * 54.0 + 13.1);
         let gx = (air_noise(uv * 22.0 + vec2<f32>(0.12, 0.0)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.3, 0.0)) - f2);
         let gy = (air_noise(uv * 22.0 + vec2<f32>(0.0, 0.12)) - f1) + 0.5 * (air_noise(uv * 54.0 + vec2<f32>(13.1, 0.2)) - f2);
-        // Snow/ice crystal micro-glints on bright cold surfaces (`ANTARCTICA`).
-        let glint = select(0.0, step(0.965, air_hash(floor(p.xz * 48.0 + p.y * 12.0))) * -0.45, luma_base > 0.58 && mat_id == MAT_TERRAIN);
+        // Snow/ice/quartz crystal micro-glints on bright cold or sandy surfaces.
+        let glint = select(0.0, step(0.965, air_hash(floor(p.xz * 48.0 + p.y * 12.0))) * -0.45, (luma_base > 0.58 && mat_id == MAT_TERRAIN) || mat_id == MAT_SAND);
         return vec4<f32>(gx * 1.1, gy * 1.1, glint + (f2 - 0.5) * 0.07, (f1 - 0.5) * 0.06);
     }
-    if (mat_id == MAT_CONCRETE) {
+    if (mat_id == MAT_CONCRETE || mat_id == MAT_ASPHALT) {
         let f1 = air_noise(uv * 26.0);
         let gx = air_noise(uv * 26.0 + vec2<f32>(0.14, 0.0)) - f1;
         let gy = air_noise(uv * 26.0 + vec2<f32>(0.0, 0.14)) - f1;
@@ -311,6 +319,14 @@ fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) 
     if (mat_id == MAT_WOOD || mat_id == MAT_BARK) {
         let fiber = sin(uv.x * 110.0 + air_noise(uv * 16.0) * 5.0);
         return vec4<f32>(fiber * 0.16, (air_noise(uv * 28.0) - 0.5) * 0.12, fiber * 0.03, fiber * 0.02);
+    }
+    if (mat_id == MAT_POLISHED_FLOOR) {
+        let sheen = air_noise(uv * 14.0) - 0.5;
+        return vec4<f32>(0.0, 0.0, sheen * 0.015, 0.0);
+    }
+    if (mat_id == MAT_WOOD_FINE) {
+        let fiber = sin(uv.y * 96.0 + air_noise(uv * 10.0) * 3.0);
+        return vec4<f32>(fiber * 0.04, 0.0, fiber * 0.015, fiber * 0.01);
     }
     if (mat_id == MAT_MOLDED || mat_id == MAT_ANODIZED || mat_id == MAT_GUNMETAL) {
         // Subtle roughness-only micro-variation so smooth anodized/painted industrial panels stay crisp.
@@ -330,8 +346,9 @@ fn shader_twin_detail(p: vec3<f32>, uv: vec2<f32>, mat_id: u32, luma_base: f32) 
 // camera, `mp` = material_params.
 fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, texture_n: vec3<f32>, mp: vec4<f32>, v: vec3<f32>, fog_col: vec3<f32>) -> vec4<f32> {
     let l = scene.sun_dir.xyz;
-    var roughness = clamp(ar.a, 0.10, 0.98);
-    var base = clamp(in.tint.rgb * ar.rgb * 2.0, vec3<f32>(0.0), vec3<f32>(1.25));
+    let wet = shore_wetness(in.world_pos.xyz, in.mat_id);
+    var roughness = mix(clamp(ar.a, 0.08, 0.98), 0.36, wet);
+    var base = clamp(in.tint.rgb * ar.rgb * mix(2.0, 1.08, wet), vec3<f32>(0.0), vec3<f32>(1.25));
     var n = texture_n;
     var ao = texture_ao;
     var contact = 1.0;
@@ -357,7 +374,7 @@ fn shade(in: VertexOutput, ar: vec4<f32>, texture_ao: f32, geo_n: vec3<f32>, tex
         // Skylighting keeps roofed interiors dry!
         let rain_wet = scene.fx[2].w * smoothstep(0.32, 0.72, sky_vis);
         if (rain_wet > 0.0) {
-            if (geo_n.y > 0.6 && (in.mat_id <= MAT_WOOD || in.mat_id == MAT_CONCRETE || in.mat_id == MAT_ROCK || in.mat_id == MAT_RESIN)) {
+            if (geo_n.y > 0.6 && (in.mat_id <= MAT_WOOD || in.mat_id == MAT_CONCRETE || in.mat_id == MAT_ROCK || in.mat_id == MAT_RESIN || in.mat_id == MAT_SAND || in.mat_id == MAT_ASPHALT)) {
                 let level = smoothstep(0.90, 0.99, geo_n.y);
                 let pool = smoothstep(0.42, 0.56, air_noise(in.world_pos.xz * 0.33) * 0.7 + air_noise(in.world_pos.xz * 1.31) * 0.3 + (0.5 - texture_ao) * 0.10) * level * rain_wet;
                 base = base * mix(1.0, 0.55, max(pool, rain_wet * 0.55));
@@ -691,8 +708,8 @@ fn settle(s: Surface, geo_n: vec3<f32>, cap: f32) -> Surface {
 
 // What is left of the tiles of the ground fades with the distance.
 fn quiet(c: vec3<f32>, id: u32, dist: f32) -> vec3<f32> {
-    if (id != MAT_TERRAIN && id != MAT_ROCK) {
-        if (on_ground) {
+    if (id != MAT_TERRAIN && id != MAT_ROCK && id != MAT_SAND) {
+        if (on_ground || id == MAT_ASPHALT) {
             return mix(c, vec3<f32>(0.5), smoothstep(20.0, 90.0, dist) * 0.75);
         }
         return c;
@@ -720,7 +737,7 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
     var large = vec3<f32>(1.0);
     if (FX) {
         suv.lod = clamp(suv.lod + scene.fx[5].x, 0.0, 9.0);
-        if (scene.fx[5].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK || in.mat_id == MAT_STONE)) {
+        if (scene.fx[5].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK || in.mat_id == MAT_STONE || in.mat_id == MAT_SAND)) {
             large = textureSampleLevel(mat_albedo_rough, mat_sampler, suv.uv.yx * 0.117 + 0.37, layer, max(suv.lod - 3.1, 1.0)).rgb;
             large = clamp(0.35 + 1.30 * large, vec3<f32>(0.6), vec3<f32>(1.4));
         }
@@ -758,7 +775,7 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
         fine = 1.0 - smoothstep(scene.fx[0].w * 0.70, scene.fx[0].w * 0.98, dist);
     }
     var pom_shadow = 1.0;
-    let natural = FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK);
+    let natural = FX && scene.fx[6].y > 0.0 && (in.mat_id == MAT_TERRAIN || in.mat_id == MAT_ROCK || in.mat_id == MAT_SAND);
     var apart = Copies(vec2<f32>(0.0), vec2<f32>(0.0), 0.0);
     var near_copy = vec2<f32>(0.0);
     if (natural) {
@@ -770,7 +787,8 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
     if (has_tbn && mp.y > 0.0 && pom_fade > 0.01 && (!FX || scene.fx[2].z > 0.0)) {
         let shift = vec2<f32>(dot(v, t_vec), dot(v, b_vec)) / max(facing, 0.28) * (mp.y * pom_fade);
         if (length(shift) * TEX_SIZE > 0.5 * exp2(suv.lod - scene.fx[9].y)) {
-            uv = parallax_occlusion_uv(uv + near_copy, shift, layer, suv.lod) - near_copy;
+            let pom_steps = select(8, i32(clamp(scene.fx[2].z, 4.0, 24.0)), FX);
+            uv = parallax_occlusion_uv(uv + near_copy, shift, layer, suv.lod, pom_steps) - near_copy;
             if (FX && (local_lights.extra.z & 8u) != 0u) {
                 let l_sun = scene.sun_dir.xyz;
                 let l_face = dot(l_sun, geo_n);
@@ -837,8 +855,10 @@ fn surface(in: VertexOutput, dpx: vec3<f32>, dpy: vec3<f32>, dp1: vec3<f32>, dp2
     let ny = slope.y * normal_strength;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.01));
     let n = select(geo_n, normalize(t_vec * nx + b_vec * ny + geo_n * nz), has_tbn);
+    // Native BC5 (RGTC2) textures return b=0; guard cavity AO so BC5 normal arrays stay un-darkened.
+    let tex_ao = select(nh.b, 1.0, nh.b < 0.01);
 
-    return settle(Surface(in.tint.rgb, ar, nh.b * pom_shadow, n, mp), geo_n, snow_cap(in, n, nh.a));
+    return settle(Surface(in.tint.rgb, ar, tex_ao * pom_shadow, n, mp), geo_n, snow_cap(in, n, nh.a));
 }
 
 @fragment

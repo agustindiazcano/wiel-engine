@@ -2,9 +2,45 @@
 
 > **Last updated**: 2027-01-02
 
+## Atmosphere, temporal volumetric clouds, indoor portal culling, glossy floors & footprint decals (2027-01-02)
+
+Completed two atomic local commits on `main` (pending author approval before push/tag):
+- **`b7613db` (Atmosphere, Fog, Clouds, Impostors & Indoor Portal Culling)**:
+  - Added `AtmosphereFx` + `Renderer::set_atmosphere_fx` (zero breaking changes to `SceneLook` for `v0.1.33`), 1 m HL2-style dual-zone fog + animated 3D world-space fBm mist in `froxel.wgsl`/`common.wgsl`, temporal volumetric cloud amortization/reprojection with 5 vertical profiles (`Cumulus`, `Stratus`, `Anvil`, `Cirrus`, `ValleyMist`), internal `cloud_flash` single-scattering glow, and `Sky::Space` procedural nebula + aurora/ion-storm ribbons.
+  - Raised `MAX_IMPOSTOR_MESHES` to `64` and `MAX_IMPOSTOR_INSTANCES` to `16384`, and wired `RoomPortal` / `PortalCuller` into `Renderer::set_indoor_portals`.
+  - Verified: `cargo check --all-targets` (0 warnings), `occlusion` (9/9 passed), `scene_shaders_validate` (passed).
+- **`0ead1f9` (Glossy Interior Floors & `<35 m` Normal-Mapped Footprints/Tire Tracks)**:
+  - Added `MAT_POLISHED_FLOOR` (`29`, `POLISHED_FLOOR_LAYER = 24`, roughness `0.08..0.18`) and `MAT_WOOD_FINE` (`30`, `WOOD_FINE_LAYER = 25`, roughness `0.18..0.28`), preserving `MAT_COUNT = 19` and lowering the `fs_photoreal.wgsl` roughness clamp to `0.08`.
+  - Raised `MAX_DECALS` to `1024` with ring-buffer wrap, added `DecalKind::FootprintLeft` / `FootprintRight` (early distance-culled `> 35 m` with `28..35 m` fade and analytic recessed boot-tread normals) and upgraded `TireTrack`.
+  - Verified: `cargo check --all-targets` (0 warnings), `scene_shaders_validate` + `decals::tests` + `textures::tests::compressed_layers_stay_close` (all 26 layers passed, including `ASPHALT_LAYER` tuned to `25.5 dB`).
+
+## Preset-scaled POM steps, display gamma & live PresentMode (2027-01-02)
+
+Added `Quality::pom_steps` (`0/8/12/16/24` wired to `parallax_occlusion_uv` in `fs_photoreal.wgsl`), `Quality::gamma` (`0.75..=1.35` wired through `post.rs`/`post.wgsl`), and `Renderer::set_present_mode` / `set_vsync_mode` with graceful adapter fallback (`Immediate` -> `Mailbox` -> `Fifo`). Verified via `cargo check --all-targets` and `quality::tests` + `scene_shaders_validate` (3/3 passed).
+
+## Visual audit wins, full-spectrum water & POM/BC5 textures (2027-01-02)
+
+Implemented the low-cost visual audit wins and next-phase water/material updates while preserving all local water optics/shoreline/contact work:
+- **Post-processing & quality (`src/shaders/post.wgsl`, `src/post.rs`, `src/renderer.rs`, `src/quality.rs`)**: moved CAS sharpen after tonemap in perceptual space, replaced 1-texel auto-exposure with a 4-quadrant average, added 3-way lift/gamma/gain in `apply_grade`, bound `far_shadow_map` (`@binding(9)`) + `far_light_view_proj` in `fs_shafts` up to 130 m, and enabled `Tonemap::Agx` by default in `Quality::low()` (inherited by `LOW+`; classic modes remain `Aces`).
+- **Shadows & clouds (`src/shaders/fs_photoreal.wgsl`, `common.wgsl`, `sky.wgsl`)**: upgraded `far_shadow_map` in `sunlight()` to 2×2 PCF and shared `cloud_vol_density()` in `common.wgsl` so `cloud_shade()` matches visible 3D Nubis3 clouds.
+- **Water & PBR materials (`src/ocean.rs`, `src/types.rs`, `src/textures.rs`)**: added `WaterPalette::AMAZON`, `DARK_RIVER`, `LIGHT_CLAY`, `ABYSSAL`, and `with_rgb_tint()`; added `MAT_SAND` (`27`, `SAND_LAYER`) and `MAT_ASPHALT` (`28`, `ASPHALT_LAYER`) with POM heightfields and self-shadowing (preserving `MAT_COUNT = 19` and partial `WTX` pack overrides); and enabled native `Bc5RgUnorm` upload for `WTX_FLAG_BC7_BC5` without CPU decode/BC7 re-encode.
+- **Verification**: `cargo check --all-targets` and 7/7 focused tests (`scene_shaders_validate`, `quality::tests`, `textures::tests` including native BC5 upload roundtrip) passed, plus Wiel RTS Vulkan High/Toaster tours on Intel UHD Graphics 620. Changes remain local pending author approval.
+
+## Live water controls & shoreline breakup (2027-01-02)
+
+Added `WaterPalette::reflection` and `WaterPalette::with_controls(clarity, reflection, refraction)` (packing reflection in `optics.foam.w` with zero uniform layout growth) plus `Renderer::submit_water_body_styled` for per-body ripple/wave scaling (`shore.z`). Softened the shoreline contact edge in `water_refraction.wgsl` (fading shallow ground intersections cleanly instead of drawing an unfeathered reflection rim), broke up shoreline foam into sparse world-space patches across `common.wgsl`, `water_refraction.wgsl`, and `water_fft.wgsl`, and extended noise-modulated `shore_wetness` to both bounded lakes and the global sea. Verified via `cargo check --all-targets` and Wiel RTS High/Toaster Vulkan tours.
+
 ## Shoreline and water authoring requirements (2027-01-02)
 
-Track reusable rendering for shoreline coverage, independently adjustable reflection and transmission, live optics and wave updates, and mixed liquid and ice environments.
+Recorded renderer requirements for softer shoreline coverage and broken-up foam, independently adjustable reflection and transmission, live wave and optics updates, and reusable support for large swell and mixed ice and liquid surfaces. Game-side editor workflows, habitat presets and aquatic species are tracked in the game plan. This was a documentation update.
+
+## Falling water contacts and drying shorelines (2027-01-01)
+
+Bounded water bodies can submit a coast with a retained high-water level and decaying wetness. The shared surface mask applies within the body footprint and modulates the terrain material in High and Toaster. A focused Rust test passed for rising water, the hold interval, decay and full drying. The fixed-camera lake tour captured the effect in High and Toaster on Vulkan. Directional hull contacts share the ring buffer and bend the existing water normal along two arms trailing the hull course. The game High capture and four aligned contacts verified the prototype on OPEN SEA. The engine workspace all-targets check, focused shore test, game all-targets check and iter build passed locally. Ocean wave run-up, lens droplets, persistent foam and underwater exit rays are separate follow-ups.
+
+## Water contact preview (2027-01-01)
+
+The shared water shader adds procedural rain ring normals and consumes up to 16 expanding contacts per frame. Contacts resolve to the submitted body by elevation and footprint. The refracted foam band uses depth normal to the water surface. The game supplies rain intensity and contact positions using the local Cargo patch. The game all-targets check and iter build passed, and the two-lake game tour captured both High and Toaster on Intel UHD 620 with Vulkan. Other backends, GPU timing, persistent wakes, wet banks, lens droplets and underwater exit rays remain open.
 
 ## Water optics and refraction (2027-01-01)
 

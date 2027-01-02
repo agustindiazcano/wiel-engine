@@ -108,6 +108,7 @@ struct FroxelParams {
     flash_dir: [f32; 4],
     dims: [u32; 4],
     fog_color: [f32; 4],
+    mist_params: [f32; 4],
 }
 
 /// Camera and lighting frame inputs for froxel volumetric injection.
@@ -120,6 +121,9 @@ pub struct FroxelView {
     pub sun_color: [f32; 3],
     pub fog_color: [f32; 3],
     pub fog_density: f32,
+    pub mist_speed: f32,
+    pub mist_height: f32,
+    pub wind: [f32; 2],
     pub flash_pos: [f32; 4],
     pub flash_dir: [f32; 4],
     pub time: f32,
@@ -617,7 +621,8 @@ impl LocalLights {
             flash_pos: v.flash_pos,
             flash_dir: v.flash_dir,
             dims: [frox.dims.0, frox.dims.1, frox.dims.2, v.plain as u32],
-            fog_color: [v.fog_color[0], v.fog_color[1], v.fog_color[2], 0.08],
+            fog_color: [v.fog_color[0], v.fog_color[1], v.fog_color[2], 1.0 / v.mist_height.max(0.5)],
+            mist_params: [v.mist_speed.max(0.0), v.mist_height.clamp(0.5, 40.0), v.wind[0], v.wind[1]],
         };
         queue.write_buffer(&self.froxel_params_buf, 0, crate::uploads::payload(crate::uploads::Kind::Buffer, bytemuck::bytes_of(&params)));
 

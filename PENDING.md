@@ -5,6 +5,20 @@
 - [x] Add six optical water palettes and per-body optics for analytic water and FFT oceans.
 - [x] Resolve opt-in water refraction from current opaque HDR color and guard displaced samples with full-resolution scene depth.
 - [ ] Measure the optional opaque copy and refraction pass. Extend underwater exit-ray integration and implement interactive wakes and splashes.
+- [x] Water interaction first pass (T1) — add bounded analytic contact rings and procedural rain normals in analytic and FFT water. Use opaque depth to shape refracted shoreline foam. Game captures passed in High and Toaster on Vulkan.
+- [x] Verify the bounded-water shoreline history in the High and Toaster game captures on Vulkan.
+- [ ] Extend wetness to ocean wave run-up after choosing a surface signal that matches the rendered waves.
+- [x] Prototype directional wake normals in the bounded contact buffer. Verify heading and trail in the game HIGH capture.
+- [x] Improve shoreline coverage and foam breakup at actual ground intersections. Compare shallow beaches, steep banks and elevated bodies on the analytic and refracted paths.
+- [x] Keep live optical and wave updates independent for global and local water. Support separate clarity, reflection and refraction controls and check their response in the blend and refracted paths.
+- [x] Visual audit wins (~0–0.2 ms): post-tonemap CAS sharpen, 4-quadrant auto-exposure, 3-way lift/gamma/gain in `apply_grade`, `AgX` default on `LOW+`, 2×2 PCF on `far_shadow_map` + `fs_shafts` up to `130 m`, and synced `cloud_shade()` / `cloud_vol_density()`.
+- [x] Full-spectrum water palettes (`AMAZON`, `DARK_RIVER`, `LIGHT_CLAY`, `ABYSSAL` + `WaterPalette::with_rgb_tint`), POM `MAT_SAND` / `MAT_ASPHALT` procedural layers (preserving partial `WTX` overrides), and native `Bc5RgUnorm` upload without CPU decode/BC7 re-encode in `src/textures.rs`.
+- [x] Display & quality controls: preset-scaled `Quality::pom_steps` (`8/12/16/24` in `fs_photoreal.wgsl`), `Quality::gamma` (`post.rs`/`post.wgsl`), and `Renderer::set_present_mode` / `set_vsync_mode` (`renderer.rs`).
+- [x] Atmosphere, 1 m fog, temporal volumetric clouds, space storms, 64-mesh impostors & indoor portal culling (`AtmosphereFx`, `Renderer::set_atmosphere_fx`, `Renderer::set_indoor_portals`, `RoomPortal`/`PortalCuller`, 5 cloud profiles `Cumulus`/`Stratus`/`Anvil`/`Cirrus`/`ValleyMist`, `cloud_flash`, `Sky::Space` nebula/ion ribbons, animated 3D fBm froxel mist, `MAX_IMPOSTOR_MESHES = 64` / `16384`).
+- [x] Glossy interior floors & `<35 m` normal-mapped decals: `MAT_POLISHED_FLOOR` (`29`), `MAT_WOOD_FINE` (`30`) preserving `MAT_COUNT = 19`, `MAX_DECALS = 1024` ring buffer, and `DecalKind::FootprintLeft` / `FootprintRight` (`< 35 m` distance-culled) + `TireTrack`.
+- [ ] Support reusable long-swell and wind-wave composition, plus transitions between liquid water, thin ice, floes and frozen surfaces. Reuse instancing, animation and LOD for submerged vegetation and aquatic fauna.
+- [ ] Next water stage — tune the directional hull wake prototype and add persistent advected foam, lens droplets and underwater surface exit.
+- [ ] Check the other graphics backends and measure water contact cost before adding a simulation grid.
 
 - [ ] Improve shoreline coverage and foam breakup at actual ground intersections. Compare shallow beaches, steep banks and elevated bodies on the analytic and refracted paths.
 - [ ] Keep live optical and wave updates independent for global and local water. Support separate clarity, reflection and refraction controls and check their response in the blend and refracted paths.

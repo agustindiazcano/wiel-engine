@@ -9,7 +9,7 @@ struct DecalInstance {
     @location(2) norm_rot: vec4<f32>,
     // rgba = linear tint (a = opacity * fade)
     @location(3) color: vec4<f32>,
-    // x = kind (0 bullet, 1 scorch, 2 crater, 3 blood, 4 acid, 5 footprint, 6 tire), y = thickness, zw = reserved
+    // x = kind (0 bullet, 1 scorch, 2 crater, 3 blood, 4 acid, 5 footprint, 6 tire, 7 footprint_left, 8 footprint_right), y = thickness, zw = reserved
     @location(4) kind_thick: vec4<f32>,
 };
 
@@ -82,8 +82,14 @@ fn fs_decal(in: DecalOut) -> @location(0) vec4<f32> {
     if (r >= 1.0) {
         discard;
     }
-    let depth_fade = 1.0 - smoothstep(0.65, 1.0, abs(ly));
     let kind = u32(in.kind_thick.x + 0.5);
+    let is_foot = kind == 5u || kind == 7u || kind == 8u;
+    let dist = distance(world_p, scene.camera_pos.xyz);
+    if (is_foot && dist > 35.0) {
+        discard;
+    }
+    let foot_fade = select(1.0, 1.0 - smoothstep(28.0, 35.0, dist), is_foot);
+    let depth_fade = (1.0 - smoothstep(0.65, 1.0, abs(ly))) * foot_fade;
     let n1 = air_noise(p2 * 4.5 + in.center_r.xz * 1.7);
     let n2 = air_noise(p2 * 11.0 + in.center_r.zx * 3.1);
     let light = scene.sun_color.rgb * max(dot(in.norm_rot.xyz, scene.sun_dir.xyz), 0.0) + scene.sky_color.rgb * scene.sun_dir.w;
@@ -121,32 +127,51 @@ fn fs_decal(in: DecalOut) -> @location(0) vec4<f32> {
         let core = 1.0 - smoothstep(0.25, 0.85, edge);
         col = in.color.rgb * (1.25 + 1.4 * core * n2);
         alpha = core * 0.88;
-    } else if (kind == 5u) {
-        // Boot sole impression: elongated heel + forefoot with horizontal lug tread.
-        let ax = abs(p2.x);
-        let arch = 1.0 - 0.28 * exp(-pow((p2.y + 0.08) * 3.8, 2.0));
-        let half_w = 0.42 * arch * sqrt(max(1.0 - p2.y * p2.y * 1.18, 0.0));
-        let sole = (1.0 - smoothstep(half_w * 0.72, half_w + 0.06, ax)) * step(abs(p2.y), 0.90);
-        let lugs = 0.68 + 0.32 * smoothstep(-0.2, 0.45, sin(p2.y * 26.0));
-        let rim = smoothstep(half_w * 0.62, half_w, ax) * sole;
-        col = in.color.rgb * mix(0.65, 1.05, rim) * light;
-        alpha = sole * lugs * 0.72;
+    } else if (is_foot) {
+        // Normal-mapped recessed boot tread (left/right mirrored arch) with cavity AO and raised rim lip.
+        let mirror_x = select(p2.x, -p2.x, kind == 8u);
+        let arch_shift = -0.06 * exp(-pow((p2.y + 0.08) * 3.4, 2.0));
+        let mx = mirror_x - arch_shift;
+        let ax = abs(mx);
+        let arch = 1.0 - 0.30 * exp(-pow((p2.y + 0.08) * 3.8, 2.0));
+        let half_w = 0.42 * arch * sqrt(max(1.0 - p2.y * p2.y * 1.16, 0.0));
+        let sole = (1.0 - smoothstep(half_w * 0.68, half_w + 0.05, ax)) * (1.0 - smoothstep(0.84, 0.94, abs(p2.y)));
+        let rim = smoothstep(half_w * 0.60, half_w + 0.02, ax) * (1.0 - smoothstep(half_w + 0.02, half_w + 0.14, ax)) * (1.0 - smoothstep(0.84, 0.96, abs(p2.y)));
+        // Recessed horizontal lug tread pattern + heel divider.
+        let heel_gap = 1.0 - 0.65 * exp(-pow((p2.y + 0.12) * 14.0, 2.0));
+        let lug_phase = p2.y * 26.0;
+        let lugs = 0.55 + 0.45 * smoothstep(-0.15, 0.40, sin(lug_phase));
+        let lug_slope = cos(lug_phase) * 0.55 * sole;
+        let rim_nx = sign(mx) * (rim * 0.9 - sole * smoothstep(half_w * 0.55, half_w, ax) * 0.7);
+        let rim_nz = sign(p2.y) * smoothstep(0.70, 0.90, abs(p2.y)) * (rim - sole) * 0.5 + lug_slope;
+        let boot_n = normalize(basis * vec3<f32>(rim_nx * 0.85, 1.0, rim_nz * 0.85));
+        let ndl = max(dot(boot_n, scene.sun_dir.xyz), 0.0);
+        let boot_light = scene.sun_color.rgb * ndl + scene.sky_color.rgb * scene.sun_dir.w;
+        // Deep cavity AO in tread recesses + bright sunlit lip highlight.
+        let cavity_ao = mix(0.56, 0.92, lugs * heel_gap);
+        let shade_k = mix(cavity_ao, 1.18, rim);
+        col = in.color.rgb * shade_k * boot_light;
+        alpha = clamp(sole * (0.48 + 0.34 * lugs * heel_gap) + rim * 0.34, 0.0, 0.90);
     } else {
-        // Tire tread track: rectangular contact patch with chevron lug pattern.
+        // Normal-mapped tire tread track: parallel chevron lugs, center groove and smooth edge falloff.
         let ax = abs(p2.x);
         let ay = abs(p2.y);
-        let tread_box = (1.0 - smoothstep(0.46, 0.64, ax)) * (1.0 - smoothstep(0.76, 0.96, ay));
-        let chevron = 0.55 + 0.45 * smoothstep(-0.15, 0.45, sin(p2.y * 18.0 + ax * 10.0));
-        let center_groove = 1.0 - 0.35 * (1.0 - smoothstep(0.03, 0.11, ax));
-        col = in.color.rgb * (0.78 + 0.22 * n1) * light;
-        alpha = tread_box * chevron * center_groove * 0.68;
+        let tread_box = (1.0 - smoothstep(0.42, 0.64, ax)) * (1.0 - smoothstep(0.74, 0.96, ay));
+        let chev_phase = p2.y * 18.0 + ax * 10.0;
+        let chevron = 0.50 + 0.50 * smoothstep(-0.18, 0.42, sin(chev_phase));
+        let center_groove = 1.0 - 0.42 * (1.0 - smoothstep(0.03, 0.11, ax));
+        let shoulder = smoothstep(0.28, 0.40, ax) * (1.0 - smoothstep(0.42, 0.56, ax));
+        let tread_n = normalize(basis * vec3<f32>(sign(p2.x) * (shoulder - 0.15) * 0.45, 1.0, cos(chev_phase) * 0.52 * tread_box));
+        let tire_light = scene.sun_color.rgb * max(dot(tread_n, scene.sun_dir.xyz), 0.0) + scene.sky_color.rgb * scene.sun_dir.w;
+        let cavity = mix(0.60, 1.05, chevron * center_groove);
+        col = in.color.rgb * cavity * (0.86 + 0.14 * n1) * tire_light;
+        alpha = tread_box * (0.42 + 0.34 * chevron * center_groove) * 0.85;
     }
 
     alpha = alpha * in.color.a * depth_fade;
     if (alpha < 0.01) {
         discard;
     }
-    let dist = distance(world_p, scene.camera_pos.xyz);
     let fog = fog_factor(dist);
     col = mix(col, scene.fog_color.rgb, fog);
     return vec4<f32>(view_filter(col) * alpha, alpha);

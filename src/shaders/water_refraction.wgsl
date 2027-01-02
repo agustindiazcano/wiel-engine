@@ -26,7 +26,7 @@ fn guarded_water_hit(pixel: vec2<i32>, surface: vec3<f32>, plane: vec3<f32>, loc
         return -1.0;
     }
     if (local_id > 0u) {
-        let bounds = water_bodies[local_id - 1u].bounds;
+        let bounds = water_interaction.bodies[local_id - 1u].bounds;
         if (!body_contains(bounds, (eye + entry_z * ray).xz) || local_water_at(hit) != local_id) {
             return -1.0;
         }
@@ -42,7 +42,7 @@ fn resolve_water(in: VertexOutput, w: WaterSurface, shadow: f32, geometry_normal
     var optics = ocean_optics();
     var level = 0.0;
     if (local_id > 0u) {
-        let body = water_bodies[local_id - 1u];
+        let body = water_interaction.bodies[local_id - 1u];
         optics = body.optics;
         level = body.bounds.y;
     }
@@ -55,6 +55,12 @@ fn resolve_water(in: VertexOutput, w: WaterSurface, shadow: f32, geometry_normal
     let base = guarded_water_hit(base_pixel, p, geometry_normal, local_id);
     var path = base;
     if (path < 0.0) {
+        // Right at the ground-water intersection (within 1.2 cm), fade cleanly into the wet bank
+        // instead of drawing an unfeathered bright sky reflection rim.
+        let raw_depth = textureLoad(opaque_water_depth, base_pixel, 0);
+        if (raw_depth < 1.0) {
+            return vec4<f32>(0.0);
+        }
         return w.layer;
     }
 
@@ -98,12 +104,23 @@ fn resolve_water(in: VertexOutput, w: WaterSurface, shadow: f32, geometry_normal
     }
     let trans = water_transmittance(optics, path);
     let through = source * trans + water_scatter_lit(optics, water_light(0.35 + 0.65 * shadow), path) * (1.0 - trans);
-    let shore = 1.0 - smoothstep(0.02, 0.65, base);
-    let lace = smoothstep(0.30, 0.75, w.foam_noise + shore * 0.28);
-    let foam = shore * lace * 0.65;
-    let color = w.layer.rgb + through * (1.0 - w.layer.a);
+    let ray = normalize(p - scene.camera_pos.xyz);
+    let depth = base * abs(dot(ray, geometry_normal));
+    // Softly feather the water surface layer right at the ground contact line so there is no hard rim.
+    let edge_fade = smoothstep(0.0, 0.11, depth);
+    // Break up shoreline foam into sparse, organic pockets so the bank is never ringed by a uniform line.
+    let t = scene.camera_pos.w;
+    let patch_a = sin(p.x * 0.43 + p.z * 0.31 + w.foam_noise * 2.4);
+    let patch_b = cos(p.x * 0.21 - p.z * 0.57 + t * 0.32);
+    let patch_mask = smoothstep(0.50, 0.86, 0.5 + 0.5 * patch_a * patch_b);
+    let reach = 0.16 + 0.12 * patch_mask;
+    let shore = smoothstep(0.025, 0.085, depth) * (1.0 - smoothstep(0.085, reach, depth));
+    let wash = 0.5 + 0.5 * sin(depth * 22.0 + w.foam_noise * 6.5 - t * 2.2);
+    let lace = smoothstep(0.52, 0.86, w.foam_noise + wash * 0.20);
+    let foam = shore * lace * patch_mask * 0.32;
+    let color = w.layer.rgb * edge_fade + through * (1.0 - w.layer.a * edge_fade);
     // The rasterized mesh covers this sample. Its resolved background is already in the color.
-    return vec4<f32>(mix(color, water_light(shadow) * optics.foam.rgb * 0.9, foam), 1.0);
+    return vec4<f32>(mix(color, water_light(shadow) * optics.foam.rgb * 0.84, foam), 1.0);
 }
 
 fn refraction_shadow(in: VertexOutput) -> f32 {

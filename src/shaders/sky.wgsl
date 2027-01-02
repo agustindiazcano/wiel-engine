@@ -75,42 +75,37 @@ fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
     return out;
 }
 
-// Fast 3-octave billowing noise for 3D volumetric clouds.
-fn cloud_shape(p0: vec2<f32>) -> f32 {
-    let p1 = vec2<f32>(p0.x * 1.6 - p0.y * 1.2, p0.x * 1.2 + p0.y * 1.6) + vec2<f32>(3.1, 7.7);
-    let p2 = vec2<f32>(p1.x * 1.6 - p1.y * 1.2, p1.x * 1.2 + p1.y * 1.6) + vec2<f32>(3.1, 7.7);
-    return 0.56 * vnoise(p0) + 0.28 * vnoise(p1) + 0.16 * vnoise(p2);
-}
+// `cloud_shape` and `cloud_vol_density` are defined in `common.wgsl` so ground shadows stay synced.
 
-// Nubis3-inspired 3D volumetric cumulus density at altitude `h` (0..1 within slab).
-fn cloud_vol_density(pos: vec3<f32>, h: f32, detailed: bool) -> f32 {
-    let drift = scene.camera_pos.w * 0.008;
-    let p = pos.xz * 0.00185 + vec2<f32>(drift, drift * 0.4);
-    let shape = select(fbm2(p), cloud_shape(p), detailed);
-    // Cumulus vertical profile: flat condensed base, tall sculpted cauliflower towers.
-    let height_grad = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.38, 1.0, h));
-    let base_cover = smoothstep(0.51, 0.76, shape * (0.82 + 0.32 * height_grad) * height_grad);
-    if (base_cover <= 0.004) {
-        return 0.0;
-    }
-    if (!detailed) {
-        return base_cover;
-    }
-    let erode = vnoise(p * 5.6 + vec2<f32>(h * 2.6, -h * 1.9));
-    return max(base_cover - erode * 0.38 * (1.0 - base_cover * 0.55), 0.0);
-}
-
-// Nubis3-style 3D volumetric raymarched clouds with dual-lobe HG + powder multi-scattering.
-fn volumetric_clouds(dir: vec3<f32>, col: vec3<f32>, up: f32, sun: f32, l: vec3<f32>, high: bool, pixel: vec2<f32>) -> vec3<f32> {
-    if (up < 0.025) {
+// Nubis3-style 3D volumetric raymarched clouds with dual-lobe HG + powder multi-scattering,
+// internal cloud lightning single-scattering, and temporal amortization for UHD 620.
+fn volumetric_clouds(dir: vec3<f32>, col: vec3<f32>, up: f32, sun: f32, l: vec3<f32>, high: bool, pixel: vec2<f32>, allow_temporal: bool) -> vec3<f32> {
+    let ctype = u32(round(clamp(scene.cloud_params.w, 0.0, 4.0)));
+    let min_up = select(0.025, 0.004, ctype == 4u);
+    if (up < min_up || scene.cloud_params.x <= 0.005) {
         return col;
     }
-    let y_bot = 620.0;
-    let y_top = 1280.0;
-    let dy = max(dir.y, 0.085);
+    let thick = clamp(scene.cloud_params.y, 0.2, 2.5);
+    var y_bot = max(scene.cloud_params.z, 120.0);
+    var slab_h = 660.0 * thick;
+    if (ctype == 1u) {
+        slab_h = 320.0 * thick;
+    } else if (ctype == 2u) {
+        slab_h = 1120.0 * thick;
+    } else if (ctype == 3u) {
+        y_bot = max(y_bot, 1350.0);
+        slab_h = 180.0 * thick;
+    } else if (ctype == 4u) {
+        y_bot = min(scene.cloud_params.z, 95.0);
+        slab_h = 150.0 * thick;
+    }
+    let y_top = y_bot + slab_h;
+    let dy = max(dir.y, select(0.085, 0.035, ctype == 4u));
     let t0 = y_bot / dy;
     let t1 = y_top / dy;
-    let steps = select(8, 14, high);
+    // Amortized step count when TAA temporal history is valid to keep UHD 620 frame times steady.
+    let temporal_on = allow_temporal && FX && scene.fx[5].w > 0.5;
+    let steps = select(select(8, 14, high), select(6, 10, high), temporal_on);
     let dt = (t1 - t0) / f32(steps);
     let dt_ext = min(dt, 175.0);
     let jitter = screen_noise(pixel);
@@ -123,13 +118,16 @@ fn volumetric_clouds(dir: vec3<f32>, col: vec3<f32>, up: f32, sun: f32, l: vec3<
     let phase = mix(hg_back, hg_fwd, 0.74);
     let neutral = dot(scene.sky_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let ambient_sky = mix(vec3<f32>(neutral), sky_zenith() * 1.35, 0.50);
+    let flash_int = scene.cloud_flash.w;
+    let flash_pos = scene.cloud_flash.xyz;
+    let ext_scale = select(0.0072, 0.0036, ctype == 3u);
 
     for (var i = 0; i < steps; i = i + 1) {
         if (trans < 0.03) {
             break;
         }
         let pos = dir * t;
-        let h = clamp((pos.y - y_bot) / (y_top - y_bot), 0.0, 1.0);
+        let h = clamp((pos.y - y_bot) / max(slab_h, 1.0), 0.0, 1.0);
         let d = cloud_vol_density(pos, h, true);
         if (d > 0.004) {
             // Fast 2-octave sun self-shadowing + powder effect (Nubis multi-scatter approximation).
@@ -141,21 +139,46 @@ fn volumetric_clouds(dir: vec3<f32>, col: vec3<f32>, up: f32, sun: f32, l: vec3<
             }
             let beer = max(exp(-optical), 0.22 * exp(-optical * 0.26));
             let powder = 1.0 - 0.58 * exp(-d * 7.5);
-            let direct = scene.sun_color.rgb * (beer * powder * (0.62 + 1.45 * phase) * mix(0.70, 1.32, h));
-            let amb = ambient_sky * mix(0.24, 0.76, h);
-            let step_ext = exp(-d * dt_ext * 0.0072);
-            let scatter = (direct + amb) * (1.0 - step_ext);
+            // Anvil storm bases are darker below and brighter on the upper cap.
+            let base_shade = select(mix(0.70, 1.32, h), mix(0.32, 1.40, h), ctype == 2u);
+            let direct = scene.sun_color.rgb * (beer * powder * (0.62 + 1.45 * phase) * base_shade);
+            let amb = ambient_sky * mix(select(0.24, 0.12, ctype == 2u), 0.76, h);
+            var flash_glow = vec3<f32>(0.0);
+            if (flash_int > 0.005) {
+                let world_p = scene.camera_pos.xyz + pos;
+                let df = world_p - flash_pos;
+                let atten = 1.0 / (1.0 + dot(df, df) * 0.0000022);
+                flash_glow = vec3<f32>(0.68, 0.82, 1.0) * (flash_int * atten * (0.45 + 1.85 * d));
+            }
+            let step_ext = exp(-d * dt_ext * ext_scale);
+            let scatter = (direct + amb + flash_glow) * (1.0 - step_ext);
             light_acc += trans * scatter;
             trans *= step_ext;
         }
         t += dt;
     }
-    let horizon_fade = smoothstep(0.025, 0.20, up);
+    let horizon_fade = smoothstep(min_up, select(0.20, 0.09, ctype == 4u), up);
     let opacity = (1.0 - trans) * horizon_fade;
-    return col * (1.0 - opacity) + light_acc * horizon_fade;
+    let curr = col * (1.0 - opacity) + light_acc * horizon_fade;
+
+    // Conservative temporal reprojection blend for volumetric clouds (clamped to prevent foreground ghosting).
+    if (temporal_on && opacity > 0.02) {
+        let far_w = scene.camera_pos.xyz + dir * 2400.0;
+        let old_clip = scene.prev_view_proj * vec4<f32>(far_w, 1.0);
+        if (old_clip.w > 0.1) {
+            let old_uv = vec2<f32>(old_clip.x / old_clip.w * 0.5 + 0.5, 0.5 - old_clip.y / old_clip.w * 0.5);
+            if (all(old_uv > vec2<f32>(0.01)) && all(old_uv < vec2<f32>(0.99))) {
+                let prev = textureSampleLevel(last_frame, clamp_sampler, old_uv, 0.0).rgb;
+                let diff = length(prev - curr) / max(length(curr), 0.15);
+                let trust = (1.0 - smoothstep(0.18, 0.55, diff)) * 0.65;
+                return mix(curr, prev, trust);
+            }
+        }
+    }
+    return curr;
 }
 
-fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32, pixel: vec2<f32>) -> vec3<f32> {
+fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32, pixel: vec2<f32>, allow_temporal: bool) -> vec3<f32> {
     let l = scene.sun_dir.xyz;
     let sun = max(dot(dir, l), 0.0);
     let night = step(1.5, scene.ground_color.w);
@@ -186,8 +209,10 @@ fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32, pixel: vec2<f32>) -> vec3
         return col;
     }
     let optical = !is_toaster() && night < 0.5 && scene.light_count.z == 0.0 && scene.map_params.z < 0.5 && scene.map_params.y < 0.01;
-    if (FX && optical && scene.fx[8].w >= 1.5) {
-        return volumetric_clouds(dir, col, up, sun, l, scene.fx[8].w >= 2.5, pixel);
+    let wants_vol = FX && scene.fx[8].w >= 1.5 && scene.light_count.z == 0.0 && scene.map_params.z < 0.5
+        && (optical || scene.cloud_params.w >= 1.5 || scene.cloud_flash.w > 0.01);
+    if (wants_vol) {
+        return volumetric_clouds(dir, col, up, sun, l, scene.fx[8].w >= 2.5, pixel, allow_temporal);
     }
 
     // Two sun-shaded cloud samples on a plane; density difference toward the sun fakes thickness.
@@ -223,7 +248,8 @@ fn earth_sky(dir: vec3<f32>, base: vec3<f32>, up: f32, pixel: vec2<f32>) -> vec3
     let neutral = dot(scene.sky_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let ambient_sky = mix(vec3<f32>(neutral), sky_zenith() * 1.45, 0.55);
     let cloud = ambient_sky * (0.25 + 0.24 * cover)
-             + scene.sun_color.rgb * (0.11 + 1.19 * optics.y + optics.z);
+             + scene.sun_color.rgb * (0.11 + 1.19 * optics.y + optics.z)
+             + vec3<f32>(0.65, 0.80, 1.0) * (scene.cloud_flash.w * cover * 0.85);
     return mix(col, cloud, optics.x);
 }
 
@@ -268,6 +294,31 @@ fn space_sky(dir: vec3<f32>) -> vec3<f32> {
     let glint = step(0.990, hash21(id)) * smoothstep(0.45, 0.05, length(fract(g) - 0.5));
     let dust = vnoise(dir.xy * 3.0 + dir.zz) * vnoise(dir.zy * 7.0 + 3.0);
     var col = vec3<f32>(0.80, 0.86, 1.0) * glint * (0.3 + 1.2 * hash21(id + 7.0)) + vec3<f32>(0.022, 0.018, 0.034) * dust;
+
+    // Procedural cosmic nebula & aurora ion-storm ribbons (`space_params.x`: 1 = Nebula, 2 = IonStorm, 3 = SolarFlare).
+    let storm_mode = scene.space_params.x;
+    if (storm_mode > 0.05) {
+        let t = scene.camera_pos.w;
+        let swirl = vec2<f32>(atan2(dir.z, dir.x) * 1.4, dir.y * 2.8);
+        let warp = vec2<f32>(fbm(swirl + vec2<f32>(t * 0.015, -t * 0.01)), fbm(swirl * 1.4 + vec2<f32>(-t * 0.012, 4.3)));
+        let neb = fbm(swirl * 1.8 + warp * 1.6);
+        let neb_mask = smoothstep(0.36, 0.78, neb);
+        let neb_col = mix(vec3<f32>(0.06, 0.14, 0.34), vec3<f32>(0.42, 0.12, 0.48), smoothstep(0.40, 0.72, warp.x));
+        col += neb_col * (neb_mask * 0.55 * min(storm_mode, 1.0));
+        if (storm_mode > 1.25) {
+            // Animated electric aurora ion-storm ribbons pulsing with cloud_flash.
+            let ribbon_uv = vec2<f32>(swirl.x * 2.6 + warp.y * 2.2, dir.y * 6.0 + sin(swirl.x * 3.0 + t * 0.55) * 0.9);
+            let band = exp(-pow(fract(ribbon_uv.y * 0.35 + t * 0.03) - 0.5, 2.0) * 38.0);
+            let streak = smoothstep(0.42, 0.80, fbm(ribbon_uv + vec2<f32>(t * 0.09, 0.0)));
+            let pulse = 0.75 + 0.25 * sin(t * 2.4 + warp.x * 6.0) + scene.cloud_flash.w * 1.6;
+            let ion_col = select(
+                vec3<f32>(0.18, 0.76, 1.0),
+                vec3<f32>(1.0, 0.44, 0.14),
+                storm_mode > 2.5,
+            );
+            col += ion_col * (band * streak * pulse * 0.72);
+        }
+    }
     let radius = scene.map_params.w;
     if (radius <= 0.0) {
         return col;
@@ -299,7 +350,7 @@ fn space_sky(dir: vec3<f32>) -> vec3<f32> {
     return col + vec3<f32>(1.0, 0.95, 0.88) * (pow(sun, 1800.0) * 12.0 + pow(sun, 60.0) * 0.10);
 }
 
-fn sky_color(dir: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+fn sky_color(dir: vec3<f32>, pixel: vec2<f32>, allow_temporal: bool) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     let base = mix(scene.fog_color.rgb, sky_zenith(), smoothstep(0.0, select(0.62, 0.40, FX), up));
     var col = base;
@@ -307,7 +358,7 @@ fn sky_color(dir: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
         if (scene.map_params.x > 0.5) {
             col = alien_sky(dir, base);
         } else {
-            col = earth_sky(dir, base, up, pixel);
+            col = earth_sky(dir, base, up, pixel, allow_temporal);
         }
     }
     if (scene.map_params.z > 0.5) {
@@ -319,7 +370,7 @@ fn sky_color(dir: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
-    var col = sky_color(normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz), in.clip_pos.xy);
+    var col = sky_color(normalize(in.far_pos.xyz / in.far_pos.w - scene.camera_pos.xyz), in.clip_pos.xy, true);
     if (is_toaster()) {
         col = tonemap_aces(col);
     }
@@ -338,6 +389,6 @@ fn fs_sky_image(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         d = vec3<f32>(q.x, d.y, q.y);
     }
     let dir = normalize(d);
-    let sky = min(sky_color(normalize(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), pos.xy), vec3<f32>(3.0));
+    let sky = min(sky_color(normalize(vec3<f32>(dir.x, max(dir.y, 0.004), dir.z)), pos.xy, false), vec3<f32>(3.0));
     return vec4<f32>(mix(scene.ground_color.rgb * 0.6, sky, smoothstep(-0.12, 0.10, dir.y)), 1.0);
 }

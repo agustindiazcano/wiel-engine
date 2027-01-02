@@ -6,7 +6,7 @@ use glam::Vec3;
 
 use crate::shaders::{self, wgsl};
 
-pub const MAX_DECALS: usize = 512;
+pub const MAX_DECALS: usize = 1024;
 
 /// Visual style of a projected surface decal.
 #[repr(u32)]
@@ -19,6 +19,8 @@ pub enum DecalKind {
     Acid = 4,
     Footprint = 5,
     TireTrack = 6,
+    FootprintLeft = 7,
+    FootprintRight = 8,
 }
 
 /// World-space projected decal submitted per frame.
@@ -70,6 +72,7 @@ pub struct DecalRenderer {
     inst_buf: wgpu::Buffer,
     pipeline: Option<wgpu::RenderPipeline>,
     pending: Vec<DecalGpu>,
+    cursor: usize,
 }
 
 impl DecalRenderer {
@@ -97,25 +100,33 @@ impl DecalRenderer {
             inst_buf,
             pipeline: None,
             pending: Vec::with_capacity(MAX_DECALS),
+            cursor: 0,
         }
     }
 
     pub fn clear(&mut self) {
         self.pending.clear();
+        self.cursor = 0;
     }
 
     pub fn push(&mut self, decal: Decal) {
-        if self.pending.len() >= MAX_DECALS || decal.radius <= 0.01 || decal.color[3] <= 0.005 {
+        if decal.radius <= 0.01 || decal.color[3] <= 0.005 {
             return;
         }
         let n = decal.normal.normalize_or(Vec3::Y);
         let thick = (decal.radius * 0.45).clamp(0.16, 1.4);
-        self.pending.push(DecalGpu {
+        let gpu = DecalGpu {
             pos_r: [decal.pos.x, decal.pos.y, decal.pos.z, decal.radius],
             norm_rot: [n.x, n.y, n.z, decal.rotation],
             color: decal.color,
             kind_thick: [decal.kind as u32 as f32, thick, 0.0, 0.0],
-        });
+        };
+        if self.pending.len() < MAX_DECALS {
+            self.pending.push(gpu);
+        } else {
+            self.pending[self.cursor] = gpu;
+            self.cursor = (self.cursor + 1) % MAX_DECALS;
+        }
     }
 
     pub fn bytes(&self) -> u64 {
@@ -205,9 +216,64 @@ impl DecalRenderer {
 mod tests {
     use super::*;
 
+    fn push_test(pending: &mut Vec<DecalGpu>, cursor: &mut usize, decal: Decal) {
+        if decal.radius <= 0.01 || decal.color[3] <= 0.005 {
+            return;
+        }
+        let n = decal.normal.normalize_or(Vec3::Y);
+        let thick = (decal.radius * 0.45).clamp(0.16, 1.4);
+        let gpu = DecalGpu {
+            pos_r: [decal.pos.x, decal.pos.y, decal.pos.z, decal.radius],
+            norm_rot: [n.x, n.y, n.z, decal.rotation],
+            color: decal.color,
+            kind_thick: [decal.kind as u32 as f32, thick, 0.0, 0.0],
+        };
+        if pending.len() < MAX_DECALS {
+            pending.push(gpu);
+        } else {
+            pending[*cursor] = gpu;
+            *cursor = (*cursor + 1) % MAX_DECALS;
+        }
+    }
+
     #[test]
     fn decal_shader_is_valid() {
         let src = wgsl!("common.wgsl", "decal.wgsl");
         shaders::validate(&src).unwrap_or_else(|e| panic!("decal.wgsl: {e}"));
+    }
+
+    #[test]
+    fn footprint_and_tire_kinds_and_ring_wrap() {
+        assert_eq!(MAX_DECALS, 1024);
+        assert_eq!(DecalKind::Footprint as u32, 5);
+        assert_eq!(DecalKind::TireTrack as u32, 6);
+        assert_eq!(DecalKind::FootprintLeft as u32, 7);
+        assert_eq!(DecalKind::FootprintRight as u32, 8);
+
+        let mut pending = Vec::with_capacity(MAX_DECALS);
+        let mut cursor = 0usize;
+        let sample = |i: usize, kind: DecalKind| Decal {
+            pos: Vec3::new(i as f32, 0.0, 0.0),
+            normal: Vec3::Y,
+            radius: 0.25,
+            rotation: 0.0,
+            kind,
+            color: [0.5, 0.45, 0.35, 0.9],
+        };
+        push_test(&mut pending, &mut cursor, sample(0, DecalKind::FootprintLeft));
+        push_test(&mut pending, &mut cursor, sample(1, DecalKind::FootprintRight));
+        push_test(&mut pending, &mut cursor, sample(2, DecalKind::TireTrack));
+        assert_eq!(pending[0].kind_thick[0], DecalKind::FootprintLeft as u32 as f32);
+        assert_eq!(pending[1].kind_thick[0], DecalKind::FootprintRight as u32 as f32);
+        assert_eq!(pending[2].kind_thick[0], DecalKind::TireTrack as u32 as f32);
+
+        for i in 3..(MAX_DECALS + 5) {
+            push_test(&mut pending, &mut cursor, sample(i, DecalKind::FootprintLeft));
+        }
+        assert_eq!(pending.len(), MAX_DECALS);
+        assert_eq!(cursor, 5);
+        // Oldest 5 slots were wrapped and overwritten by indices 1024..1028.
+        assert_eq!(pending[0].pos_r[0], MAX_DECALS as f32);
+        assert_eq!(pending[4].pos_r[0], (MAX_DECALS + 4) as f32);
     }
 }
