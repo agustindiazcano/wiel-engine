@@ -645,7 +645,7 @@ fn synth_for(layer: u8) -> (Synth, f32) {
         SNOW_LAYER => (snow, 5.0),
         ICE_LAYER => (ice, 1.2),
         SAND_LAYER => (sand, 3.8),
-        ASPHALT_LAYER => (asphalt, 3.6),
+        ASPHALT_LAYER => (asphalt, 2.4),
         POLISHED_FLOOR_LAYER => (polished_floor, 1.8),
         WOOD_FINE_LAYER => (wood_fine, 1.6),
         _ => (chitin, 3.0),
@@ -1416,12 +1416,12 @@ fn sand(u: f32, v: f32) -> Texel {
 
 /// Coarse aggregate asphalt: bitumen binder, crushed mineral flecks and fine alligator cracks.
 fn asphalt(u: f32, v: f32) -> Texel {
-    let (g1, g2, gid) = worley(u, v, 44, 877);
-    let stone = smoothstep(0.02, 0.22, g2 - g1);
-    let fine = tile_noise(u, v, 192, 881);
+    let (g1, g2, gid) = worley(u, v, 36, 877);
+    let stone = smoothstep(0.02, 0.24, g2 - g1);
+    let fine = tile_noise(u, v, 96, 881);
     let patch = tile_fbm(u, v, 6, 4, 883);
     let crack = crease(u, v, 5, 3, 887, 0.016) * smoothstep(0.48, 0.72, patch);
-    let h = (0.36 + stone * 0.36 + fine * 0.18 + (patch - 0.5) * 0.16 - crack * 0.42).clamp(0.0, 1.0);
+    let h = (0.38 + stone * 0.34 + fine * 0.10 + (patch - 0.5) * 0.16 - crack * 0.38).clamp(0.0, 1.0);
     let tone = lerp(0.76, 1.18, stone * 0.55 + gid * 0.30 + fine * 0.15) * (1.0 - crack * 0.48);
     Texel {
         h,
