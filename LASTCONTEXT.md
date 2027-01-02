@@ -2,6 +2,18 @@
 
 > **Last updated**: 2027-01-02
 
+## Atmosphere, temporal volumetric clouds, indoor portal culling, glossy floors & footprint decals (2027-01-02)
+
+Completed two atomic local commits on `main` (pending author approval before push/tag):
+- **`b7613db` (Atmosphere, Fog, Clouds, Impostors & Indoor Portal Culling)**:
+  - Added `AtmosphereFx` + `Renderer::set_atmosphere_fx` (zero breaking changes to `SceneLook` for `v0.1.33`), 1 m HL2-style dual-zone fog + animated 3D world-space fBm mist in `froxel.wgsl`/`common.wgsl`, temporal volumetric cloud amortization/reprojection with 5 vertical profiles (`Cumulus`, `Stratus`, `Anvil`, `Cirrus`, `ValleyMist`), internal `cloud_flash` single-scattering glow, and `Sky::Space` procedural nebula + aurora/ion-storm ribbons.
+  - Raised `MAX_IMPOSTOR_MESHES` to `64` and `MAX_IMPOSTOR_INSTANCES` to `16384`, and wired `RoomPortal` / `PortalCuller` into `Renderer::set_indoor_portals`.
+  - Verified: `cargo check --all-targets` (0 warnings), `occlusion` (9/9 passed), `scene_shaders_validate` (passed).
+- **`0ead1f9` (Glossy Interior Floors & `<35 m` Normal-Mapped Footprints/Tire Tracks)**:
+  - Added `MAT_POLISHED_FLOOR` (`29`, `POLISHED_FLOOR_LAYER = 24`, roughness `0.08..0.18`) and `MAT_WOOD_FINE` (`30`, `WOOD_FINE_LAYER = 25`, roughness `0.18..0.28`), preserving `MAT_COUNT = 19` and lowering the `fs_photoreal.wgsl` roughness clamp to `0.08`.
+  - Raised `MAX_DECALS` to `1024` with ring-buffer wrap, added `DecalKind::FootprintLeft` / `FootprintRight` (early distance-culled `> 35 m` with `28..35 m` fade and analytic recessed boot-tread normals) and upgraded `TireTrack`.
+  - Verified: `cargo check --all-targets` (0 warnings), `scene_shaders_validate` + `decals::tests` (passed); note pre-existing PSNR check on `ASPHALT_LAYER` (layer 23, `22.5 dB` vs `24.0 dB`) in `textures::tests::compressed_layers_stay_close`.
+
 ## Preset-scaled POM steps, display gamma & live PresentMode (2027-01-02)
 
 Added `Quality::pom_steps` (`0/8/12/16/24` wired to `parallax_occlusion_uv` in `fs_photoreal.wgsl`), `Quality::gamma` (`0.75..=1.35` wired through `post.rs`/`post.wgsl`), and `Renderer::set_present_mode` / `set_vsync_mode` with graceful adapter fallback (`Immediate` -> `Mailbox` -> `Fifo`). Verified via `cargo check --all-targets` and `quality::tests` + `scene_shaders_validate` (3/3 passed).
