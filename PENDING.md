@@ -13,6 +13,7 @@
 - [x] Keep live optical and wave updates independent for global and local water. Support separate clarity, reflection and refraction controls and check their response in the blend and refracted paths.
 - [x] Visual audit wins (~0–0.2 ms): post-tonemap CAS sharpen, 4-quadrant auto-exposure, 3-way lift/gamma/gain in `apply_grade`, `AgX` default on `LOW+`, 2×2 PCF on `far_shadow_map` + `fs_shafts` up to `130 m`, and synced `cloud_shade()` / `cloud_vol_density()`.
 - [x] Full-spectrum water palettes (`AMAZON`, `DARK_RIVER`, `LIGHT_CLAY`, `ABYSSAL` + `WaterPalette::with_rgb_tint`), POM `MAT_SAND` / `MAT_ASPHALT` procedural layers (preserving partial `WTX` overrides), and native `Bc5RgUnorm` upload without CPU decode/BC7 re-encode in `src/textures.rs`.
+- [x] Display & quality controls: preset-scaled `Quality::pom_steps` (`8/12/16/24` in `fs_photoreal.wgsl`), `Quality::gamma` (`post.rs`/`post.wgsl`), and `Renderer::set_present_mode` / `set_vsync_mode` (`renderer.rs`).
 - [ ] Support reusable long-swell and wind-wave composition, plus transitions between liquid water, thin ice, floes and frozen surfaces. Reuse instancing, animation and LOD for submerged vegetation and aquatic fauna.
 - [ ] Next water stage — tune the directional hull wake prototype and add persistent advected foam, lens droplets and underwater surface exit.
 - [ ] Check the other graphics backends and measure water contact cost before adding a simulation grid.

@@ -2,6 +2,10 @@
 
 > **Last updated**: 2027-01-02
 
+## Preset-scaled POM steps, display gamma & live PresentMode (2027-01-02)
+
+Added `Quality::pom_steps` (`0/8/12/16/24` wired to `parallax_occlusion_uv` in `fs_photoreal.wgsl`), `Quality::gamma` (`0.75..=1.35` wired through `post.rs`/`post.wgsl`), and `Renderer::set_present_mode` / `set_vsync_mode` with graceful adapter fallback (`Immediate` -> `Mailbox` -> `Fifo`). Verified via `cargo check --all-targets` and `quality::tests` + `scene_shaders_validate` (3/3 passed).
+
 ## Visual audit wins, full-spectrum water & POM/BC5 textures (2027-01-02)
 
 Implemented the low-cost visual audit wins and next-phase water/material updates while preserving all local water optics/shoreline/contact work:
