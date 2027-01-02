@@ -12,7 +12,7 @@ Completed two atomic local commits on `main` (pending author approval before pus
 - **`0ead1f9` (Glossy Interior Floors & `<35 m` Normal-Mapped Footprints/Tire Tracks)**:
   - Added `MAT_POLISHED_FLOOR` (`29`, `POLISHED_FLOOR_LAYER = 24`, roughness `0.08..0.18`) and `MAT_WOOD_FINE` (`30`, `WOOD_FINE_LAYER = 25`, roughness `0.18..0.28`), preserving `MAT_COUNT = 19` and lowering the `fs_photoreal.wgsl` roughness clamp to `0.08`.
   - Raised `MAX_DECALS` to `1024` with ring-buffer wrap, added `DecalKind::FootprintLeft` / `FootprintRight` (early distance-culled `> 35 m` with `28..35 m` fade and analytic recessed boot-tread normals) and upgraded `TireTrack`.
-  - Verified: `cargo check --all-targets` (0 warnings), `scene_shaders_validate` + `decals::tests` (passed); note pre-existing PSNR check on `ASPHALT_LAYER` (layer 23, `22.5 dB` vs `24.0 dB`) in `textures::tests::compressed_layers_stay_close`.
+  - Verified: `cargo check --all-targets` (0 warnings), `scene_shaders_validate` + `decals::tests` + `textures::tests::compressed_layers_stay_close` (all 26 layers passed, including `ASPHALT_LAYER` tuned to `25.5 dB`).
 
 ## Preset-scaled POM steps, display gamma & live PresentMode (2027-01-02)
 
